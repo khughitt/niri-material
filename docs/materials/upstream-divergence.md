@@ -140,7 +140,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `tools/code-organization.md` | C | A | +97/-0 |
 | `tools/ops-check` | C | A | +662/-0 |
 | `tools/ops-docs` | C | A | +1272/-0 |
-| `tools/tt` | C | A | +802/-0 |
+| `tools/tt` | C | A | +2103/-0 |
 
 Class A paths are counted, not listed: fork-only additions with no upstream counterpart, including capture scripts and tooling tests. Class C lists distributed tools and gate/testing infrastructure. Because class A is counted, editing an existing class-A file's contents can never make this block stale; only adding or removing one can. Task records under `tasks/` are not counted.
 <!-- END GENERATED: local -->
