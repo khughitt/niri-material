@@ -544,12 +544,14 @@ pub static STAGES: &[Stage] = &[
             "thickness",
             "bevel",
             "bevel-profile",
+            "attenuation-color",
+            "attenuation-distance",
             "backdrop-blur",
             "roughness",
         ],
-        &[],
+        &["accent-tint", "accent"],
         optic("reflection", "specular"),
-        false,
+        true,
     ),
     stage(
         "edge-highlight",
@@ -1204,6 +1206,16 @@ mod tests {
         );
         let slab = STAGES.iter().find(|s| s.id == "slab").unwrap();
         assert!(slab.reads.contains(&"thickness") && !slab.owns.contains(&"thickness"));
+        let reflection = STAGES.iter().find(|s| s.id == "reflection").unwrap();
+        assert_eq!(reflection.owns, ["reflection"]);
+        for node in ["attenuation-color", "attenuation-distance", "bevel"] {
+            assert!(
+                reflection.reads.contains(&node),
+                "reflection edge light reads {node}"
+            );
+        }
+        assert_eq!(reflection.responses, ["accent-tint", "accent"]);
+        assert!(reflection.animated);
     }
 
     #[test]

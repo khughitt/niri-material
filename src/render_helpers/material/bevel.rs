@@ -304,6 +304,32 @@ pub fn highlight_weight(structural: DVec3, perturbed: DVec3, light: DVec2, rough
     tilt * ggx_peak_ratio(perturbed.dot(h).max(0.), highlight_alpha(roughness))
 }
 
+/// Schlick's Fresnel term from `ior` at `cosine` (clamped to [0, 1]); mirrors `main.frag`.
+pub fn schlick(cosine: f64, ior: f64) -> f64 {
+    let f0 = (ior - 1.) / (ior + 1.);
+    let f0 = f0 * f0;
+    f0 + (1. - f0) * (1. - cosine.clamp(0., 1.)).powi(5)
+}
+
+/// The reflection optic's per-channel scene weight before `mat_reflection`
+/// (docs/materials/glass-optics.md#reflection): surface Fresnel plus the `u^2` piped edge-light
+/// profile tinted by `attenuation-color` over `(1 - u) * chamfer / attenuation-distance`, faded
+/// in from zero on the face over `u` in `[0, 0.1]`. Mirrors `reflection_specular`.
+pub fn reflection_weight(
+    across: f64,
+    fresnel: f64,
+    chamfer: f64,
+    attenuation_color: DVec3,
+    attenuation_distance: f64,
+) -> DVec3 {
+    let ramp = smoothstep(0., 0.1, across);
+    let rim = across * across;
+    let coeff = attenuation_color.clamp(DVec3::splat(0.001), DVec3::ONE);
+    let path = (1. - across) * chamfer / attenuation_distance;
+    let tint = DVec3::new(coeff.x.powf(path), coeff.y.powf(path), coeff.z.powf(path));
+    ramp * (DVec3::splat(fresnel) + rim * tint)
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
@@ -818,5 +844,71 @@ mod tests {
             highlight_weight(under, past, LIGHT, 1.),
             ggx_peak_ratio(0., highlight_alpha(1.))
         );
+    }
+
+    #[test]
+    fn reflection_weight_is_zero_on_the_face_and_rises_into_an_untinted_rim() {
+        let slab = Slab::at_rest(DVec2::splat(56.), 12., 0., 31.2, 2.);
+        let dark = DVec3::new(0x4c as f64 / 255., 0x56 as f64 / 255., 0x3a as f64 / 255.);
+        let face = slab.surface(DVec2::new(10., -5.));
+        assert_eq!(
+            reflection_weight(face.across, schlick(face.normal.z, IOR), 12., dark, 9.),
+            DVec3::ZERO,
+            "the flat face carries zero reflection and edge light"
+        );
+
+        // Hand-derived midpoint check: u = 0.5, chamfer = 12, distance = 6 -> exponent = 1.0,
+        // rim = 0.25, color (0.25, 0.5, 0.0) clamps to (0.25, 0.5, 0.001), fresnel = 0.02.
+        let mid = reflection_weight(0.5, 0.02, 12., DVec3::new(0.25, 0.5, 0.), 6.);
+        let want = DVec3::new(0.0825, 0.145, 0.02025);
+        assert!(
+            (mid - want).length() < 1e-12,
+            "hand-derived mid-bevel weight: got {mid}, want {want}"
+        );
+
+        // Across the rounded bevel of the live active dark look, every channel rises strictly
+        // from the face edge into an untinted silhouette weight of 1 + F.
+        let mut prev = DVec3::ZERO;
+        for u in [0.05, 0.1, 0.25, 0.5, 0.75, 1.] {
+            let s = right_side(31.2, 2., u);
+            let f = schlick(s.normal.z, IOR);
+            let w = reflection_weight(s.across, f, 12., dark, 9.);
+            assert!(
+                w.x > prev.x && w.y > prev.y && w.z > prev.z,
+                "u {u}: {w} did not rise past {prev}"
+            );
+            prev = w;
+        }
+        let edge_s = right_side(31.2, 2., 0.1);
+        let rim_s = right_side(31.2, 2., 1.);
+        let edge_w = reflection_weight(edge_s.across, schlick(edge_s.normal.z, IOR), 12., dark, 9.);
+        let rim_f = schlick(rim_s.normal.z, IOR);
+        let rim_w = reflection_weight(rim_s.across, rim_f, 12., dark, 9.);
+        assert!(
+            (rim_w - DVec3::splat(1. + rim_f)).length() < 1e-12,
+            "at the silhouette (u = 1) the tint path vanishes: got {rim_w}"
+        );
+        assert!(
+            rim_w.y > 50. * edge_w.y,
+            "the rim ({rim_w}) must be much brighter than the face edge ({edge_w})"
+        );
+    }
+
+    #[test]
+    fn the_reflection_shader_names_the_same_formulas() {
+        let frag = include_str!("../shaders/material/reflection.frag");
+        for line in [
+            "float wr = mat_reflection * smoothstep(0.0, 0.1, s.across);",
+            "vec2 tangent = vec2(-dir.y, dir.x);",
+            "for (int i = -2; i <= 2; ++i) {",
+            "vec2 offset = dir * reach + tangent * (float(i) * 0.5 * mat_thickness);",
+            "scene /= 5.0;",
+            "float rim = s.across * s.across;",
+            "vec3 tint = pow(clamp(mat_attenuation_color.rgb, vec3(0.001), vec3(1.0)),",
+            "vec3((1.0 - s.across) * mat_chamfer / mat_attenuation_distance));",
+            "return specular + wr * (s.fresnel + rim * tint) * scene;",
+        ] {
+            assert!(frag.contains(line), "reflection.frag lacks `{line}`");
+        }
     }
 }

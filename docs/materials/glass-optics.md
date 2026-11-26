@@ -105,15 +105,32 @@ points toward the signal light.
 
 ## Reflection
 
-The `reflection` optic adds what the bevel reflects: the scene just beyond
-the silhouette. It samples the composed background outward along the
-across-bevel direction bent by the perturbation (`acrossDir` plus the
-perturbed normal's tilt less the structural one's), `-outerDist + thickness`
-px away, and adds it weighted by `F` and by `reflection` times
-`smoothstep(0, 0.1, u)`, so it is zero on the face. It goes through the same
-prefilter as the taps, so `roughness` softens it. It is not tinted by
-`attenuation-color`: reflection happens before light enters the glass, which
-keeps a dark edge carrying the wallpaper's colours. Neutral at 0.
+The `reflection` optic adds what the bevel reflects at its surface and pipes
+from the room around it: the scene just beyond the silhouette. It samples the
+composed background outward along the perturbed across-bevel direction
+(`acrossDir` plus the perturbed normal's tilt less the structural one's),
+`-outerDist + thickness` px away, and averages five taps along the edge tangent
+from `-thickness` to `+thickness` (step `0.5 * thickness`) so a rounded corner
+does not fan a sharp backdrop into spokes. Each tap goes through the same
+prefilter as the refraction taps, so `roughness` softens it.
+
+The averaged scene is weighted by `reflection * smoothstep(0, 0.1, u)` (zero on
+the face) times the sum of two terms:
+
+- **Surface reflection:** `F` (raw Schlick), untinted, since surface reflection
+  happens before light enters the glass.
+- **Piped edge light:** `u^2` tinted by `clamp(attenuation-color, 0.001, 1)`
+  raised to `(1 - u) * chamfer / attenuation-distance`, the path back to the
+  face edge. At the silhouette (`u = 1`) the path vanishes and the rim carries
+  the scene's colours; inward toward the face edge (`u -> 0`) it takes on the
+  slab's tint and fades into dark glass even when `ior` is low (`f0 = 1.5 %` at
+  `ior` 1.28).
+
+The Fresnel glint in `main.frag` (`F * (0.15 + 0.85 * facing)`) stays on raw
+Schlick so default glass (`reflection 0`) is unchanged and dark glass never
+gains an untinted white ramp across the bevel. Neutral at 0.
+`reflection_weight` in `bevel.rs` mirrors the profile, and
+`the_reflection_shader_names_the_same_formulas` pins the shared lines.
 
 ## Edge highlight
 

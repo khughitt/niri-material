@@ -238,7 +238,7 @@ render, `material_dynamics` and the deadline report are skipped together.
 | `ring-beam-speed`, `ring-beam-decay` | Refresh-rate run per focus gain | Faster speed or shorter decay; speed 0 or `signal { motion "off" }` removes the run |
 | `view-tilt` | During a swing only: the footprint quad (the bounding box of the projected slab and window, merged with the resting area and cropped to the view; its size grows with `view-tilt` and `thickness` and shrinks as `view-distance` grows) and the traced solid on the bevel band and wall, for `view-tilt-settle` per focus gain; about 1.47 ms per material draw (median; 1.95 ms maximum) and 32 ms of GPU time per gain at `view-tilt 10`, against 0.66 ms at rest (Tracy, nested from a TTY with the desktop stopped, 330 draws within 0.9 s of six focus gains at P8, RTX 3070, 2026-10-16); at rest: nothing, since the view path is a second program bound only while a swing runs (an A/B against the build without it, within 0.002 ms) | 0 |
 | Window transparency, `bevel`, `offset-*` | The area that runs the shader | Opaque content, a narrower band |
-| `reflection` | One prefiltered background read per bevel fragment, two when the prefilter mix is fractional | 0 |
+| `reflection` | Five prefiltered background reads per bevel fragment (averaged along the edge), ten when the prefilter mix is fractional | 0 |
 | `bevel-profile` above 1 | A few operations per bevel fragment (the height field and its normal) | 1, a planar chamfer |
 | `saturation`, `iridescence`, `edge-highlight`, `attenuation-*`, ring at rest | A few operations | — |
 

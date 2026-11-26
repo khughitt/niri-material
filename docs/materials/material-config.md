@@ -250,14 +250,17 @@ iridescence colours the edge light.
 
 ### reflection
 
-Stage 6. `reflection <amount>` adds what the bevel reflects: the scene just
-beyond the silhouette, sampled outward across the bevel and one thickness
-further, weighted by the Fresnel term and faded in over the first tenth of
-the bevel. It is not tinted by `attenuation-color` (reflection happens at the
-surface), so a dark edge still shows the wallpaper's colours, and it goes
-through the same prefilter as the refracted image, so `roughness` softens it.
-Distortion and jelly ripple bend its direction. Its explicit neutral is 0, and
-omission is 0; nothing inherits.
+Stage 6. `reflection <amount>` adds what the bevel reflects and pipes from the
+scene just beyond the silhouette: five taps averaged along the edge from
+`-thickness` to `+thickness`, sampled outward across the bevel and one
+thickness further, faded in over the first tenth of the bevel. Surface
+reflection rides raw Schlick (untinted), while piped edge light adds a `u^2`
+rim profile tinted by `attenuation-color` over `(1 - u) * bevel /
+attenuation-distance`, fading from the wallpaper's colours at the silhouette
+into the slab's tint toward the face edge. Each tap goes through the same
+prefilter as the refracted image, so `roughness` softens it, and distortion and
+jelly ripple bend its direction. Its explicit neutral is 0, and omission is 0;
+nothing inherits.
 
 ### edge-highlight
 

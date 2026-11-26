@@ -123,7 +123,7 @@ runs only where the window is transparent or outside the window.
 | 3b | **Behind: noise (glass site).** The layers placed at `glass` (up to four, in the order written; other sites' layers are inert here): encode the averaged backdrop once, add each white or fine layer's grain in encoding or move a lightness layer's Oklab lightness (re-encoding only when another glass layer follows), then return linear light. Grain stays screen-seeded per slot; above `scale=` 1 it is a normalised value-noise lattice of that cell size. Lightness keeps its gamut clamp. | — | `noise`, `noise type=`, `noise site=`, `noise scale=`; neutral 0 |
 | 4 | **Beer-Lambert attenuation.** `attenuation-color ^ (L / attenuation-distance)`, where `L` is the structural ray's path under the local height: the face's path is `thickness`; the bevel thins toward the silhouette. Transmitted light is then scaled by `1 - F` (Schlick, stage 6). | — | `attenuation-color`, `attenuation-distance`, `thickness`, `ior`, `bevel`, `bevel-profile`, response `accent-tint` (tints `attenuation-color` on the CPU before upload) |
 | 5 | **Within: ring and aurora.** The ring beam lands through the light-path index at 20 % of thickness, measured from the face edge (`ring-gap` inward from where the flat face begins, on the face globals `slabSurface` stores); its brightness along the band is an arc-length comet — a Gaussian head at `arcPosition`, whose amplitude carries the `ring-beam-noise` wander, a tail behind it, both darkened together over `ring-beam-decay` px — over a resting glow scaled by `ring-rest`; edge spill on the bevel, fading from the face edge to the silhouette along `u`. Aurora lands the same way. Each contributes `att ^ 0.2`. The ring has no face mask; roughness scatters its Gaussian core and halo with integral conservation. | — | `light-ior`, `roughness`, `ring-gap`, `ring-width`, `ring-color`, `ring-beam-speed`, `ring-beam-noise`, `ring-beam-noise-hz`, `ring-beam-decay`, `ring-glow`, `ring-rest`, `ring-accent`, response `focus` / `accent` / `attention`, `aurora`, `aurora drift-hz`, `aurora color` (optic `aurora`; neutral 0) |
-| 6 | **Fresnel glint.** Schlick from `ior` on the structural normal, weighted toward the signal light direction; accent-tinted under `attention "rim-orbit"`. Additive. Then the `reflection` optic adds the Fresnel-weighted, untinted scene just beyond the silhouette on the bevel, then the `edge-highlight` optic adds a GGX key-light lobe on the bevel; `iridescence` then hues all of it from the view angle, before the accent mix. Specular hooks take the fragment's `Surface` (position, both normals, cosine, Fresnel, `u` and its direction, silhouette distance). | `niri_tex_bg[_high]`, `niri_tex_backdrop[_high]` (reflection) | `ior`, `reflection` (optic `reflection`; neutral 0), `edge-highlight` (optic `edge-highlight`; neutral 0), `iridescence` (optic `iridescence`; neutral 0), response `attention`, signal accent |
+| 6 | **Fresnel glint.** Schlick from `ior` on the structural normal, weighted toward the signal light direction; accent-tinted under `attention "rim-orbit"`. Additive. Then the `reflection` optic adds the five-tap edge-averaged scene just beyond the silhouette on the bevel — untinted under `F` plus a `u^2` piped edge-light term tinted by `attenuation-color` over `(1 - u) * bevel / attenuation-distance` — then the `edge-highlight` optic adds a GGX key-light lobe on the bevel; `iridescence` then hues all of it from the view angle, before the accent mix. Specular hooks take the fragment's `Surface` (position, both normals, cosine, Fresnel, `u` and its direction, silhouette distance). | `niri_tex_bg[_high]`, `niri_tex_backdrop[_high]` (reflection) | `ior`, `thickness`, `bevel`, `bevel-profile`, `attenuation-color`, `attenuation-distance`, `reflection` (optic `reflection`; neutral 0), `edge-highlight` (optic `edge-highlight`; neutral 0), `iridescence` (optic `iridescence`; neutral 0), response `accent-tint` / `accent` / `attention`, signal accent |
 | 7 | **Emissive: sweeps.** A diagonal Gaussian sweep per impulse whose response is `sweep`, coloured by the impulse's own accent or, without one, the signal accent scaled by presence. The other impulse responses act earlier: `ripple` adds to the jelly activity of step 2, `flash` raises aberration and distortion for steps 2 and 3. Additive. | — | response `ping` / `done` / `error`, signal accent |
 | 8 | **Encode.** `glass = linearToSrgb((1 - F) * sampled * att + within + specular + emissive)`. | — | — |
 | 9 | **Post: film grain.** `noise_post` applies the `film` layers in the order written to the encoded glass, over transmitted light, ring, aurora, glint, reflection, edge highlight and sweeps, before coverage. The formulas and seeds of 3b act in encoding. | — | `noise`, `noise type=`, `noise site=`, `noise scale=`; neutral 0 |
@@ -225,10 +225,10 @@ branch behind one uniform test cost about 13 % per material draw at rest.
 
 | Native | Prism key | Stage |
 | --- | --- | --- |
-| `bevel` | `glass.paneLip` (+ max pane shift) | 1, 3, 4 |
-| `bevel-profile` | `glass.bevelProfile` | 1, 3, 4 |
+| `bevel` | `glass.paneLip` (+ max pane shift) | 1, 3, 4, 6 |
+| `bevel-profile` | `glass.bevelProfile` | 1, 3, 4, 6 |
 | `offset-x` / `offset-y` | `glass.paneShiftX` / `glass.paneShiftY` | 1 |
-| `thickness` | `glass.thickness` | 1, 3, 4 |
+| `thickness` | `glass.thickness` | 1, 3, 4, 5, 6 |
 | `jelly-flex` | `glass.jellyFlex` | 1 |
 | `jelly-ripple` | `glass.jellyRipple` | 2 |
 | `distortion`, `scale=` | `glass.distortion`, `glass.distortionScale` | 2 |
@@ -241,9 +241,9 @@ branch behind one uniform test cost about 13 % per material draw at rest.
 | `edge-highlight` | `glass.edgeHighlight` | 6 |
 | `iridescence` | `glass.iridescence` | 6 |
 | `aurora`, `drift-hz`, `color` × 2 | `glass.aurora`, `glass.auroraDriftHz`, `glass.auroraColorA`, `glass.auroraColorB` | 5 |
-| `attenuation-color` | `glass.attenuationColor` | 4 |
-| `attenuation-distance` | `glass.attenuationDistance` | 4 |
-| response `accent-tint` | `glass.accentTint` | 4 |
+| `attenuation-color` | `glass.attenuationColor` | 4, 6 |
+| `attenuation-distance` | `glass.attenuationDistance` | 4, 6 |
+| response `accent-tint` | `glass.accentTint` | 4, 6 |
 | `light-ior` | `glass.lightIor` | 5 |
 | `ring-gap`, `ring-width`, `ring-color`, `ring-beam-speed`, `ring-beam-noise`, `ring-beam-noise-hz`, `ring-beam-decay`, `ring-glow`, `ring-rest`, `ring-accent` | `glass.ring.gap`, `glass.ring.width`, `glass.ring.color`, `glass.ring.beamSpeed`, `glass.ring.beamNoise`, `glass.ring.beamNoiseHz`, `glass.ring.decay`, `glass.ring.glow`, `glass.ring.rest`, `glass.ring.accent` | 5 |
 | `saturation` | `glass.saturation` | 3a |

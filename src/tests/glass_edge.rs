@@ -689,3 +689,419 @@ fn the_reflection_follows_the_perturbed_direction_in_motion() {
         "the reflection ignores the perturbation: {changed} channels changed ({clipped} clipped)"
     );
 }
+
+const SHEET_ACTIVE: Look = Look {
+    name: "active",
+    glass: r##"
+                ior 1.28
+                light-ior 2
+                thickness 31.2
+                attenuation-color "#4c563a"
+                attenuation-distance 9
+                chromatic-aberration 0.36
+                distortion 0 scale=0.09
+                anisotropic-blur 0
+                roughness 0.24
+                reflection 0.6
+                edge-highlight 0
+                iridescence 0
+                noise 0.03 type="white"
+                saturation 0.95
+                jelly-flex 0.0156
+                jelly-ripple 0.085
+                bevel 12
+                bevel-profile 2
+                offset-x -6
+                offset-y -5"##,
+    bevel: 12.,
+    offset: (-6., -5.),
+};
+
+const SHEET_INACTIVE: Look = Look {
+    name: "inactive",
+    glass: r##"
+                ior 1.14
+                light-ior 2
+                thickness 12.2
+                attenuation-color "#4c563a"
+                attenuation-distance 6
+                chromatic-aberration 0.34
+                distortion 0.2 scale=0.2
+                anisotropic-blur 0
+                roughness 0.05
+                reflection 0.5
+                edge-highlight 0.15
+                iridescence 0
+                noise 0.04 type="white"
+                saturation 0.8
+                jelly-flex 0.0156
+                jelly-ripple 0.085
+                bevel 12
+                bevel-profile 6.3
+                offset-x -6
+                offset-y -5"##,
+    bevel: 12.,
+    offset: (-6., -5.),
+};
+
+const SHEET_LIGHT: Look = Look {
+    name: "light",
+    glass: r##"
+                ior 1.5
+                light-ior 2
+                thickness 20
+                attenuation-color "#dfe8ff"
+                attenuation-distance 60
+                chromatic-aberration 0.2
+                roughness 0.1
+                reflection 0.6
+                edge-highlight 0
+                bevel 12
+                bevel-profile 2
+                offset-x -6
+                offset-y -5"##,
+    bevel: 12.,
+    offset: (-6., -5.),
+};
+
+const SHEET_RESPONSE: &str = r##"accent "ring"
+                focus "ring-light"
+                ring-color "#5656B5"
+                ring-beam-speed 4350
+                ring-beam-noise 0.55
+                ring-beam-noise-hz 12
+                ring-beam-decay 3800
+                ring-gap 2
+                ring-width 0.8
+                ring-glow 0.4
+                ring-rest 1.3
+                ring-accent 0.3"##;
+
+fn soft_backdrop(x: u16, y: u16) -> u32 {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let a = ((x / 90.).sin() * (y / 70.).cos() + 1.) / 2.;
+    let b = (((x + y) / 160.).sin() + 1.) / 2.;
+    let r = 60. + 120. * a;
+    let g = 70. + 90. * b;
+    let bl = 90. + 110. * (1. - a) * b;
+    0xff00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | (bl as u32)
+}
+
+fn backdrop_pattern(f: &mut Fixture, id: ClientId, pattern: fn(u16, u16) -> u32) {
+    let layer = f
+        .client(id)
+        .create_layer(None, Layer::Background, "glass-edge-backdrop");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom),
+        size: Some((0, 0)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_shm_pattern(OUT_W, OUT_H, pattern);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+}
+
+#[test]
+fn edge_light_lights_a_dark_bevel_toward_the_silhouette_without_touching_face_or_outside() {
+    let dark_glass = |att_color: &str, reflection: f64| {
+        format!(
+            r##"
+                ior 1.28
+                thickness 31.2
+                attenuation-color "{att_color}"
+                attenuation-distance 9
+                bevel 12
+                bevel-profile 2
+                offset-x -6
+                offset-y -5
+                reflection {reflection}"##
+        )
+    };
+    let render_look = |glass: &str, content: u32| {
+        let top = format!(r##"overview {{ backdrop-color "{BACKDROP}"; }}"##);
+        let mut f = fixture(config(glass, RING_OFF, &top));
+        let id = f.add_client();
+        open(&mut f, id, (W, H), content);
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_rules();
+        f.double_roundtrip(id);
+        set_time(&mut f, Duration::ZERO);
+        f.niri_complete_animations();
+        let pixels = render_at(&mut f, REST);
+        let window = window_rects(&mut f)[0];
+        (pixels, window)
+    };
+
+    let (off, win) = render_look(&dark_glass("#4c563a", 0.), CLEAR);
+    let (on, win_on) = render_look(&dark_glass("#4c563a", 0.6), CLEAR);
+    assert_eq!(win, win_on);
+    let (face, slab) = face_and_slab(SHEET_ACTIVE, win);
+
+    // Face (inset 2 px) and outside (outset 2 px) must be byte-identical.
+    for y in 0..i32::from(OUT_H) {
+        for x in 0..i32::from(OUT_W) {
+            let (cx, cy) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let in_face = cx >= face[0] + 2.
+                && cx < face[0] + face[2] - 2.
+                && cy >= face[1] + 2.
+                && cy < face[1] + face[3] - 2.;
+            let is_outside = cx < slab[0] - 2.
+                || cx >= slab[0] + slab[2] + 2.
+                || cy < slab[1] - 2.
+                || cy >= slab[1] + slab[3] + 2.;
+            if in_face || is_outside {
+                assert_eq!(
+                    px(&on, x, y),
+                    px(&off, x, y),
+                    "pixel ({x}, {y}) changed (face={in_face}, outside={is_outside})"
+                );
+            }
+        }
+    }
+
+    // Opaque client content inside the window passes through untouched.
+    let (opaque_off, _) = render_look(&dark_glass("#4c563a", 0.), OPAQUE);
+    let (opaque_on, _) = render_look(&dark_glass("#4c563a", 0.6), OPAQUE);
+    for y in (win.loc.y as i32)..((win.loc.y + win.size.h) as i32) {
+        for x in (win.loc.x as i32)..((win.loc.x + win.size.w) as i32) {
+            assert_eq!(
+                px(&opaque_on, x, y),
+                px(&opaque_off, x, y),
+                "opaque ({x}, {y})"
+            );
+        }
+    }
+
+    // Across every straight side, added linear light rises from the face edge toward the
+    // silhouette, and 3 px inside the silhouette (u = 8.5/12, slope ~ 1 -> F = 0.017, where raw
+    // Schlick adds ~0.002 linear) u^2 * tint lifts the bevel ~18x to ~0.035 linear.
+    let mid_x = (slab[0] + slab[2] / 2.) as i32;
+    let mid_y = (slab[1] + slab[3] / 2.) as i32;
+    let added = |p_on: &[u8], p_off: &[u8], x: i32, y: i32| -> [f64; 3] {
+        let a = px(p_on, x, y).unwrap();
+        let b = px(p_off, x, y).unwrap();
+        [0, 1, 2].map(|c| lin(a[c]) - lin(b[c]))
+    };
+    for (side, rim_pt, inward) in [
+        ("left", (slab[0] as i32, mid_y), (1, 0)),
+        ("right", ((slab[0] + slab[2]) as i32 - 1, mid_y), (-1, 0)),
+        ("top", (mid_x, slab[1] as i32), (0, 1)),
+        ("bottom", (mid_x, (slab[1] + slab[3]) as i32 - 1), (0, -1)),
+    ] {
+        // Depth d in {9, 6, 3, 1} px inward from the silhouette pixel (1 px is fully inside AA).
+        let sums: Vec<f64> = [9, 6, 3, 1]
+            .into_iter()
+            .map(|d| {
+                let d_rgb = added(&on, &off, rim_pt.0 + inward.0 * d, rim_pt.1 + inward.1 * d);
+                d_rgb.into_iter().sum::<f64>() / 3.
+            })
+            .collect();
+        assert!(
+            sums[2] > 0.02,
+            "{side}: 3 px inside silhouette added only {:.5} linear ({sums:?})",
+            sums[2]
+        );
+        for pair in sums.windows(2) {
+            assert!(
+                pair[1] > pair[0],
+                "{side}: bevel did not brighten toward silhouette ({sums:?})"
+            );
+        }
+    }
+
+    // Tinting check: over warm #8c735a (scene R = 1.53 * G), red glass amplifies R > 3 * G while
+    // green glass flips the inner bevel's added edge light to green-dominant (G > 1.4 * R).
+    let (red_off, _) = render_look(&dark_glass("#cc2020", 0.), CLEAR);
+    let (red_on, _) = render_look(&dark_glass("#cc2020", 0.6), CLEAR);
+    let (grn_off, _) = render_look(&dark_glass("#20cc20", 0.), CLEAR);
+    let (grn_on, _) = render_look(&dark_glass("#20cc20", 0.6), CLEAR);
+    let probe_x = slab[0] as i32 + 5;
+    let d_red = added(&red_on, &red_off, probe_x, mid_y);
+    let d_grn = added(&grn_on, &grn_off, probe_x, mid_y);
+    assert!(
+        d_red[0] > 3. * d_red[1] && d_grn[1] > 1.4 * d_grn[0],
+        "inner bevel edge light was not tinted by attenuation-color: red={d_red:?}, green={d_grn:?}"
+    );
+}
+
+#[test]
+fn edge_light_averages_along_the_edge_to_soften_sharp_corner_spokes() {
+    let corner_glass = |reflection: f64| {
+        format!(
+            r##"
+                ior 1.28
+                thickness 31.2
+                attenuation-color "#2e3034"
+                attenuation-distance 9
+                roughness 0
+                bevel 12
+                bevel-profile 2
+                offset-x -6
+                offset-y -5
+                reflection {reflection}"##
+        )
+    };
+    let render_checker = |reflection: f64| {
+        let mut f = fixture(config(
+            &corner_glass(reflection),
+            RING_OFF,
+            "window-rule { geometry-corner-radius 16; clip-to-geometry true; }",
+        ));
+        let id = f.add_client();
+        patterned_backdrop(&mut f, id);
+        open(&mut f, id, (W, H), CLEAR);
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_rules();
+        f.double_roundtrip(id);
+        set_time(&mut f, Duration::ZERO);
+        f.niri_complete_animations();
+        let pixels = render_at(&mut f, REST);
+        let win = window_rects(&mut f)[0];
+        (pixels, win)
+    };
+
+    let (off, win) = render_checker(0.);
+    let (on, _) = render_checker(0.5);
+    let (_, slab) = face_and_slab(SHEET_ACTIVE, win);
+
+    // Along the bottom bevel (facing = 0, dark glass -> unclipped) and around the bottom-right
+    // corner arc: on a 16 px warm/cool checker with thickness 31.2, 1 tap swings the normalized
+    // reflection chroma |(dR - dB) / (dR + dG + dB)| up to ~0.79 (pure warm/cool spokes), whereas
+    // 5 taps spaced by 0.5 * thickness (15.6 px) average four squares and keep it <= 0.35.
+    let chroma_at = |x: i32, y: i32| -> f64 {
+        let a = px(&on, x, y).unwrap();
+        let b = px(&off, x, y).unwrap();
+        assert!(a.iter().all(|&c| c < 255), "clipped at ({x}, {y}): {a:?}");
+        let (dr, dg, db) = (
+            lin(a[0]) - lin(b[0]),
+            lin(a[1]) - lin(b[1]),
+            lin(a[2]) - lin(b[2]),
+        );
+        let sum = dr + dg + db;
+        assert!(sum > 0.01, "too dim to measure chroma at ({x}, {y}): {sum}");
+        (dr - db).abs() / sum
+    };
+
+    let y_bot = (slab[1] + slab[3]) as i32 - 3;
+    let mut peak_edge = 0f64;
+    for x in (slab[0] as i32 + 40)..((slab[0] + slab[2]) as i32 - 40) {
+        peak_edge = peak_edge.max(chroma_at(x, y_bot));
+    }
+    assert!(
+        peak_edge <= 0.25,
+        "bottom bevel reflection was not averaged along the edge: peak chroma swing {peak_edge:.4}"
+    );
+
+    // Bottom-right corner arc (outer radius = 16 + 12 = 28, sample at radius 25 -> 3 px inside
+    // silhouette across angles 10..80 degrees).
+    let corner_cx = slab[0] + slab[2] - 28.;
+    let corner_cy = slab[1] + slab[3] - 28.;
+    let mut peak_corner = 0f64;
+    for deg in (10..=80).step_by(5) {
+        let rad = f64::from(deg).to_radians();
+        let x = (corner_cx + 25. * rad.cos()).round() as i32;
+        let y = (corner_cy + 25. * rad.sin()).round() as i32;
+        peak_corner = peak_corner.max(chroma_at(x, y));
+    }
+    eprintln!("checker reflection chroma swing: bottom={peak_edge:.4}, corner={peak_corner:.4}");
+    assert!(
+        peak_corner <= 0.45,
+        "rounded corner fanned checker into sharp spokes: peak chroma swing {peak_corner:.4}"
+    );
+}
+
+#[test]
+fn edge_light_sheet_renders_frozen() {
+    let Some(dir) = std::env::var_os("GLASS_EDGE_SHEET_DUMP") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let sheet_config = |glass: &str| {
+        Config::parse_mem(&format!(
+            r##"
+            hotkey-overlay {{ skip-at-startup; }}
+            layout {{
+                gaps 40
+                center-focused-column "always"
+                background-color "{BACKDROP}"
+                focus-ring {{ off; }}
+                border {{ off; }}
+                shadow {{ off; }}
+            }}
+            material "edge" {{
+                glass {{
+                    {glass}
+                    backdrop-blur false
+                }}
+                response "default" {{
+                    {SHEET_RESPONSE}
+                }}
+            }}
+            window-rule {{
+                material "edge"
+                background-effect {{ blur false; noise 0; saturation 1; }}
+            }}
+            "##
+        ))
+        .unwrap()
+    };
+
+    for look in [SHEET_ACTIVE, SHEET_INACTIVE, SHEET_LIGHT] {
+        for (bg, pattern) in [
+            ("flat", None),
+            ("soft", Some(soft_backdrop as fn(u16, u16) -> u32)),
+            ("checker", Some(checker as fn(u16, u16) -> u32)),
+        ] {
+            let mut f = fixture(sheet_config(look.glass));
+            let id = f.add_client();
+            if let Some(pattern) = pattern {
+                backdrop_pattern(&mut f, id, pattern);
+            }
+            open(&mut f, id, (W, H), TRANSLUCENT);
+            f.niri_state().update_keyboard_focus();
+            f.niri().refresh_window_rules();
+            f.double_roundtrip(id);
+            set_time(&mut f, Duration::ZERO);
+            let win_id = f.niri().layout.windows().next().unwrap().1.id().get();
+            f.niri()
+                .set_window_signal(crate::niri::SetWindowSignalArgs {
+                    id: win_id,
+                    source: String::from("familiar"),
+                    accent: Some(String::from("#3fb8a8")),
+                    level: niri_ipc::SignalLevel::Active,
+                    motion: niri_ipc::SignalMotion::Static,
+                    tag: None,
+                    ttl_ms: None,
+                    after_level: None,
+                    after_motion: None,
+                    until_focus: false,
+                })
+                .unwrap();
+            f.niri_complete_animations();
+            let _ = render_at(&mut f, Duration::ZERO);
+            let rest = render_at(&mut f, REST);
+            let again = render_at(&mut f, REST);
+            assert_eq!(diff(&rest, &again).0, 0, "{} rest is not frozen", look.name);
+            let window = window_rects(&mut f)[0];
+            let renderer = renderer_name(&mut f);
+            let name = format!("sheet-{}-{bg}-rest", look.name);
+            std::fs::write(dir.join(format!("{name}.rgba")), &rest).unwrap();
+            let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+            crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &rest).unwrap();
+            let win = [window.loc.x, window.loc.y, window.size.w, window.size.h];
+            let (face, slab) = face_and_slab(look, window);
+            let json = format!(
+                r#"{{"size": [{OUT_W}, {OUT_H}], "window": {}, "face": {}, "slab": {}, "renderer": {renderer:?}}}"#,
+                rect_json(win),
+                rect_json(face),
+                rect_json(slab)
+            );
+            std::fs::write(dir.join(format!("{name}.json")), json).unwrap();
+        }
+    }
+}

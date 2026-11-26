@@ -2425,6 +2425,7 @@ mod tests {
             glass_signal_inputs(&accent_frame(Some([1., 0.133, 0.]), 1.), &glass, &tinted);
         assert_ne!(present.attenuation_color, absent.attenuation_color);
         declared("tint", &["accent", "accent-tint"]);
+        declared("reflection", &["accent", "accent-tint"]);
 
         // A sweep with no accent of its own borrows the frame's accent scaled
         // by presence, so its colour follows the accent signal frame to frame.

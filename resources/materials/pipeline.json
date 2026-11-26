@@ -434,16 +434,21 @@
         "thickness",
         "bevel",
         "bevel-profile",
+        "attenuation-color",
+        "attenuation-distance",
         "backdrop-blur",
         "roughness"
       ],
-      "responses": [],
+      "responses": [
+        "accent-tint",
+        "accent"
+      ],
       "optic": {
         "name": "reflection",
         "hook": "specular",
         "program": "material"
       },
-      "animated": false
+      "animated": true
     },
     {
       "id": "edge-highlight",
