@@ -4339,6 +4339,9 @@ impl Niri {
                     transition.update_render_elements(scale, transform);
                 }
 
+                // Every output in output_state is a layout monitor: add_output and
+                // remove_output change both together. The default (no hue, not
+                // animating) only covers a lookup between those two steps.
                 let hue = self
                     .layout
                     .monitor_for_output(out)

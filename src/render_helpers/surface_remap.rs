@@ -65,7 +65,8 @@ impl Default for HueBlend {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct OutputHue {
     pub blend: HueBlend,
-    /// A fade or switch blend is running, so frames must keep coming.
+    /// A hue fade is running, so frames must keep coming. Only fades set it: a workspace
+    /// switch blend keeps frames coming through the layout's own animation.
     pub animating: bool,
 }
 

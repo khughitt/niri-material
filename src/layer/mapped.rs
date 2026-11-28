@@ -70,7 +70,9 @@ pub struct MappedLayer {
     /// What the layer's output shows this frame.
     shell_hue: OutputHue,
 
-    /// Uniforms last drawn, so a change damages the surface once.
+    /// Uniforms from the last change that damaged the surface, so each change damages it
+    /// once. A config reload replaces `remap` without damage of its own: `update_config`
+    /// relies on the next per-frame `set_shell_hue` to see the new uniforms and damage.
     remap_drawn: Option<RemapUniforms>,
 
     /// Damage for the surface and for its pop-ups when the remap changes.

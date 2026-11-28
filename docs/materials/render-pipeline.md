@@ -54,7 +54,7 @@ pixels, before compositing. It is not a material stage and changes no pass
 order above; background effects behind the layer are unchanged.
 [shell-remap.md](shell-remap.md) describes the remap.
 
-Elements that carry effects, and they are different programs:
+Three elements carry effects, each drawn by a different program:
 
 | Element | Program | What it draws |
 | --- | --- | --- |

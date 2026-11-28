@@ -76,7 +76,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `Cargo.lock` | B | M | +2/-0 |
 | `Cargo.toml` | B | M | +4/-0 |
 | `README.md` | B | M | +37/-0 |
-| `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +48/-0 |
+| `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +55/-0 |
 | `docs/wiki/IPC.md` | B | M | +71/-0 |
 | `docs/wiki/Nvidia.md` | B | M | +7/-31 |
 | `justfile` | C | A | +151/-0 |
@@ -112,7 +112,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/input/pick_color_grab.rs` | B | M | +1/-0 |
 | `src/ipc/client.rs` | B | M | +56/-1 |
 | `src/ipc/server.rs` | B | M | +113/-1 |
-| `src/layer/mapped.rs` | B | M | +210/-8 |
+| `src/layer/mapped.rs` | B | M | +212/-8 |
 | `src/layer/mod.rs` | B | M | +7/-0 |
 | `src/layout/floating.rs` | B | M | +24/-6 |
 | `src/layout/mod.rs` | B | M | +200/-25 |
@@ -122,7 +122,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/tile.rs` | B | M | +3447/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
-| `src/niri.rs` | B | M | +381/-1 |
+| `src/niri.rs` | B | M | +384/-1 |
 | `src/protocols/foreign_toplevel.rs` | B | M | +6/-4 |
 | `src/render_helpers/background_effect.rs` | B | M | +12/-0 |
 | `src/render_helpers/blur.rs` | B | M | +113/-61 |

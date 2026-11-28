@@ -271,7 +271,14 @@ niri moves every pixel near the surface family (`surface`, `container`, `outline
 Text, icons and accents keep their colors.
 
 - `surface`, `container`, `outline`: the shell's surface family, required. Prism writes these from Noctalia's palette.
-- `material`: a material whose glass is dark enough for an opaque surface to match it, required. Its most open channel may pass at most 1% of the backdrop; lighter glass is a config error.
+- `material`: a material whose glass is dark enough for an opaque surface to match it, required. Its most open channel may pass at most 1% of the backdrop.
+
+These are config errors, reported when the config loads:
+
+- the material's most open channel passes more than 1% of the backdrop;
+- the material sets `aurora` or `iridescence`, which light the flat face;
+- the material reference carries a `response=`;
+- `surface` is lighter than Oklab L 0.4: the remap supports a dark Noctalia scheme.
 - `hue-chroma`: how strongly the surfaces take the held hue, from `0` (no hue, the default) to `0.1`.
 
 A workspace holds the hue of the last window that stayed its active window for a second while carrying a signal accent; windows without an accent keep that hue, and it clears when the window closes, leaves the workspace, or loses its accent.
