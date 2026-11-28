@@ -48,7 +48,7 @@ Code follows `tools/code-organization.md`.
   Git-running test modules and the coordinator call `isolate(os.environ)` (`scripts/testing/hermetic_git.py`).
 - Mandatory hygiene always runs locally: `just check-hygiene` (`tools/ops-check`,
   `tools/ops-docs` check, `scripts/gates/target-dir-check`, `scripts/testing/tooling_tests.py --check-paths`,
-  `scripts/gates/identity-check`, `tasks check`, `scripts/gates/upstream-report --check`,
+  `tasks check`, `scripts/gates/upstream-report --check`,
   `scripts/gates/package-pin --check`), commit-hook `scripts/gates/upstream-report --stage`, and
   `git lfs pre-push`. `just docs` regenerates identity regions from identity.toml.
   Pre-commit routes `tooling_full_paths` to `hook-pre-commit-full`, other code to

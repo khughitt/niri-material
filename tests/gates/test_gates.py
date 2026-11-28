@@ -299,7 +299,6 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
         replacements = {
             'hygiene_cmd': f'"{marker} hygiene"',
             'target_dir_cmd': f'"{marker} target-dir"',
-            'identity_cmd': f'"{marker} identity"',
             'check_after_cmd': f'"{marker} after"',
             'check_code_base_cmd': f'"{marker} lint"',
             'stage_report_cmd': f'"{marker} stage"',
@@ -336,8 +335,8 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
     def test_recipe_composition_modes_counts_and_route_hook_targets(self):
         self.recipe_fixture()
         hygiene_events = ['hygiene', 'target-dir', 'paths', 'after']
-        code_fast_events = ['lint', 'fast', 'identity']
-        code_full_events = ['lint', 'full', 'identity']
+        code_fast_events = ['lint', 'fast']
+        code_full_events = ['lint', 'full']
         cases = [
             ('check-hygiene', hygiene_events, [('check-hygiene', None)]),
             ('check-code', code_fast_events, [('check-code', 2)]),
@@ -850,7 +849,7 @@ class CiWorkflowTests(unittest.TestCase):
 
         hygiene_chain = (
             'python3 tools/ops-check && python3 tools/ops-docs check && '
-            'python3 scripts/gates/identity-check && python3 scripts/gates/upstream-report --check && '
+            'python3 scripts/gates/upstream-report --check && '
             'python3 scripts/gates/package-pin --check'
         )
         hygiene_indices = [i for i, s in enumerate(tooling_steps) if hygiene_chain in s]

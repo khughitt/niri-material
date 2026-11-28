@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-236 paths differ: 59 class B (seam), 154 class A (fork-only), 23 class C (scaffolding).
+234 paths differ: 59 class B (seam), 153 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +48/-0 |
 | `docs/wiki/IPC.md` | B | M | +71/-0 |
 | `docs/wiki/Nvidia.md` | B | M | +7/-31 |
-| `justfile` | C | A | +153/-0 |
+| `justfile` | C | A | +151/-0 |
 | `niri-config/Cargo.toml` | B | M | +2/-0 |
 | `niri-config/src/animations.rs` | B | M | +35/-0 |
 | `niri-config/src/layer_rule.rs` | B | M | +70/-1 |
@@ -95,7 +95,6 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `packaging/arch/.gitignore` | C | A | +6/-0 |
 | `packaging/arch/PKGBUILD` | C | A | +96/-0 |
 | `scripts/gates/__init__.py` | C | A | +3/-0 |
-| `scripts/gates/identity-check` | C | A | +57/-0 |
 | `scripts/gates/package-pin` | C | A | +109/-0 |
 | `scripts/gates/target-dir-check` | C | A | +144/-0 |
 | `scripts/gates/test-affected` | C | A | +135/-0 |

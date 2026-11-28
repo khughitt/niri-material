@@ -20,9 +20,8 @@ tt := "python3 tools/tt"
 # fast_cmd selects affected Rust packages; test_cmd stays Rust-only for CI.
 # check_hygiene_cmd runs mandatory hygiene (ops-check, ops-docs check), target
 # isolation, static lifecycle path coverage, and repository consistency checks.
-# check_code_cmd and check_code_full_cmd run rustfmt, clippy, tooling tests, and
-# identity-check so a fixture leaking a commit identity into .git/config fails
-# the run whose tests leaked it even when hygiene already ran first.
+# check_code_cmd and check_code_full_cmd run rustfmt, clippy and tooling tests. A commit
+# identity leaked into .git/config is refused by the global identity-check git hook.
 nextest_cmd := "cargo nextest run --status-level fail --final-status-level fail"
 fast_cmd := "python3 scripts/gates/test-affected --status-level fail --final-status-level fail"
 one_cmd := nextest_cmd
@@ -33,13 +32,12 @@ tooling_full_cmd := "env NIRI_TOOLING_FAST=0 python3 -m scripts.testing.tooling_
 tooling_paths_cmd := "env NIRI_TOOLING_FAST=0 python3 -m scripts.testing.tooling_tests --check-paths"
 hygiene_cmd := "python3 tools/ops-check && python3 tools/ops-docs check"
 target_dir_cmd := "python3 scripts/gates/target-dir-check"
-identity_cmd := "python3 scripts/gates/identity-check"
-check_after_cmd := identity_cmd + " && tasks check && python3 scripts/gates/upstream-report --check && python3 scripts/gates/package-pin --check"
+check_after_cmd := "tasks check && python3 scripts/gates/upstream-report --check && python3 scripts/gates/package-pin --check"
 check_hygiene_cmd := hygiene_cmd + " && " + target_dir_cmd + " && " + tooling_paths_cmd + " && " + check_after_cmd
 docs_check_cmd := check_hygiene_cmd
 check_code_base_cmd := "rustup run nightly cargo fmt --all -- --check && cargo clippy --all --all-targets"
-check_code_cmd := check_code_base_cmd + " && " + tooling_fast_cmd + " && " + identity_cmd
-check_code_full_cmd := check_code_base_cmd + " && " + tooling_full_cmd + " && " + identity_cmd
+check_code_cmd := check_code_base_cmd + " && " + tooling_fast_cmd
+check_code_full_cmd := check_code_base_cmd + " && " + tooling_full_cmd
 
 # docs_paths holds root guides only: material docs and wiki contain Rust test
 # inputs, so they take a code route. Both routes keep the consistency checks.
