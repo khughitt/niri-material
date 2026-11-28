@@ -2,6 +2,10 @@
 
 Types and helpers for interfacing with the [niri](https://github.com/niri-wm/niri) Wayland compositor.
 
+## Usage
+
+How to connect to the socket (`$NIRI_SOCKET`), frame requests and replies, and read an event stream on its own socket is described in the crate documentation: [docs.rs/niri-ipc](https://docs.rs/niri-ipc), or the module docs at the top of [`src/lib.rs`](src/lib.rs).
+
 ## Backwards compatibility
 
 This crate follows the niri version.
