@@ -32,8 +32,9 @@ repositories:
 paru -S wlrctl        # or any AUR helper / makepkg
 ```
 
-`host-budget`, `host-load` and `display-dim` come from the ops repository's
-`bin/`, linked onto `~/.local/bin` by its install recipe. `scripts/capture/capture-meta` ships with this repository.
+`host-budget` and `host-load` come from the ops repository's `bin/`, linked
+onto `~/.local/bin` by its install recipe. `display-dim` comes from the
+dotfiles repository, installed as `~/bin/display-dim`. `scripts/capture/capture-meta` ships with this repository.
 
 ## Passwordless VT switching (real-TTY lane)
 
@@ -96,7 +97,7 @@ ddcutil getvcp 10                                          # brightness and its 
 If `ddcutil detect` finds nothing, compare `sudo ddcutil detect`: success
 there means permissions; failure there too means the monitor or driver does
 not answer DDC, and overnight runs simply stay undimmed. The dimming helper
-itself is ops's `display-dim`.
+itself is the dotfiles repository's `display-dim`.
 
 ## Other host state the lanes assume
 
