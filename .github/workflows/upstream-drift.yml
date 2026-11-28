@@ -26,8 +26,12 @@ jobs:
           fetch-depth: 0
           show-progress: false
 
-      - name: Tooling tests
-        run: python3 -m unittest discover -s tests -t .
+      # Only the upstream-report tests: the rest of the tooling suite needs just,
+      # ImageMagick and apt packages this runner does not install, and ci.yml
+      # already runs it in full. Discovering every test here failed every weekly
+      # run before the drift check could start.
+      - name: Upstream report tests
+        run: python3 -m unittest tests.gates.test_upstream_report
 
       - name: Report freshness
         run: python3 scripts/gates/upstream-report --check
