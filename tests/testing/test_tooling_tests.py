@@ -543,18 +543,34 @@ class StaticCoverageTests(unittest.TestCase):
                         self.check(self.patterns + ['scripts/capture/extra-client.py'])
         entry.write_text(original)
 
+    @staticmethod
+    def quoted_local_imports(driver):
+        """Repository-local modules imported by a driver's quoted Python heredocs, as paths."""
+        local = ('scripts.', 'tests.')
+        modules = []
+        for body in re.findall(r"<<'PY'\n(.*?)^PY$", driver, re.M | re.S):
+            for node in ast.walk(ast.parse(body)):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    modules.append(node.module)
+                elif isinstance(node, ast.Import):
+                    modules.extend(alias.name for alias in node.names)
+        return [m.replace('.', '/') + '.py' for m in modules if m.startswith(local)]
+
     def test_quoted_python_imports_are_declared_seeds(self):
         from scripts.testing import tooling_tests
         driver = (ROOT / 'scripts/capture/optic-settling-smoke.sh').read_text()
-        imports = []
-        for body in re.findall(r"<<'PY'\n(.*?)^PY$", driver, re.M | re.S):
-            for node in ast.walk(ast.parse(body)):
-                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(('scripts.', 'tests.')):
-                    imports.append(node.module.replace('.', '/') + '.py')
+        imports = self.quoted_local_imports(driver)
         self.assertTrue(imports, 'no local heredoc import was checked')
         seeds = getattr(tooling_tests, 'LIFECYCLE_PYTHON_SEEDS', ())
         for path in imports:
             self.assertIn(path, seeds)
+
+    def test_quoted_plain_import_is_collected(self):
+        from scripts.testing import tooling_tests
+        driver = "python3 - <<'PY'\nimport json, scripts.capture.extra_helper as helper\nPY\n"
+        imports = self.quoted_local_imports(driver)
+        self.assertEqual(imports, ['scripts/capture/extra_helper.py'])
+        self.assertNotIn(imports[0], getattr(tooling_tests, 'LIFECYCLE_PYTHON_SEEDS', ()))
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
