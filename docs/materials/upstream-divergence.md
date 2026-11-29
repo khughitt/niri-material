@@ -122,7 +122,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/tile.rs` | B | M | +3447/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
-| `src/niri.rs` | B | M | +405/-1 |
+| `src/niri.rs` | B | M | +410/-1 |
 | `src/protocols/foreign_toplevel.rs` | B | M | +6/-4 |
 | `src/render_helpers/background_effect.rs` | B | M | +12/-0 |
 | `src/render_helpers/blur.rs` | B | M | +113/-61 |

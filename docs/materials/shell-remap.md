@@ -97,11 +97,11 @@ linear blend of target families in Oklab. Each output shows its active
 workspace's hue, and during a switch blends the two workspaces it shows by
 the fractional render index; every remapped layer on an output reads that
 one value. While a fade or blend runs the layers count as animating, and a
-timer wakes the outputs when a pending window reaches the dwell. While no
-mapped layer has a remap the resolver takes no observations and arms no
-timer; it keeps what it held, and the first frame with a remapped layer
-resumes from it, so restarting the shell does not restart a settled
-workspace's dwell. `src/tests/shell_hue.rs` and the tests in `shell_hue.rs` pin these rules.
+timer wakes the outputs when a pending window reaches the dwell. The
+resolver runs whether or not a layer is remapped, so a bar mapped later
+shows the hue the rules give at once; with no remapped layer the timer
+settles the resolver without drawing a frame.
+`src/tests/shell_hue.rs` and the tests in `shell_hue.rs` pin these rules.
 
 ## Failures
 

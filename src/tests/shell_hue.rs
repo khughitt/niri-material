@@ -15,7 +15,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use super::client::{ClientId, LayerConfigureProps};
 use super::*;
 use crate::layout::shell_hue::HOLD_DWELL;
-use crate::niri::SetWindowSignalArgs;
+use crate::niri::{RedrawState, SetWindowSignalArgs};
 use crate::render_helpers::shaders::Shaders;
 use crate::render_helpers::surface_remap::{HueBlend, OutputHue};
 use crate::render_helpers::{RenderCtx, RenderTarget};
@@ -596,42 +596,90 @@ fn an_unchanged_deadline_keeps_its_timer() {
     );
 }
 
+fn cyan() -> HueBlend {
+    HueBlend::from_accent("#3cc6e5".parse().unwrap())
+}
+
+fn active_workspace_hue(f: &mut Fixture) -> HueBlend {
+    let niri = f.niri();
+    let ws = niri
+        .layout
+        .monitors()
+        .next()
+        .unwrap()
+        .active_workspace_ref()
+        .id();
+    niri.shell_hue.current(ws)
+}
+
 #[test]
-fn no_remapped_layer_leaves_the_resolver_idle() {
+fn a_settle_with_no_remapped_layer_draws_no_frame() {
     let mut f = Fixture::with_config(look(""));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     open_layer(&mut f, id, "other", None);
     let t0 = focus_the_agent(&mut f, id);
     frame_at(&mut f, t0);
+    assert_eq!(f.niri().shell_hue.next_deadline(), Some(t0 + HOLD_DWELL));
+
+    for state in f.niri().output_state.values_mut() {
+        state.redraw_state = RedrawState::Idle;
+    }
+    f.niri().clock.set_unadjusted(t0 + HOLD_DWELL);
+    f.niri().on_shell_hue_deadline();
     assert_eq!(
-        f.niri().shell_hue.next_deadline(),
-        None,
-        "no layer draws a remap, so nothing feeds the resolver"
+        active_workspace_hue(&mut f),
+        red(),
+        "the resolver settles without a frame"
     );
-    redraw_all(&mut f);
-    assert!(f.niri().shell_hue_timer.is_none(), "and no timer is armed");
+    assert!(
+        f.niri()
+            .output_state
+            .values()
+            .all(|state| matches!(state.redraw_state, RedrawState::Idle)),
+        "nothing draws the hue, so nothing is redrawn"
+    );
 }
 
 #[test]
-fn opening_a_remapped_layer_starts_the_resolver() {
+fn a_bar_mapped_after_the_dwell_shows_the_settled_hue() {
     let mut f = Fixture::with_config(look(""));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let t0 = focus_the_agent(&mut f, id);
     frame_at(&mut f, t0);
-    assert_eq!(f.niri().shell_hue.next_deadline(), None);
+    frame_at(&mut f, t0 + Duration::from_millis(1100));
 
     open_layer(&mut f, id, "bar", None);
-    let t1 = f.niri().clock.now_unadjusted();
-    frame_at(&mut f, t1);
-    let deadline = f
-        .niri()
-        .shell_hue
-        .next_deadline()
-        .expect("the agent's dwell is pending once the bar is open");
-    frame_at(&mut f, deadline);
-    assert_eq!(layer(&mut f, "bar").shell_hue().blend, red());
+    assert_eq!(
+        layer(&mut f, "bar").shell_hue().blend,
+        red(),
+        "the agent counted before the bar existed"
+    );
+}
+
+#[test]
+fn a_bar_mapped_after_a_change_shows_the_new_hue() {
+    let mut f = Fixture::with_config(look(""));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let t0 = focus_the_agent(&mut f, id);
+    frame_at(&mut f, t0);
+    frame_at(&mut f, t0 + Duration::from_millis(1100));
+
+    let other = window_id(&mut f, "other");
+    set_accent(&mut f, other, "#3cc6e5");
+    f.niri().layout.focus_right();
+    assert_eq!(active_window_id(&mut f), Some(other));
+    frame_at(&mut f, t0 + Duration::from_millis(2000));
+    frame_at(&mut f, t0 + Duration::from_millis(3100));
+
+    open_layer(&mut f, id, "bar", None);
+    assert_eq!(
+        layer(&mut f, "bar").shell_hue().blend,
+        cyan(),
+        "the bar shows the window that settled while it was away"
+    );
 }
 
 #[test]
