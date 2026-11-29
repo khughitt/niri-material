@@ -235,7 +235,7 @@ pub struct Niri {
     /// (docs/materials/shell-remap.md#project-hue).
     pub shell_hue: crate::layout::shell_hue::ShellHue<WorkspaceId, MappedId>,
     /// Redraw armed for the next pending hue settle.
-    pub shell_hue_timer: Option<RegistrationToken>,
+    pub shell_hue_timer: Option<(RegistrationToken, Duration)>,
 
     // This space does not actually contain any windows, but all outputs are mapped into it
     // according to their global position.
@@ -2434,12 +2434,21 @@ impl Niri {
     }
 
     /// A window settles after the dwell with nothing else redrawing; wake
-    /// the outputs then so the hue arrives on time.
+    /// the outputs then so the hue arrives on time. Runs after every render,
+    /// so it re-inserts the timer only when the deadline changes; with no
+    /// remapped layer the resolver is idle and nothing is armed.
     pub fn arm_shell_hue_timer(&mut self) {
-        if let Some(token) = self.shell_hue_timer.take() {
+        let deadline = self
+            .any_layer_remapped()
+            .then(|| self.shell_hue.next_deadline())
+            .flatten();
+        if self.shell_hue_timer.map(|(_, armed)| armed) == deadline {
+            return;
+        }
+        if let Some((token, _)) = self.shell_hue_timer.take() {
             self.event_loop.remove(token);
         }
-        let Some(deadline) = self.shell_hue.next_deadline() else {
+        let Some(deadline) = deadline else {
             return;
         };
         let delay = deadline.saturating_sub(get_monotonic_time());
@@ -2451,7 +2460,7 @@ impl Niri {
                 TimeoutAction::Drop
             })
             .unwrap();
-        self.shell_hue_timer = Some(token);
+        self.shell_hue_timer = Some((token, deadline));
     }
 
     pub fn new(
@@ -4364,10 +4373,22 @@ impl Niri {
         }
     }
 
-    /// Feeds the shell hue resolver what every workspace shows now.
+    /// Whether any mapped layer draws through a surface remap, the only
+    /// reader of the shell hue.
+    fn any_layer_remapped(&self) -> bool {
+        self.mapped_layer_surfaces.values().any(|m| m.has_remap())
+    }
+
+    /// Feeds the shell hue resolver what every workspace shows now. Idle
+    /// while no layer is remapped: the resolver keeps its state, and the
+    /// first frame with a remapped layer resumes from it.
     fn update_shell_hue(&mut self) {
         use crate::layout::shell_hue::WorkspaceObs;
         use crate::layout::LayoutElement as _;
+
+        if !self.any_layer_remapped() {
+            return;
+        }
 
         // The resolver has two time sources: this `now`, for the dwell, and
         // the clock `Niri::new` gave it, for its fades. Both must be the same
@@ -4383,7 +4404,7 @@ impl Niri {
                 active: ws.active_window().map(|w| w.id()),
                 windows: ws
                     .windows()
-                    .map(|w| (w.id(), w.signal(now).and_then(|s| s.accent)))
+                    .map(|w| (w.id(), w.signal_accent(now)))
                     .collect(),
             })
             .collect();

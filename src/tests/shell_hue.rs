@@ -542,7 +542,7 @@ fn redraw_all(f: &mut Fixture) {
 
 fn drop_shell_hue_timer(f: &mut Fixture) {
     let niri = f.niri();
-    if let Some(token) = niri.shell_hue_timer.take() {
+    if let Some((token, _)) = niri.shell_hue_timer.take() {
         niri.event_loop.remove(token);
     }
 }
@@ -572,6 +572,66 @@ fn a_pending_settle_arms_a_redraw_deadline() {
         f.niri().shell_hue_timer.is_none(),
         "nothing pending, nothing armed"
     );
+}
+
+#[test]
+fn an_unchanged_deadline_keeps_its_timer() {
+    let mut f = Fixture::with_config(look(""));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    open_layer(&mut f, id, "bar", None);
+    let t0 = focus_the_agent(&mut f, id);
+    frame_at(&mut f, t0);
+    drop_shell_hue_timer(&mut f);
+    redraw_all(&mut f);
+    let first = f
+        .niri()
+        .shell_hue_timer
+        .expect("the redraw armed the settle");
+    redraw_all(&mut f);
+    assert_eq!(
+        f.niri().shell_hue_timer,
+        Some(first),
+        "a second frame with the same deadline leaves the timer alone"
+    );
+}
+
+#[test]
+fn no_remapped_layer_leaves_the_resolver_idle() {
+    let mut f = Fixture::with_config(look(""));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    open_layer(&mut f, id, "other", None);
+    let t0 = focus_the_agent(&mut f, id);
+    frame_at(&mut f, t0);
+    assert_eq!(
+        f.niri().shell_hue.next_deadline(),
+        None,
+        "no layer draws a remap, so nothing feeds the resolver"
+    );
+    redraw_all(&mut f);
+    assert!(f.niri().shell_hue_timer.is_none(), "and no timer is armed");
+}
+
+#[test]
+fn opening_a_remapped_layer_starts_the_resolver() {
+    let mut f = Fixture::with_config(look(""));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let t0 = focus_the_agent(&mut f, id);
+    frame_at(&mut f, t0);
+    assert_eq!(f.niri().shell_hue.next_deadline(), None);
+
+    open_layer(&mut f, id, "bar", None);
+    let t1 = f.niri().clock.now_unadjusted();
+    frame_at(&mut f, t1);
+    let deadline = f
+        .niri()
+        .shell_hue
+        .next_deadline()
+        .expect("the agent's dwell is pending once the bar is open");
+    frame_at(&mut f, deadline);
+    assert_eq!(layer(&mut f, "bar").shell_hue().blend, red());
 }
 
 #[test]

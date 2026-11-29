@@ -1026,6 +1026,10 @@ impl LayoutElement for Mapped {
         self.signals.fold(now)
     }
 
+    fn signal_accent(&self, now: Duration) -> Option<niri_config::Color> {
+        self.signals.accent(now)
+    }
+
     fn set_activated(&mut self, active: bool) {
         let changed = self.toplevel().with_pending_state(|state| {
             if active {

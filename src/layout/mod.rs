@@ -289,6 +289,10 @@ pub trait LayoutElement {
     /// The folded window signal at `now`, if any source has written one.
     fn signal(&self, now: Duration) -> Option<crate::window::signal::Folded>;
 
+    /// The folded signal's accent at `now`: `signal(now)?.accent` without the
+    /// rest of the fold.
+    fn signal_accent(&self, now: Duration) -> Option<niri_config::Color>;
+
     fn configure_intent(&self) -> ConfigureIntent;
     fn send_pending_configure(&mut self);
 

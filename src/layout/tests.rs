@@ -303,6 +303,10 @@ impl LayoutElement for TestWindow {
     fn signal(&self, _now: Duration) -> Option<crate::window::signal::Folded> {
         self.0.signal.borrow().clone()
     }
+
+    fn signal_accent(&self, _now: Duration) -> Option<niri_config::Color> {
+        self.0.signal.borrow().as_ref().and_then(|s| s.accent)
+    }
 }
 
 fn arbitrary_size() -> impl Strategy<Value = Size<i32, Logical>> {

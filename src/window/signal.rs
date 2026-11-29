@@ -333,10 +333,8 @@ impl WindowSignals {
         slots.chain(impulses).min()
     }
 
-    pub fn fold(&self, now: Duration) -> Option<Folded> {
-        if self.slots.is_empty() {
-            return None;
-        }
+    /// The highest effective level at `now` and the latest slot holding it.
+    fn winner(&self, now: Duration) -> Option<(SignalLevel, SignalMotion, &Slot)> {
         let effective = |s: &Slot| match s.expires {
             Some(e) if now >= e.at => (e.after_level, e.after_motion),
             _ => (s.level, s.motion),
@@ -347,16 +345,31 @@ impl WindowSignals {
             .iter()
             .rev()
             .find(|(_, s)| effective(s).0 == max_level)?;
-        let accent = winner
+        Some((max_level, effective(winner).1, winner))
+    }
+
+    fn accent_of(&self, winner: &Slot) -> Option<Color> {
+        winner
             .accent
-            .or_else(|| self.slots.iter().find_map(|(_, s)| s.accent));
+            .or_else(|| self.slots.iter().find_map(|(_, s)| s.accent))
+    }
+
+    /// The folded accent alone, without building the rest of `fold`.
+    pub fn accent(&self, now: Duration) -> Option<Color> {
+        let (_, _, winner) = self.winner(now)?;
+        self.accent_of(winner)
+    }
+
+    pub fn fold(&self, now: Duration) -> Option<Folded> {
+        let (max_level, motion, winner) = self.winner(now)?;
+        let accent = self.accent_of(winner);
         let tag = winner
             .tag
             .clone()
             .or_else(|| self.slots.iter().find_map(|(_, s)| s.tag.clone()));
         Some(Folded {
             level: max_level,
-            motion: effective(winner).1,
+            motion,
             accent,
             tag,
             sources: self.slots.iter().map(|(n, _)| n.clone()).collect(),
@@ -519,6 +532,52 @@ mod tests {
         );
         assert!(SetSlot::validate_ttl(Some(ms(10)), None, None).is_err());
         assert!(s.set("a", set(L::Quiet, M::Static), ms(1)).is_ok());
+    }
+
+    #[test]
+    fn accent_matches_the_fold() {
+        let mut s = WindowSignals::default();
+        assert_eq!(s.accent(ms(0)), None);
+        let a = parse_accent("#112233").unwrap();
+        let b = parse_accent("#e5a33c").unwrap();
+        let decays_at = |at: u64| {
+            Some(Expiry {
+                at: ms(at),
+                after_level: L::Quiet,
+                after_motion: M::Static,
+            })
+        };
+        s.set(
+            "a",
+            SetSlot {
+                accent: Some(a),
+                expiry: decays_at(1000),
+                ..set(L::Demand, M::Pulse)
+            },
+            ms(0),
+        )
+        .unwrap();
+        s.set(
+            "b",
+            SetSlot {
+                accent: Some(b),
+                expiry: decays_at(2000),
+                ..set(L::Notice, M::Static)
+            },
+            ms(1),
+        )
+        .unwrap();
+        s.set("u", set(L::Active, M::Static), ms(2)).unwrap();
+        for now in [ms(2), ms(999), ms(1000), ms(1999), ms(2000), ms(5000)] {
+            assert_eq!(s.accent(now), s.fold(now).unwrap().accent, "at {now:?}");
+        }
+        assert_eq!(s.accent(ms(999)), Some(a), "the demanding slot wins");
+        assert_eq!(s.accent(ms(1000)), Some(b), "then the noticing one");
+        assert_eq!(
+            s.accent(ms(2000)),
+            Some(a),
+            "an accentless winner falls back to the first accent written"
+        );
     }
 
     #[test]

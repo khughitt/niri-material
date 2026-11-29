@@ -200,6 +200,10 @@ impl MappedLayer {
         self.rules.baba_is_float || (self.remap.is_some() && self.shell_hue.animating)
     }
 
+    pub fn has_remap(&self) -> bool {
+        self.remap.is_some()
+    }
+
     pub fn remap_uniforms(&self) -> Option<RemapUniforms> {
         self.remap
             .as_ref()
