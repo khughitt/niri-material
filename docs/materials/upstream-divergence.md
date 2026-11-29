@@ -91,7 +91,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `niri-visual-tests/src/cases/layout.rs` | B | M | +1/-0 |
 | `niri-visual-tests/src/cases/tile.rs` | B | M | +12/-8 |
 | `niri-visual-tests/src/cases/window.rs` | B | M | +1/-0 |
-| `niri-visual-tests/src/test_window.rs` | B | M | +19/-1 |
+| `niri-visual-tests/src/test_window.rs` | B | M | +23/-1 |
 | `packaging/arch/.gitignore` | C | A | +6/-0 |
 | `packaging/arch/PKGBUILD` | C | A | +96/-0 |
 | `scripts/gates/__init__.py` | C | A | +3/-0 |

@@ -284,4 +284,8 @@ impl LayoutElement for TestWindow {
     fn signal(&self, _now: Duration) -> Option<niri::window::signal::Folded> {
         None
     }
+
+    fn signal_accent(&self, _now: Duration) -> Option<niri_config::Color> {
+        None
+    }
 }
