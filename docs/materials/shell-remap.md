@@ -59,8 +59,9 @@ a neutral backdrop unchanged.
 `RemapSetup` turns the node and the face into the target family: the
 surface takes the face's Oklab L, a and b; the container and the outline
 keep their L offset and their chroma excess over the source surface and take
-the target's hue. A hue (next section) changes only the target's chroma and
-hue.
+the target's hue. A glass face with Oklab chroma below 0.0001 supplies no
+hue direction for these chroma steps. A project hue (next section) changes
+only the target's chroma and hue.
 
 Per pixel, `surface_remap.frag` (mirrored by `RemapUniforms::apply`):
 

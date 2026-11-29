@@ -76,7 +76,7 @@ pub struct RemapSetup {
     sources: [[f64; 3]; 3],
     /// Oklab of the glass face over the reference backdrop.
     face: [f64; 3],
-    /// Unit hue direction of the face, zero when it has no chroma.
+    /// Unit hue direction of the face, zero below the face chroma cutoff.
     face_dir: [f64; 2],
     /// Per role: (ΔL, ΔC ≥ 0) from the source surface.
     role_offsets: [(f64, f64); 3],
@@ -93,7 +93,8 @@ impl RemapSetup {
         let sources = [remap.surface, remap.container, remap.outline].map(color_to_oklab);
         let face = linear_to_oklab(face_srgb.map(srgb_to_linear));
         let face_c = chroma(face);
-        let face_dir = if face_c > 1e-9 {
+        // Oklab conversion leaves a small chroma residual even for gray.
+        let face_dir = if face_c >= 1e-4 {
             [face[1] / face_c, face[2] / face_c]
         } else {
             [0., 0.]
@@ -265,6 +266,17 @@ mod tests {
                 assert!((got[i] - want[i]).abs() <= 1, "{got:?} vs {want:?}");
             }
         }
+    }
+
+    #[test]
+    fn gray_face_keeps_the_outline_achromatic() {
+        let setup = RemapSetup::with_face(&live(), [25. / 255.; 3]);
+        let [surface, _, outline] = setup.family(HueBlend::NEUTRAL);
+        assert!(chroma(outline) < 1e-4, "outline: {outline:?}");
+        assert!(
+            outline[0] > surface[0],
+            "outline: {outline:?}, surface: {surface:?}"
+        );
     }
 
     #[test]
