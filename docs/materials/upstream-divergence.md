@@ -152,11 +152,11 @@ Generated against a fetched upstream. Refreshed weekly by
 it is. Do not edit by hand; run `just upstream-report --drift`.
 
 <!-- BEGIN GENERATED: drift -->
-As of **2026-10-11**: baseline tree `7b010d1b3ab2`, fork `afea4c26fa84`, upstream `upstream/main` at `5fe8877926bd`.
+As of **2026-11-29**: baseline tree `7b010d1b3ab2`, fork `85ad64ca7ac0`, upstream `upstream/main` at `0e0d706c3bb7`.
 
 This is a three-way merge of final trees. It does not predict a rebase, which replays commits individually, and it says nothing about whether the result compiles or behaves correctly.
 
-**12 conflicting path(s).**
+**17 conflicting path(s).**
 
 | Seam path | Upstream name | Upstream commits since baseline | Upstream status | Conflict | Acknowledged |
 | --- | --- | --- | --- | --- | --- |
@@ -164,62 +164,73 @@ This is a three-way merge of final trees. It does not predict a rebase, which re
 | `.github/ISSUE_TEMPLATE/bug_report.md` | same | 3 | - | - | - |
 | `.github/ISSUE_TEMPLATE/config.yml` | same | 1 | - | - | - |
 | `.github/dependabot.yml` | same | 0 | - | - | - |
-| `.github/workflows/ci.yml` | same | 6 | - | - | - |
+| `.github/workflows/ci.yml` | same | 11 | - | yes | yes |
 | `.github/workflows/release.yml` | same | 0 | - | - | - |
 | `.gitignore` | same | 0 | - | - | - |
-| `Cargo.lock` | same | 13 | - | - | - |
-| `Cargo.toml` | same | 14 | - | - | - |
+| `Cargo.lock` | same | 18 | - | - | - |
+| `Cargo.toml` | same | 22 | - | - | - |
+| `README.md` | same | 4 | - | - | - |
+| `docs/wiki/Configuration:-Layer-Rules.md` | same | 2 | - | - | - |
 | `docs/wiki/IPC.md` | same | 1 | - | - | - |
 | `docs/wiki/Nvidia.md` | same | 0 | - | - | - |
-| `niri-config/Cargo.toml` | same | 2 | - | yes | yes |
-| `niri-config/src/animations.rs` | same | 1 | - | - | - |
-| `niri-config/src/lib.rs` | same | 11 | - | yes | yes |
-| `niri-config/src/window_rule.rs` | same | 3 | - | - | - |
-| `niri-ipc/src/lib.rs` | same | 3 | - | - | - |
-| `niri-ipc/src/state.rs` | same | 0 | - | - | - |
+| `niri-config/Cargo.toml` | same | 3 | - | yes | yes |
+| `niri-config/src/animations.rs` | same | 2 | - | - | - |
+| `niri-config/src/layer_rule.rs` | same | 2 | - | - | - |
+| `niri-config/src/lib.rs` | same | 25 | - | yes | yes |
+| `niri-config/src/window_rule.rs` | same | 7 | - | - | - |
+| `niri-ipc/README.md` | same | 0 | - | - | - |
+| `niri-ipc/src/lib.rs` | same | 14 | - | - | - |
+| `niri-ipc/src/state.rs` | same | 2 | - | yes | yes |
 | `niri-visual-tests/src/cases/layout.rs` | same | 0 | - | - | - |
 | `niri-visual-tests/src/cases/tile.rs` | same | 0 | - | - | - |
 | `niri-visual-tests/src/cases/window.rs` | same | 0 | - | - | - |
 | `niri-visual-tests/src/test_window.rs` | same | 0 | - | - | - |
 | `src/animation/clock.rs` | same | 0 | - | - | - |
-| `src/backend/tty.rs` | same | 13 | - | - | - |
-| `src/backend/winit.rs` | same | 7 | - | - | - |
+| `src/backend/tty.rs` | same | 23 | - | - | - |
+| `src/backend/winit.rs` | same | 12 | - | - | - |
 | `src/cli.rs` | same | 1 | - | - | - |
 | `src/handlers/compositor.rs` | same | 2 | - | - | - |
-| `src/handlers/layer_shell.rs` | same | 1 | - | - | - |
-| `src/handlers/xdg_shell.rs` | same | 6 | - | - | - |
+| `src/handlers/layer_shell.rs` | same | 2 | - | - | - |
+| `src/handlers/xdg_shell.rs` | same | 10 | - | - | - |
 | `src/input/pick_color_grab.rs` | same | 0 | - | - | - |
-| `src/ipc/client.rs` | same | 6 | - | - | - |
-| `src/ipc/server.rs` | same | 2 | - | - | - |
-| `src/layout/floating.rs` | same | 4 | - | yes | yes |
-| `src/layout/mod.rs` | same | 10 | - | - | - |
-| `src/layout/monitor.rs` | same | 8 | - | yes | yes |
-| `src/layout/scrolling.rs` | same | 13 | - | yes | yes |
-| `src/layout/tests.rs` | same | 2 | - | - | - |
-| `src/layout/tile.rs` | same | 2 | - | yes | yes |
-| `src/layout/workspace.rs` | same | 7 | - | yes | yes |
+| `src/ipc/client.rs` | same | 8 | - | - | - |
+| `src/ipc/server.rs` | same | 7 | - | - | - |
+| `src/layer/mapped.rs` | same | 3 | - | yes | yes |
+| `src/layer/mod.rs` | same | 1 | - | - | - |
+| `src/layout/floating.rs` | same | 5 | - | yes | yes |
+| `src/layout/mod.rs` | same | 17 | - | - | - |
+| `src/layout/monitor.rs` | same | 12 | - | yes | yes |
+| `src/layout/scrolling.rs` | same | 25 | - | yes | yes |
+| `src/layout/tests.rs` | same | 8 | - | yes | yes |
+| `src/layout/tile.rs` | same | 6 | - | yes | yes |
+| `src/layout/workspace.rs` | same | 11 | - | yes | yes |
 | `src/lib.rs` | same | 0 | - | - | - |
-| `src/niri.rs` | same | 25 | - | yes | yes |
-| `src/protocols/foreign_toplevel.rs` | same | 1 | - | yes | yes |
+| `src/niri.rs` | same | 74 | - | yes | yes |
+| `src/protocols/foreign_toplevel.rs` | same | 2 | - | yes | yes |
+| `src/render_helpers/background_effect.rs` | same | 1 | - | - | - |
 | `src/render_helpers/blur.rs` | same | 1 | - | yes | yes |
 | `src/render_helpers/effect_buffer.rs` | same | 0 | - | - | - |
-| `src/render_helpers/mod.rs` | same | 3 | - | - | - |
-| `src/render_helpers/resize.rs` | same | 0 | - | - | - |
+| `src/render_helpers/mod.rs` | same | 6 | - | - | - |
+| `src/render_helpers/resize.rs` | same | 1 | - | - | - |
 | `src/render_helpers/shaders/mod.rs` | same | 0 | - | - | - |
-| `src/screencasting/mod.rs` | same | 4 | - | - | - |
-| `src/tests/client.rs` | same | 3 | - | yes | yes |
+| `src/screencasting/mod.rs` | same | 8 | - | - | - |
+| `src/tests/client.rs` | same | 7 | - | yes | yes |
 | `src/tests/fixture.rs` | same | 0 | - | - | - |
 | `src/tests/mod.rs` | same | 2 | - | yes | yes |
-| `src/window/mapped.rs` | same | 0 | - | - | - |
-| `src/window/mod.rs` | same | 3 | - | - | - |
+| `src/window/mapped.rs` | same | 5 | - | yes | yes |
+| `src/window/mod.rs` | same | 6 | - | - | - |
 
 Conflict notices, verbatim and unparsed:
 
+    CONFLICT (content): Merge conflict in .github/workflows/ci.yml
     CONFLICT (content): Merge conflict in niri-config/Cargo.toml
     CONFLICT (content): Merge conflict in niri-config/src/lib.rs
+    CONFLICT (content): Merge conflict in niri-ipc/src/state.rs
+    CONFLICT (content): Merge conflict in src/layer/mapped.rs
     CONFLICT (content): Merge conflict in src/layout/floating.rs
     CONFLICT (content): Merge conflict in src/layout/monitor.rs
     CONFLICT (content): Merge conflict in src/layout/scrolling.rs
+    CONFLICT (content): Merge conflict in src/layout/tests.rs
     CONFLICT (content): Merge conflict in src/layout/tile.rs
     CONFLICT (content): Merge conflict in src/layout/workspace.rs
     CONFLICT (content): Merge conflict in src/niri.rs
@@ -227,6 +238,7 @@ Conflict notices, verbatim and unparsed:
     CONFLICT (content): Merge conflict in src/render_helpers/blur.rs
     CONFLICT (content): Merge conflict in src/tests/client.rs
     CONFLICT (content): Merge conflict in src/tests/mod.rs
+    CONFLICT (content): Merge conflict in src/window/mapped.rs
 <!-- END GENERATED: drift -->
 
 ## Rebase procedure

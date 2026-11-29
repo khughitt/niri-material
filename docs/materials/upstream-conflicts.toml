@@ -56,3 +56,23 @@ note = "attention_idle test module declared beside upstream's; keep both"
 [[acknowledged]]
 path = "niri-config/Cargo.toml"
 note = "serde and serde_json added beside regex for pipeline.json generation; take upstream's versions, keep our two lines"
+
+[[acknowledged]]
+path = ".github/workflows/ci.yml"
+note = "our FreeBSD and CARGO_HOME CI fixes (material-182b01) overlap upstream's own fix of the same jobs; take upstream's where it covers the failure, keep our patch-download URL"
+
+[[acknowledged]]
+path = "niri-ipc/src/state.rs"
+note = "view-pos and signal state tests appended at the end of the file, where upstream appends new state parts; keep both"
+
+[[acknowledged]]
+path = "src/layer/mapped.rs"
+note = "popup_treatment replaces upstream's popup-rules match; fold upstream's IME-popup alpha into it"
+
+[[acknowledged]]
+path = "src/layout/tests.rs"
+note = "both sides dropped the MergeWith import; take upstream's import lines"
+
+[[acknowledged]]
+path = "src/window/mapped.rs"
+note = "signal_ticks on the screencast RenderCtx literal; upstream now passes ctx through, so carry signal_ticks on the caller's ctx"
