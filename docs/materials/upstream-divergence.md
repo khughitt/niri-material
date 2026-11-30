@@ -138,7 +138,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/window/mod.rs` | B | M | +36/-2 |
 | `tools/README.md` | C | A | +31/-0 |
 | `tools/code-organization.md` | C | A | +97/-0 |
-| `tools/ops-check` | C | A | +662/-0 |
+| `tools/ops-check` | C | A | +857/-0 |
 | `tools/ops-docs` | C | A | +1291/-0 |
 | `tools/tt` | C | A | +2103/-0 |
 
