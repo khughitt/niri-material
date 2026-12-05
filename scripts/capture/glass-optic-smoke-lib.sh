@@ -486,7 +486,7 @@ reserve_tracy_port() {
 tools_ready() {
     local retained=$EVIDENCE/material-roughness-b220152d/tools
     TOOLS=$retained
-    sha256sum -c --quiet - <<EOF 2>/dev/null || fail "retained Tracy 0.13.1 tools missing or altered under $retained; rebuild them as material-signals-smoke.sh tools_ready does"
+    sha256sum -c --quiet - <<EOF 2>/dev/null || fail "retained Tracy 0.13.1 tools missing or altered under $retained; see docs/materials/capture-host-setup.md to rebuild and update the hash pins"
 957db02d917aaf217021ff04c59fbe196415ddb5e8b9615d9e0f91ff25d75ca6  $retained/tracy-capture
 588642902b24282d831cf4f4088ba7c3f28e59f0c506da3fa8f02288ec3efc30  $retained/tracy-csvexport
 EOF

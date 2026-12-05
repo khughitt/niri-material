@@ -19,7 +19,7 @@ sudo pacman -S weston kitty grim swaybg imagemagick jq attr iproute2
 # Building per-run clients (idle inhibitor, session lock) from protocol XML.
 sudo pacman -S base-devel wayland wayland-protocols
 # Rebuilding the retained Tracy 0.13.1 capture tools when their hashes
-# no longer match (material-signals-smoke.sh tools_ready does it).
+# no longer match (see Rebuilding the retained Tracy tools below).
 sudo pacman -S git cmake
 # Real-TTY lane: the screencast consumer and monitor dimming.
 sudo pacman -S gst-plugin-pipewire python-gobject ddcutil
@@ -35,6 +35,39 @@ paru -S wlrctl        # or any AUR helper / makepkg
 `host-budget` and `host-load` come from the ops repository's `bin/`, linked
 onto `~/.local/bin` by its install recipe. `display-dim` comes from the
 dotfiles repository, installed as `~/bin/display-dim`. `scripts/capture/capture-meta` ships with this repository.
+
+## Rebuilding the retained Tracy tools
+
+Build both tools from the Tracy `v0.13.1` tag in a temporary directory. Run
+these commands from the niri-material checkout with `NIRI_MATERIAL_WORK_ROOT`
+set to the capture evidence root.
+
+```sh
+(
+    set -eu
+    tracy_build=$(mktemp -d)
+    trap 'rm -rf "$tracy_build"' EXIT
+    tracy_tools=${NIRI_MATERIAL_WORK_ROOT:?set the capture evidence root}/material-roughness-b220152d/tools
+
+    git clone --depth 1 --branch v0.13.1 https://github.com/wolfpld/tracy "$tracy_build/src"
+    cmake -S "$tracy_build/src/capture" -B "$tracy_build/capture" -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$tracy_build/capture"
+    cmake -S "$tracy_build/src/csvexport" -B "$tracy_build/csvexport" -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$tracy_build/csvexport"
+    "$tracy_build/csvexport/tracy-csvexport" --help >/dev/null
+
+    install -d "$tracy_tools"
+    install -m 0755 "$tracy_build/capture/tracy-capture" "$tracy_tools/"
+    install -m 0755 "$tracy_build/csvexport/tracy-csvexport" "$tracy_tools/"
+    sha256sum "$tracy_tools/tracy-capture" "$tracy_tools/tracy-csvexport"
+)
+```
+
+In `tools_ready` in `scripts/capture/glass-optic-smoke-lib.sh`, replace the
+SHA-256 digest on the `$retained/tracy-capture` line with the digest printed
+for `tracy-capture`. Replace the digest on the `$retained/tracy-csvexport` line
+with the digest printed for `tracy-csvexport`. Leave the two path expressions
+in place so the check resolves them under the configured evidence root.
 
 ## Passwordless VT switching (real-TTY lane)
 

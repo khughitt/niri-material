@@ -98,8 +98,12 @@ def main(argv):
     if len(argv) > 1:
         sys.exit("usage: package-pin [<commit>] | package-pin --check")
     pin = pin_for(root, argv[0] if argv else "HEAD")
-    if not git(root, "branch", "--remotes", "--contains", pin["source_commit"]):
-        sys.exit(f"package-pin: {pin['source_commit'][:8]} is on no remote branch; push it first")
+    origin_refs = git(
+        root, "for-each-ref", "--format=%(refname)", "--contains",
+        pin["source_commit"], "refs/remotes/origin/",
+    ).splitlines()
+    if not any(ref != "refs/remotes/origin/HEAD" for ref in origin_refs):
+        sys.exit(f"package-pin: {pin['source_commit'][:8]} is on no origin branch; push it to origin first")
     path.write_text(write_pin(text, pin))
     print(f"{PKGBUILD}: {pin['pkgver']}")
     return 0

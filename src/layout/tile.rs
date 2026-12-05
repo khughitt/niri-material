@@ -935,7 +935,6 @@ impl<W: LayoutElement> Tile<W> {
                             beam.elapsed(&self.clock),
                             beam.speed,
                             perimeter,
-                            ring::BEAM_ENVELOPE,
                             ring::HeadNoise {
                                 intensity: response.ring_beam_noise,
                                 hz: response.ring_beam_noise_hz,
