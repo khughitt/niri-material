@@ -243,7 +243,7 @@ The three clip fixtures make their own run directory under the evidence root.
 | Lane | Harnesses in `scripts/capture/` |
 | --- | --- |
 | `pixels` | `glass-edge-sheet.sh`, `glass-noise-layers-smoke.sh` |
-| `headless` | `glass-aurora-smoke.sh`, `glass-iridescence-smoke.sh`, `glass-noise-site-smoke.sh`, `glass-render-order-smoke.sh`, `noise-layers-cost.sh`, `noise-placement-cost.sh`, `hidden-window-attribution.sh`, `view-tilt-cost.sh`, `focus-swap-clips.sh`, `drag-lag-clips.sh`, `ring-motion-clips.sh` |
+| `headless` | `glass-aurora-smoke.sh`, `glass-iridescence-smoke.sh`, `glass-noise-site-smoke.sh`, `glass-render-order-smoke.sh`, `noise-layers-cost.sh`, `noise-placement-cost.sh`, `hidden-window-attribution.sh`, `material-signals-cases.sh`, `view-tilt-cost.sh`, `focus-swap-clips.sh`, `drag-lag-clips.sh`, `ring-motion-clips.sh` |
 | `headless` or `dedicated` | `optic-settling-smoke.sh prepare\|pilot\|matrix [--lane headless\|dedicated]`; a `matrix` needs `PILOT_DIR`, and `CASES` limits a development run, which never passes as a pilot |
 | no `capture.json` | `material-signals-smoke.sh`, `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
 

@@ -152,6 +152,11 @@ fn socket_dir() -> PathBuf {
         .unwrap_or_else(env::temp_dir)
 }
 
+#[cfg(test)]
+pub(crate) fn connect_test_ipc_client(state: &mut State, stream: UnixStream) {
+    on_new_ipc_client(state, stream);
+}
+
 fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
     let _span = tracy_client::span!("on_new_ipc_client");
     trace!("new IPC client connected");

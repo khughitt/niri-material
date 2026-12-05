@@ -1875,3 +1875,215 @@ fn material_rejects_two_type_blocks() {
         "{err}"
     );
 }
+
+#[test]
+fn material_signals_retained_case_fixtures_validate() {
+    use std::time::Duration;
+
+    use crate::material::{AttentionResponse, FocusResponse, ImpulseResponse};
+    use crate::signal::SignalMotionPolicy;
+    use crate::PresetSize;
+
+    const KITTY_OPTS: &str = "\"--config\" \"NONE\" \"-o\" \"cursor_blink_interval=0\" \
+                              \"-o\" \"cursor_stop_blinking_after=0\" \"-o\" \"background_opacity=0.6\"";
+
+    let build_config = |idle_ms: u32, extra: &[&str]| {
+        let mut signal_body = format!("idle-after-ms {idle_ms};");
+        let mut out = format!(
+            "material \"tg\" {{ glass {{}}; response \"default\" {{ ring-beam-speed 0; }}; }}\n\
+             window-rule {{ match app-id=\"^kitty$\"; material \"tg\"; }}\n\
+             spawn-at-startup \"swaybg\" \"-i\" \"/tmp/checker.png\"\n\
+             spawn-at-startup \"kitty\" {KITTY_OPTS} \"--hold\" \"true\"\n"
+        );
+        for line in extra {
+            if let Some(rest) = line.strip_prefix("signal") {
+                let inner = rest
+                    .trim()
+                    .trim_start_matches('{')
+                    .trim_end_matches('}')
+                    .trim();
+                signal_body.push(' ');
+                signal_body.push_str(inner);
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out.push_str(&format!("signal {{ {signal_body} }}\n"));
+        out
+    };
+
+    let no_material_kdl = format!(
+        "spawn-at-startup \"swaybg\" \"-i\" \"/tmp/checker.png\"\n\
+         spawn-at-startup \"kitty\" {KITTY_OPTS} \"--hold\" \"true\"\n\
+         layout {{ focus-ring {{ off; }}; }}\n"
+    );
+
+    let fixtures: [(&str, String); 13] = [
+        ("base", build_config(0, &[])),
+        ("motion-off", build_config(0, &["signal { motion \"off\"; }"])),
+        (
+            "reduced",
+            build_config(0, &["signal { motion \"reduced\"; }"]),
+        ),
+        ("slowdown", build_config(0, &["animations { slowdown 3; }"])),
+        (
+            "narrow",
+            build_config(
+                0,
+                &["layout { gaps 0; default-column-width { proportion 0.1; }; }"],
+            ),
+        ),
+        (
+            "attention-none",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { attention \"none\"; ring-beam-speed 0; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                ],
+            ),
+        ),
+        (
+            "impulse-none",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { ping \"none\"; done \"none\"; error \"none\"; ring-beam-speed 0; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                ],
+            ),
+        ),
+        (
+            "beam",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { ring-beam-speed 1200; ring-gap 8; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                ],
+            ),
+        ),
+        (
+            "beam-anim-off",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { ring-beam-speed 1200; ring-gap 8; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                    "animations { off; }",
+                ],
+            ),
+        ),
+        (
+            "beam-reduced",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { ring-beam-speed 1200; ring-gap 8; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                    "signal { motion \"reduced\"; }",
+                ],
+            ),
+        ),
+        (
+            "focus-none",
+            build_config(
+                0,
+                &[
+                    "material \"tg2\" { glass {}; response \"default\" { focus \"none\"; ring-beam-speed 1200; ring-gap 8; }; }",
+                    "window-rule { match app-id=\"^kitty$\"; material \"tg2\"; }",
+                    "layout { focus-ring { off; }; }",
+                ],
+            ),
+        ),
+        ("no-material", no_material_kdl),
+        ("idle-5s", build_config(5000, &[])),
+    ];
+
+    let parsed: std::collections::HashMap<&str, Config> = fixtures
+        .iter()
+        .map(|(name, kdl)| (*name, do_parse(kdl)))
+        .collect();
+
+    let resolved = |cfg: &Config, mat_name: &str| {
+        cfg.materials
+            .iter()
+            .find(|m| m.name == mat_name)
+            .unwrap_or_else(|| panic!("missing material {mat_name}"))
+            .resolve()
+    };
+
+    assert_eq!(parsed["base"].signal.idle_after, Duration::ZERO);
+    assert_eq!(parsed["base"].signal.motion, SignalMotionPolicy::Full);
+    assert_eq!(
+        resolved(&parsed["base"], "tg")
+            .response(None)
+            .ring_beam_speed,
+        0.0
+    );
+
+    assert_eq!(parsed["motion-off"].signal.idle_after, Duration::ZERO);
+    assert_eq!(parsed["motion-off"].signal.motion, SignalMotionPolicy::Off);
+
+    assert_eq!(parsed["reduced"].signal.idle_after, Duration::ZERO);
+    assert_eq!(parsed["reduced"].signal.motion, SignalMotionPolicy::Reduced);
+
+    assert_eq!(parsed["slowdown"].animations.slowdown, 3.0);
+    assert_eq!(parsed["slowdown"].signal.idle_after, Duration::ZERO);
+
+    assert_eq!(parsed["narrow"].layout.gaps, 0.0);
+    assert_eq!(
+        parsed["narrow"].layout.default_column_width,
+        Some(PresetSize::Proportion(0.1))
+    );
+
+    let attn = resolved(&parsed["attention-none"], "tg2").response(None);
+    assert_eq!(attn.attention, AttentionResponse::None);
+    assert_eq!(attn.ring_beam_speed, 0.0);
+
+    let imp = resolved(&parsed["impulse-none"], "tg2").response(None);
+    assert_eq!(imp.ping, ImpulseResponse::None);
+    assert_eq!(imp.done, ImpulseResponse::None);
+    assert_eq!(imp.error, ImpulseResponse::None);
+    assert_eq!(imp.ring_beam_speed, 0.0);
+
+    let beam = resolved(&parsed["beam"], "tg2").response(None);
+    assert_eq!(beam.ring_beam_speed, 1200.0);
+    assert_eq!(beam.ring_gap, 8.0);
+    assert!(!parsed["beam"].animations.off);
+    assert_eq!(parsed["beam"].signal.motion, SignalMotionPolicy::Full);
+
+    assert!(parsed["beam-anim-off"].animations.off);
+    assert_eq!(
+        resolved(&parsed["beam-anim-off"], "tg2")
+            .response(None)
+            .ring_beam_speed,
+        1200.0
+    );
+
+    assert_eq!(
+        parsed["beam-reduced"].signal.motion,
+        SignalMotionPolicy::Reduced
+    );
+    assert_eq!(
+        resolved(&parsed["beam-reduced"], "tg2")
+            .response(None)
+            .ring_beam_speed,
+        1200.0
+    );
+
+    let focus_none = resolved(&parsed["focus-none"], "tg2").response(None);
+    assert_eq!(focus_none.focus, FocusResponse::None);
+    assert_eq!(focus_none.ring_beam_speed, 1200.0);
+    assert!(parsed["focus-none"].layout.focus_ring.off);
+
+    assert!(parsed["no-material"].materials.is_empty());
+    assert!(parsed["no-material"].layout.focus_ring.off);
+
+    assert_eq!(
+        parsed["idle-5s"].signal.idle_after,
+        Duration::from_millis(5000)
+    );
+    assert_eq!(parsed["idle-5s"].signal.motion, SignalMotionPolicy::Full);
+}

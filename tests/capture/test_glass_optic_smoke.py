@@ -273,7 +273,8 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
         measured = {'glass-aurora-smoke.sh': 'build_binaries', 'glass-iridescence-smoke.sh': 'build_binaries',
                     'glass-noise-site-smoke.sh': 'build_binaries', 'noise-layers-cost.sh': 'build_binaries',
                     'noise-placement-cost.sh': 'build_binaries', 'glass-render-order-smoke.sh': '\nselect_binaries\n',
-                    'hidden-window-attribution.sh': '\nbuild_tracy\n'}
+                    'hidden-window-attribution.sh': '\nbuild_tracy\n',
+                    'material-signals-cases.sh': 'build_binaries'}
         for smoke, build in measured.items():
             with self.subTest(smoke=smoke):
                 text = (self.SCRIPTS / smoke).read_text()

@@ -1113,3 +1113,521 @@ fn client_shadow_on_screen_keeps_the_glass_of_a_column_outside_the_view() {
         "the buffer extent keeps a visible shadow drawn"
     );
 }
+
+struct TestIpcClient {
+    stream: std::os::unix::net::UnixStream,
+    buf: Vec<u8>,
+}
+
+impl TestIpcClient {
+    fn connect(f: &mut Fixture) -> Self {
+        let (server_sock, client_sock) = std::os::unix::net::UnixStream::pair().unwrap();
+        server_sock.set_nonblocking(true).unwrap();
+        client_sock.set_nonblocking(true).unwrap();
+        crate::ipc::server::connect_test_ipc_client(f.niri_state(), server_sock);
+        f.dispatch();
+        Self {
+            stream: client_sock,
+            buf: Vec::new(),
+        }
+    }
+
+    fn send_raw(&mut self, request: &niri_ipc::Request) {
+        use std::io::Write as _;
+
+        let mut line = serde_json::to_vec(request).unwrap();
+        line.push(b'\n');
+        self.stream.write_all(&line).unwrap();
+        self.stream.flush().unwrap();
+    }
+
+    fn fill_buf(&mut self) {
+        use std::io::Read as _;
+
+        let mut chunk = [0u8; 4096];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(err) => panic!("ipc test read failed: {err}"),
+            }
+        }
+    }
+
+    fn try_read_line(&mut self) -> Option<String> {
+        self.fill_buf();
+        let pos = self.buf.iter().position(|&b| b == b'\n')?;
+        let line = self.buf.drain(..=pos).collect::<Vec<_>>();
+        Some(String::from_utf8(line).unwrap())
+    }
+
+    fn try_read_lines(&mut self) -> Vec<String> {
+        self.fill_buf();
+        let mut lines = Vec::new();
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let line = self.buf.drain(..=pos).collect::<Vec<_>>();
+            lines.push(String::from_utf8(line).unwrap());
+        }
+        lines
+    }
+
+    fn request(&mut self, f: &mut Fixture, request: niri_ipc::Request) -> niri_ipc::Reply {
+        use std::time::Instant;
+
+        self.send_raw(&request);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            f.dispatch();
+            if let Some(line) = self.try_read_line() {
+                return serde_json::from_str(&line).unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for IPC reply to {request:?}"
+            );
+            f.event_loop
+                .dispatch(Some(Duration::from_millis(5)), &mut f.state)
+                .unwrap();
+        }
+    }
+
+    fn drain_events(&mut self, f: &mut Fixture) -> Vec<niri_ipc::Event> {
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            f.dispatch();
+            for line in self.try_read_lines() {
+                events.push(serde_json::from_str(&line).unwrap());
+            }
+        }
+        events
+    }
+}
+
+fn ipc_window_signal_json(f: &mut Fixture, cmd: &mut TestIpcClient, wid: u64) -> String {
+    match cmd.request(f, niri_ipc::Request::Windows).unwrap() {
+        niri_ipc::Response::Windows(windows) => {
+            let win = windows
+                .into_iter()
+                .find(|w| w.id == wid)
+                .unwrap_or_else(|| panic!("window {wid} missing from IPC Windows response"));
+            serde_json::to_string(&win.signal).unwrap()
+        }
+        other => panic!("unexpected Windows response: {other:?}"),
+    }
+}
+
+#[test]
+fn ipc_signal_event_stream_ordering_rejections_and_slot_bound() {
+    use std::time::Instant;
+
+    use niri_ipc::{Event, Request, Response};
+
+    let (mut f, client) = material_fixture();
+    open_window(&mut f, client, "target");
+    let wid = window_id(&mut f, "target");
+    f.niri_state().refresh_and_flush_clients();
+
+    let mut events_client = TestIpcClient::connect(&mut f);
+    assert!(matches!(
+        events_client.request(&mut f, Request::EventStream),
+        Ok(Response::Handled)
+    ));
+    // Drain the initial replicated state burst before recording signal events.
+    let _initial = events_client.drain_events(&mut f);
+
+    let mut cmd = TestIpcClient::connect(&mut f);
+    let mut recorded_events: Vec<Event> = Vec::new();
+
+    let collect_events = |f: &mut Fixture, ec: &mut TestIpcClient, out: &mut Vec<Event>| {
+        out.extend(ec.drain_events(f));
+    };
+
+    let wait_until = |f: &mut Fixture,
+                      ec: &mut TestIpcClient,
+                      out: &mut Vec<Event>,
+                      timeout: Duration,
+                      pred: &dyn Fn(&[Event]) -> bool| {
+        let deadline = Instant::now() + timeout;
+        loop {
+            // Dispatch server.event_loop directly so calloop software timers fire.
+            f.state.server.dispatch();
+            f.dispatch();
+            out.extend(ec.drain_events(f));
+            if pred(out) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for expected IPC event; recorded={out:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // 1. Set demand + pulse -> Demand event.
+    assert!(matches!(
+        cmd.request(
+            &mut f,
+            Request::SetWindowSignal {
+                id: wid,
+                source: String::from("demo"),
+                accent: Some(String::from("#e5a33c")),
+                level: SignalLevel::Demand,
+                motion: SignalMotion::Pulse,
+                tag: None,
+                ttl_ms: None,
+                after_level: None,
+                after_motion: None,
+                until_focus: false,
+            },
+        ),
+        Ok(Response::Handled)
+    ));
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(2),
+        &|evs| {
+            evs.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: Some(sig) }
+                        if *id == wid && sig.level == SignalLevel::Demand
+                )
+            })
+        },
+    );
+
+    // 2. Pulse Done -> live Done impulse event.
+    assert!(matches!(
+        cmd.request(
+            &mut f,
+            Request::PulseWindowSignal {
+                id: wid,
+                source: String::from("demo"),
+                kind: ImpulseKind::Done,
+                accent: None,
+            },
+        ),
+        Ok(Response::Handled)
+    ));
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(2),
+        &|evs| {
+            evs.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: Some(sig) }
+                        if *id == wid
+                            && sig.impulses.iter().any(|imp| imp.kind == ImpulseKind::Done)
+                )
+            })
+        },
+    );
+
+    // 3. Wait for the 1.5 s Done impulse deadline to fire -> event with empty impulses list.
+    let live_len = recorded_events.len();
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(4),
+        &|evs| {
+            evs[live_len..].iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: Some(sig) }
+                        if *id == wid && sig.impulses.is_empty()
+                )
+            })
+        },
+    );
+
+    // 4. Clear demo -> signal: None ("null").
+    let expired_len = recorded_events.len();
+    assert!(matches!(
+        cmd.request(
+            &mut f,
+            Request::ClearWindowSignal {
+                id: wid,
+                source: String::from("demo"),
+            },
+        ),
+        Ok(Response::Handled)
+    ));
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(2),
+        &|evs| {
+            evs[expired_len..].iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: None } if *id == wid
+                )
+            })
+        },
+    );
+
+    // 5. TTL decay: Demand -> Quiet via real calloop deadline timer.
+    let cleared_len = recorded_events.len();
+    assert!(matches!(
+        cmd.request(
+            &mut f,
+            Request::SetWindowSignal {
+                id: wid,
+                source: String::from("demo"),
+                accent: None,
+                level: SignalLevel::Demand,
+                motion: SignalMotion::Static,
+                tag: None,
+                ttl_ms: Some(250),
+                after_level: Some(SignalLevel::Quiet),
+                after_motion: None,
+                until_focus: false,
+            },
+        ),
+        Ok(Response::Handled)
+    ));
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(3),
+        &|evs| {
+            evs[cleared_len..].iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: Some(sig) }
+                        if *id == wid && sig.level == SignalLevel::Quiet
+                )
+            })
+        },
+    );
+
+    // 6. Rejection batch 1: every invalid request fails with no state change and no emitted event.
+    collect_events(&mut f, &mut events_client, &mut recorded_events);
+    let before_events = recorded_events.len();
+    let before_state = ipc_window_signal_json(&mut f, &mut cmd, wid);
+
+    let batch_1 = [
+        Request::SetWindowSignal {
+            id: 999_999,
+            source: String::from("x"),
+            accent: None,
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        },
+        Request::SetWindowSignal {
+            id: wid,
+            source: String::from("niri"),
+            accent: None,
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        },
+        Request::PulseWindowSignal {
+            id: wid,
+            source: String::from("niri"),
+            kind: ImpulseKind::Done,
+            accent: None,
+        },
+        Request::ClearWindowSignal {
+            id: wid,
+            source: String::from("niri"),
+        },
+        Request::PulseWindowSignal {
+            id: wid,
+            source: String::from("fresh"),
+            kind: ImpulseKind::Done,
+            accent: None,
+        },
+        Request::SetWindowSignal {
+            id: wid,
+            source: String::from("demo"),
+            accent: Some(String::from("zzz")),
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        },
+        Request::SetWindowSignal {
+            id: wid,
+            source: String::from("demo"),
+            accent: None,
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: Some(90_000_000),
+            after_level: Some(SignalLevel::Quiet),
+            after_motion: None,
+            until_focus: false,
+        },
+        Request::SetWindowSignal {
+            id: wid,
+            source: String::from("demo"),
+            accent: None,
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: Some(SignalLevel::Quiet),
+            after_motion: None,
+            until_focus: false,
+        },
+    ];
+    for req in batch_1 {
+        let reply = cmd.request(&mut f, req.clone());
+        assert!(reply.is_err(), "expected IPC rejection for {req:?}");
+    }
+    f.event_loop
+        .dispatch(Some(Duration::from_millis(50)), &mut f.state)
+        .unwrap();
+    collect_events(&mut f, &mut events_client, &mut recorded_events);
+    let after_state = ipc_window_signal_json(&mut f, &mut cmd, wid);
+    assert_eq!(
+        recorded_events.len(),
+        before_events,
+        "batch 1 rejections must emit no event"
+    );
+    assert_eq!(
+        after_state, before_state,
+        "batch 1 rejections must leave folded signal byte-identical"
+    );
+
+    // 7. Slot bound: demo + s1..=s15 = 16 external slots; s16 must fail with no state/event change.
+    for i in 1..=15 {
+        assert!(matches!(
+            cmd.request(
+                &mut f,
+                Request::SetWindowSignal {
+                    id: wid,
+                    source: format!("s{i}"),
+                    accent: None,
+                    level: SignalLevel::Quiet,
+                    motion: SignalMotion::Static,
+                    tag: None,
+                    ttl_ms: None,
+                    after_level: None,
+                    after_motion: None,
+                    until_focus: false,
+                },
+            ),
+            Ok(Response::Handled)
+        ));
+    }
+    wait_until(
+        &mut f,
+        &mut events_client,
+        &mut recorded_events,
+        Duration::from_secs(2),
+        &|evs| {
+            evs.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::WindowSignalChanged { id, signal: Some(sig) }
+                        if *id == wid && sig.sources.len() == 16
+                )
+            })
+        },
+    );
+    collect_events(&mut f, &mut events_client, &mut recorded_events);
+    let before_bound_events = recorded_events.len();
+    let before_bound_state = ipc_window_signal_json(&mut f, &mut cmd, wid);
+
+    let s16_reply = cmd.request(
+        &mut f,
+        Request::SetWindowSignal {
+            id: wid,
+            source: String::from("s16"),
+            accent: None,
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        },
+    );
+    assert!(
+        s16_reply.is_err(),
+        "17th external slot s16 must be rejected"
+    );
+    f.event_loop
+        .dispatch(Some(Duration::from_millis(50)), &mut f.state)
+        .unwrap();
+    collect_events(&mut f, &mut events_client, &mut recorded_events);
+    let after_bound_state = ipc_window_signal_json(&mut f, &mut cmd, wid);
+    assert_eq!(
+        recorded_events.len(),
+        before_bound_events,
+        "slot-bound rejection must emit no event"
+    );
+    assert_eq!(
+        after_bound_state, before_bound_state,
+        "slot-bound rejection must leave folded signal byte-identical"
+    );
+
+    // 8. Ordered event assertions matching material-signals-smoke.sh::mode_ipc.
+    let signal_events: Vec<&Option<niri_ipc::Signal>> = recorded_events
+        .iter()
+        .filter_map(|e| match e {
+            Event::WindowSignalChanged { id, signal } if *id == wid => Some(signal),
+            _ => None,
+        })
+        .collect();
+
+    let demand_idx = signal_events
+        .iter()
+        .position(|s| matches!(s, Some(sig) if sig.level == SignalLevel::Demand))
+        .expect("no Demand event");
+    let live_idx = signal_events[demand_idx + 1..]
+        .iter()
+        .position(|s| {
+            matches!(
+                s,
+                Some(sig) if sig.impulses.iter().any(|imp| imp.kind == ImpulseKind::Done)
+            )
+        })
+        .map(|i| demand_idx + 1 + i)
+        .expect("no event carrying the live Done impulse after Demand");
+    let expired_idx = signal_events[live_idx + 1..]
+        .iter()
+        .position(|s| matches!(s, Some(sig) if sig.impulses.is_empty()))
+        .map(|i| live_idx + 1 + i)
+        .expect("no empty-impulse event after the live Done impulse");
+    let cleared_idx = signal_events[expired_idx + 1..]
+        .iter()
+        .position(|s| s.is_none())
+        .map(|i| expired_idx + 1 + i)
+        .expect("no null signal event after clear");
+    let decayed_idx = signal_events[cleared_idx + 1..]
+        .iter()
+        .position(|s| matches!(s, Some(sig) if sig.level == SignalLevel::Quiet))
+        .map(|i| cleared_idx + 1 + i)
+        .expect("no Quiet decay event after the TTL set");
+
+    assert!(demand_idx < live_idx);
+    assert!(live_idx < expired_idx);
+    assert!(expired_idx < cleared_idx);
+    assert!(cleared_idx < decayed_idx);
+}

@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-236 paths differ: 59 class B (seam), 155 class A (fork-only), 22 class C (scaffolding).
+238 paths differ: 59 class B (seam), 157 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/handlers/xdg_shell.rs` | B | M | +1/-0 |
 | `src/input/pick_color_grab.rs` | B | M | +1/-0 |
 | `src/ipc/client.rs` | B | M | +56/-1 |
-| `src/ipc/server.rs` | B | M | +113/-1 |
+| `src/ipc/server.rs` | B | M | +118/-1 |
 | `src/layer/mapped.rs` | B | M | +216/-8 |
 | `src/layer/mod.rs` | B | M | +7/-0 |
 | `src/layout/floating.rs` | B | M | +24/-6 |
