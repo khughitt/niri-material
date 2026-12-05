@@ -5,7 +5,11 @@ use niri_config::ResolvedGlass;
 use smithay::backend::renderer::gles::{Uniform, UniformType};
 
 use super::{Optic, OpticFrame};
-use crate::render_helpers::material::bevel::highlight_alpha;
+
+/// GGX alpha for the edge highlight: mix(0.04, 0.5, roughness).
+pub(in crate::render_helpers::material) fn highlight_alpha(roughness: f64) -> f64 {
+    0.04 + (0.5 - 0.04) * roughness
+}
 
 pub struct EdgeHighlightOptic;
 

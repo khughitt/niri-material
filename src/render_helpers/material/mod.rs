@@ -35,6 +35,7 @@ pub use self::frame::{
 };
 pub use self::view::{seed_basis, view_quad};
 
+#[cfg(test)]
 pub mod bevel;
 pub mod optics;
 pub mod ring;

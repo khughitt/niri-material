@@ -7,6 +7,8 @@
 
 use glam::{DVec2, DVec3};
 
+use super::optics::edge_highlight::highlight_alpha;
+
 /// The bevel's slope cap, |grad h| <= 20: the structural normal keeps
 /// n.z >= 1 / sqrt(401).
 pub const BEVEL_SLOPE_CAP: f64 = 20.;
@@ -274,11 +276,6 @@ pub fn lift_tap_normal(n: DVec3) -> DVec3 {
 pub fn displacement(n: DVec3, ior: f64, h: f64) -> DVec2 {
     let t = ray(lift_tap_normal(n), ior);
     t.truncate() * ray_path(t, h)
-}
-
-/// GGX alpha for the edge highlight: mix(0.04, 0.5, roughness).
-pub fn highlight_alpha(roughness: f64) -> f64 {
-    0.04 + (0.5 - 0.04) * roughness
 }
 
 /// D(x) / D(1) for GGX (Trowbridge-Reitz): 1 where the normal meets H.

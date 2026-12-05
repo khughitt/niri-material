@@ -15,6 +15,7 @@ use smithay::utils::{Logical, Physical, Rectangle, Scale};
 
 use super::ring::hash01;
 
+#[cfg(test)]
 pub mod solid;
 
 /// The peak of g(u) = (1 − u)² sin 2πu over [0, 1], at u = 0.190381.
