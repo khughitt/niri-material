@@ -10,14 +10,16 @@
 //! then falls back to a plain render without the material.
 //!
 //! The matched-pair report records the light map (on minus off) per edge.
-//! Separate checks grade face tracking during resize and the capped band core.
-//! Set `RING_PAIR_DUMP=<dir>` to write the reported pairs as PNGs.
+//! Separate checks grade face tracking during resize, the capped band core,
+//! rest reach confinement, accent mid-fade straight-color mixing, independent
+//! `accent`/`focus` selectors, and active-beam confinement during move and
+//! resize. Set `RING_PAIR_DUMP=<dir>` to write the reported pairs as PNGs.
 
 use std::fmt::Write as _;
 use std::time::Duration;
 
 use niri_config::Config;
-use niri_ipc::SizeChange;
+use niri_ipc::{SignalLevel, SignalMotion, SizeChange};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
@@ -25,7 +27,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::*;
-use crate::niri::OutputRenderElements;
+use crate::niri::{OutputRenderElements, SetWindowSignalArgs};
 use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
 
 const OUT_W: u16 = 1280;
@@ -843,4 +845,689 @@ fn ring_cap_keeps_one_core() {
         );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// --- Deterministic ring-of-light pixel & moving-beam checks -----------------
+// Replacements for the retired `focus-ring-light.sh` cases:
+// `rest-confinement`, `accent-midfade`, `selectors`, and `ring-motion`
+// (both move and resize with an active focus beam).
+
+const MEAS_IOR: f64 = 1.02;
+const MEAS_THICKNESS: f64 = 41.7;
+const MEAS_BEVEL: f64 = 11.0;
+const MEAS_OFFSET: f64 = 1.0;
+const MEAS_GAP: f64 = 5.0;
+const MEAS_WIDTH: f64 = 2.6;
+const MEAS_CORNER_RADIUS: f64 = 12.0;
+
+const MEAS_RESP_ON: &str = "ring-beam-speed 0;";
+const MEAS_RESP_OFF: &str = r#"focus "none"; accent "none"; ring-beam-speed 0;"#;
+
+fn meas_config(response: &str, jelly_flex: f64, animations: &str) -> Config {
+    Config::parse_mem(&format!(
+        r##"
+        hotkey-overlay {{ skip-at-startup; }}
+        layout {{
+            gaps 54
+            background-color "#404040"
+            focus-ring {{ off; }}
+            border {{ off; }}
+            shadow {{ off; }}
+        }}
+        animations {{ {animations} }}
+        material "meas" {{
+            glass {{
+                ior {MEAS_IOR}
+                thickness {MEAS_THICKNESS}
+                bevel {MEAS_BEVEL}
+                offset-x {MEAS_OFFSET}
+                offset-y {MEAS_OFFSET}
+                attenuation-color "#888888"
+                attenuation-distance 30
+                chromatic-aberration 0
+                roughness 0
+                distortion 0 scale=0.5
+                jelly-flex {jelly_flex}
+                jelly-ripple 0
+                backdrop-blur false
+                aurora 0 {{ drift-hz 0; }}
+            }}
+            response "default" {{
+                ring-color "#ccccff"
+                ring-gap {MEAS_GAP}
+                ring-width {MEAS_WIDTH}
+                {response}
+            }}
+        }}
+        window-rule {{
+            geometry-corner-radius {MEAS_CORNER_RADIUS}
+            clip-to-geometry true
+            material "meas"
+            background-effect {{ blur false; noise 0; saturation 1; }}
+        }}
+        "##
+    ))
+    .unwrap()
+}
+
+fn reload_meas(f: &mut Fixture, response: &str, jelly_flex: f64, animations: &str) {
+    f.niri_state()
+        .reload_config(Ok(meas_config(response, jelly_flex, animations)));
+    f.niri_state().refresh_and_flush_clients();
+}
+
+fn open_transparent(f: &mut Fixture, id: ClientId, (w, h): (u16, u16)) -> WlSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_shm_buffer(0);
+    window.set_size(w, h);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
+fn window_rect_by_id(f: &mut Fixture, id: u64) -> Rectangle<f64, Logical> {
+    let niri = f.niri();
+    let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
+    let (tile, pos, _) = workspace
+        .tiles_with_render_positions()
+        .find(|(tile, _, _)| tile.window().id().get() == id)
+        .unwrap();
+    Rectangle::new(pos + tile.window_loc(), tile.animated_window_size())
+}
+
+fn set_demo_accent(f: &mut Fixture, id: u64, accent: &str) {
+    f.niri()
+        .set_window_signal(SetWindowSignalArgs {
+            id,
+            source: String::from("demo"),
+            accent: Some(String::from(accent)),
+            level: SignalLevel::Active,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        })
+        .unwrap();
+}
+
+fn srgb_to_linear(code: u8) -> f64 {
+    let x = f64::from(code) / 255.0;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn pixel_emissive(on: &[u8], off: &[u8], x: usize, y: usize) -> [f64; 3] {
+    let idx = (y * usize::from(OUT_W) + x) * 4;
+    let mut out = [0.0; 3];
+    for c in 0..3 {
+        assert!(
+            on[idx + c] < 255 && off[idx + c] < 255,
+            "channel {c} clipped at ({x},{y}): on={} off={}",
+            on[idx + c],
+            off[idx + c],
+        );
+        out[c] = srgb_to_linear(on[idx + c]) - srgb_to_linear(off[idx + c]);
+    }
+    out
+}
+
+fn red_fraction(e: [f64; 3]) -> f64 {
+    let sum = e[0] + e[1] + e[2];
+    if sum <= 0.0 {
+        0.0
+    } else {
+        e[0] / sum
+    }
+}
+
+fn emissive_lum(e: [f64; 3]) -> f64 {
+    0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2]
+}
+
+/// Top-edge mid-span filament core point for `rect` under the measurable glass.
+fn filament_sample_point(rect: Rectangle<f64, Logical>) -> (usize, usize) {
+    let inflate = MEAS_BEVEL - MEAS_OFFSET.abs();
+    let slab_top = rect.loc.y - inflate + MEAS_OFFSET;
+    let x = (rect.loc.x + rect.size.w / 2.0).floor() as usize;
+    let y = (slab_top + MEAS_BEVEL + MEAS_GAP).floor() as usize;
+    (x, y)
+}
+
+/// Derived inward reach bound (px inward from the face edge), matching
+/// `scripts/capture/glass-render-order-metrics.py::ring_bound`.
+fn ring_reach_bound(thickness: f64, gap: f64, width: f64, scatter: f64, gain: f64) -> f64 {
+    let epsilon = 0.5 / (255.0 * 12.92);
+    let core_width = width + 6.0 * scatter;
+    let halo_width = 9.0 + 18.0 * scatter;
+    let core = gap + core_width * (0.5 * (2.0 * gain / epsilon).ln()).sqrt();
+    let halo = gap + 2.0 + halo_width * (0.5 * (0.6 * gain / epsilon).ln()).sqrt();
+    let shift = 0.5 * gap + 2.0 * (0.2 * thickness);
+    (core.max(halo) + shift).ceil()
+}
+
+fn slab_geometry(
+    rect: Rectangle<f64, Logical>,
+    bevel: f64,
+    offset_x: f64,
+    offset_y: f64,
+    corner_radius: f64,
+) -> (Rectangle<f64, Logical>, f64, f64) {
+    let inflate = bevel - offset_x.abs().max(offset_y.abs());
+    assert!(inflate >= 0.0, "offset must not exceed bevel");
+    let slab = Rectangle::new(
+        (
+            rect.loc.x - inflate + offset_x,
+            rect.loc.y - inflate + offset_y,
+        )
+            .into(),
+        (rect.size.w + 2.0 * inflate, rect.size.h + 2.0 * inflate).into(),
+    );
+    let chamfer = bevel.min((slab.size.w.min(slab.size.h) / 2.0 - 1.0).max(0.0));
+    let radius = corner_radius.min(rect.size.w / 2.0).min(rect.size.h / 2.0);
+    let inner_radius = radius
+        .min((slab.size.w - 2.0 * chamfer).max(0.0) / 2.0)
+        .min((slab.size.h - 2.0 * chamfer).max(0.0) / 2.0);
+    let outer_radius = inner_radius + chamfer;
+    (slab, chamfer, outer_radius)
+}
+
+fn rounded_slab_distance(
+    x: usize,
+    y: usize,
+    slab: Rectangle<f64, Logical>,
+    outer_radius: f64,
+) -> f64 {
+    let px = (x as f64 + 0.5) - (slab.loc.x + slab.size.w / 2.0);
+    let py = (y as f64 + 0.5) - (slab.loc.y + slab.size.h / 2.0);
+    let qx = px.abs() - slab.size.w / 2.0 + outer_radius;
+    let qy = py.abs() - slab.size.h / 2.0 + outer_radius;
+    qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - outer_radius
+}
+
+#[derive(Debug)]
+struct ReachStats {
+    covered_slab: bool,
+    max_interior_delta: u8,
+    outside_slab_pixels: usize,
+    outside_bound_pixels: usize,
+    outside_bound_max_delta: u8,
+    visible_interior_reach: f64,
+    bound: f64,
+}
+
+fn measure_reach(on: &[u8], off: &[u8], rect: Rectangle<f64, Logical>, bound: f64) -> ReachStats {
+    let (slab, chamfer, outer_radius) = slab_geometry(
+        rect,
+        MEAS_BEVEL,
+        MEAS_OFFSET,
+        MEAS_OFFSET,
+        MEAS_CORNER_RADIUS,
+    );
+    let map = light_map(on, off);
+    let mut stats = ReachStats {
+        covered_slab: false,
+        max_interior_delta: 0,
+        outside_slab_pixels: 0,
+        outside_bound_pixels: 0,
+        outside_bound_max_delta: 0,
+        visible_interior_reach: 0.0,
+        bound,
+    };
+    let w = usize::from(OUT_W);
+    for (i, &delta) in map.iter().enumerate() {
+        let x = i % w;
+        let y = i / w;
+        let distance = rounded_slab_distance(x, y, slab, outer_radius);
+        if distance <= 0.0 {
+            stats.covered_slab = true;
+            stats.max_interior_delta = stats.max_interior_delta.max(delta);
+        }
+        if delta <= 1 {
+            continue;
+        }
+        if distance > 0.0 {
+            stats.outside_slab_pixels += 1;
+            continue;
+        }
+        let reach = -distance - chamfer;
+        stats.visible_interior_reach = stats.visible_interior_reach.max(reach);
+        if reach > bound {
+            stats.outside_bound_pixels += 1;
+            stats.outside_bound_max_delta = stats.outside_bound_max_delta.max(delta);
+        }
+    }
+    stats
+}
+
+fn assert_reach_confined(label: &str, stats: &ReachStats) {
+    assert!(stats.covered_slab, "{label}: no slab pixel covered");
+    assert!(
+        stats.max_interior_delta > 1 && stats.visible_interior_reach > 0.0,
+        "{label}: ring produced no visible interior delta ({stats:?})",
+    );
+    assert_eq!(
+        stats.outside_slab_pixels, 0,
+        "{label}: filament leaked outside slab ({stats:?})",
+    );
+    assert_eq!(
+        stats.outside_bound_pixels, 0,
+        "{label}: filament exceeded derived reach bound {:.1} ({stats:?})",
+        stats.bound,
+    );
+}
+
+fn brightest_delta_pixel(a: &[u8], b: &[u8]) -> (u8, usize, usize) {
+    let w = usize::from(OUT_W);
+    let (idx, delta) = light_map(a, b)
+        .into_iter()
+        .enumerate()
+        .max_by_key(|&(_, v)| v)
+        .unwrap();
+    (delta, idx % w, idx / w)
+}
+
+fn meas_single_window_fixture(response: &str, animations: &str) -> (Fixture, u64) {
+    let mut f = Fixture::with_config(meas_config(response, 0.0, animations));
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (OUT_W, OUT_H));
+    let id = f.add_client();
+    open_transparent(&mut f, id, (560, 612));
+    f.niri_state().update_keyboard_focus();
+    f.niri().refresh_window_rules();
+    let win_id = f.niri().layout.windows().next().unwrap().1.id().get();
+    set_time(&mut f, Duration::ZERO);
+    f.niri_complete_animations();
+    let _ = render_at(&mut f, Duration::ZERO);
+    (f, win_id)
+}
+
+/// Replaces `focus-ring-light.sh` `rest-confinement`: at rest the filament
+/// stays within the slab and its derived reach bound, and its core is present
+/// with the untinted `#ccccff` red share. Also verifies the reach checker
+/// catches pixels planted outside the bound or outside the slab.
+#[test]
+fn ring_rest_confinement_and_color() {
+    let (mut f, win_id) = meas_single_window_fixture(MEAS_RESP_ON, "");
+    let on = render_at(&mut f, REST);
+    let rect = window_rect_by_id(&mut f, win_id);
+    reload_meas(&mut f, MEAS_RESP_OFF, 0.0, "");
+    let off = render_at(&mut f, REST);
+
+    let bound = ring_reach_bound(MEAS_THICKNESS, MEAS_GAP, MEAS_WIDTH, 0.0, 1.7);
+    let stats = measure_reach(&on, &off, rect, bound);
+    assert_reach_confined("rest-confinement", &stats);
+
+    let (fx, fy) = filament_sample_point(rect);
+    let e = pixel_emissive(&on, &off, fx, fy);
+    let red = red_fraction(e);
+    let lum = emissive_lum(e);
+    assert!(
+        (0.24..=0.31).contains(&red),
+        "rest-confinement red share = {red:.4}, want 0.24..=0.31 (e={e:?})",
+    );
+    assert!(
+        lum > 0.01,
+        "rest-confinement emissive luminance = {lum:.4}, want > 0.01 (e={e:?})",
+    );
+
+    // Negative controls on the reach checker itself: a pixel planted deep in
+    // the window interior exceeds `bound`, and a pixel outside the slab is
+    // counted in `outside_slab_pixels`.
+    let mut deep = on.clone();
+    let cx = (rect.loc.x + rect.size.w / 2.0).floor() as usize;
+    let cy = (rect.loc.y + rect.size.h / 2.0).floor() as usize;
+    let center_idx = (cy * usize::from(OUT_W) + cx) * 4;
+    deep[center_idx] = deep[center_idx].saturating_add(40);
+    let deep_stats = measure_reach(&deep, &off, rect, bound);
+    assert_eq!(deep_stats.outside_bound_pixels, 1);
+
+    let mut outside = on.clone();
+    outside[0] = outside[0].saturating_add(40);
+    let outside_stats = measure_reach(&outside, &off, rect, bound);
+    assert_eq!(outside_stats.outside_slab_pixels, 1);
+}
+
+/// Replaces `focus-ring-light.sh` `accent-midfade`: the presence crossfade
+/// carries straight color, so at half fade the band's red share is ~0.50
+/// (within 0.46..=0.54) rather than the double-faded regression (<= 0.435).
+#[test]
+fn ring_accent_midfade_uses_straight_color() {
+    let anims = r#"material-signal { duration-ms 400; curve "linear"; };"#;
+    let (mut f, win_id) = meas_single_window_fixture(MEAS_RESP_ON, anims);
+    let rect = window_rect_by_id(&mut f, win_id);
+    let (fx, fy) = filament_sample_point(rect);
+
+    set_demo_accent(&mut f, win_id, "#ff0000");
+    let start = Duration::from_secs(4);
+    let at_start = render_at(&mut f, start);
+    let at_mid = render_at(&mut f, start + Duration::from_millis(200));
+    let at_settled = render_at(&mut f, start + Duration::from_secs(2));
+
+    reload_meas(&mut f, MEAS_RESP_OFF, 0.0, anims);
+    let off = render_at(&mut f, start + Duration::from_secs(2));
+
+    let bound = ring_reach_bound(MEAS_THICKNESS, MEAS_GAP, MEAS_WIDTH, 0.0, 1.7);
+    assert_reach_confined(
+        "accent-midfade mid",
+        &measure_reach(&at_mid, &off, rect, bound),
+    );
+    assert_reach_confined(
+        "accent-midfade settled",
+        &measure_reach(&at_settled, &off, rect, bound),
+    );
+
+    let start_red = red_fraction(pixel_emissive(&at_start, &off, fx, fy));
+    let mid_e = pixel_emissive(&at_mid, &off, fx, fy);
+    let mid_red = red_fraction(mid_e);
+    let mid_lum = emissive_lum(mid_e);
+    let settled_e = pixel_emissive(&at_settled, &off, fx, fy);
+    let settled_red = red_fraction(settled_e);
+    let settled_lum = emissive_lum(settled_e);
+
+    assert!(
+        (0.24..=0.31).contains(&start_red),
+        "accent-midfade start red share = {start_red:.4}, want 0.24..=0.31",
+    );
+    assert!(
+        (0.46..=0.54).contains(&mid_red) && mid_lum > 0.01,
+        "accent-midfade half-fade red share = {mid_red:.4} (lum={mid_lum:.4}), want 0.46..=0.54",
+    );
+    assert!(
+        settled_red >= 0.90 && settled_lum > 0.01,
+        "accent-midfade settled red share = {settled_red:.4} (lum={settled_lum:.4}), want >= 0.90",
+    );
+}
+
+/// Replaces `focus-ring-light.sh` `selectors`: `accent` and `focus` select
+/// independently across all four combinations of `ring`/`none` and
+/// `ring-light`/`none`.
+#[test]
+fn ring_selectors_choose_accent_and_focus_independently() {
+    let (mut f, win_id) = meas_single_window_fixture(MEAS_RESP_OFF, "");
+    set_demo_accent(&mut f, win_id, "#ff0000");
+    // Prime and settle the signal crossfade.
+    let _ = render_at(&mut f, REST);
+    let off = render_at(&mut f, Duration::from_secs(4));
+    let rect = window_rect_by_id(&mut f, win_id);
+    let (fx, fy) = filament_sample_point(rect);
+    let bound = ring_reach_bound(MEAS_THICKNESS, MEAS_GAP, MEAS_WIDTH, 0.0, 1.7);
+
+    let mut lums = Vec::new();
+    for (name, resp) in [
+        (
+            "ring-light",
+            r#"accent "ring"; focus "ring-light"; ring-beam-speed 0;"#,
+        ),
+        (
+            "ring-none",
+            r#"accent "ring"; focus "none"; ring-beam-speed 0;"#,
+        ),
+        (
+            "none-light",
+            r#"accent "none"; focus "ring-light"; ring-beam-speed 0;"#,
+        ),
+        (
+            "none-none",
+            r#"accent "none"; focus "none"; ring-beam-speed 0;"#,
+        ),
+    ] {
+        reload_meas(&mut f, resp, 0.0, "");
+        let frame = render_at(&mut f, Duration::from_secs(4));
+        let e = pixel_emissive(&frame, &off, fx, fy);
+        let red = red_fraction(e);
+        let lum = emissive_lum(e);
+        lums.push((name, lum));
+        match name {
+            "ring-light" | "ring-none" => {
+                assert_reach_confined(name, &measure_reach(&frame, &off, rect, bound));
+                assert!(
+                    red >= 0.90 && lum > 0.01,
+                    "selectors {name}: red={red:.4} lum={lum:.4}, want red >= 0.90 and lum > 0.01",
+                );
+            }
+            "none-light" => {
+                assert_reach_confined(name, &measure_reach(&frame, &off, rect, bound));
+                assert!(
+                    (0.24..=0.31).contains(&red) && lum > 0.01,
+                    "selectors {name}: red={red:.4} lum={lum:.4}, want red in 0.24..=0.31",
+                );
+            }
+            "none-none" => {
+                assert!(
+                    lum <= 0.005,
+                    "selectors {name}: lum={lum:.4}, want <= 0.005",
+                );
+                assert_eq!(
+                    diff(&frame, &off),
+                    (0, 0),
+                    "selectors none-none differs from off"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert!(
+        lums[0].1 > lums[1].1,
+        "ring-light ({:.4}) should be brighter than ring-none ({:.4})",
+        lums[0].1,
+        lums[1].1,
+    );
+}
+
+/// Replaces `focus-ring-light.sh` `ring-motion`: covers both **move** and
+/// **resize** while the focus beam is actively running (`ring-beam-speed 3000`,
+/// `jelly-flex 0.0066`). Verifies that at two frozen mid-motion instants the
+/// window is actually moving/resizing, the moving beam stays confined inside
+/// the animated slab and its derived moving-beam reach bound, the beam is
+/// actively brighter than the pinned rest ring, its brightest point advances
+/// around the perimeter, and the scene settles quietly afterward.
+#[test]
+fn ring_motion_keeps_active_beam_confined_during_move_and_resize() {
+    const MOTION_ANIMS: &str = concat!(
+        r#"window-movement { duration-ms 1000; curve "linear"; }; "#,
+        r#"horizontal-view-movement { duration-ms 1000; curve "linear"; }; "#,
+        r#"window-resize { duration-ms 1000; curve "linear"; }; "#,
+        r#"material-signal { duration-ms 50; curve "linear"; };"#,
+    );
+    const BEAM_ON: &str = r#"accent "none"; focus "ring-light"; ring-beam-speed 3000;"#;
+    const BEAM_PINNED: &str = r#"accent "none"; focus "ring-light"; ring-beam-speed 0;"#;
+    const BEAM_OFF: &str = r#"accent "none"; focus "none"; ring-beam-speed 0;"#;
+    const FLEX: f64 = 0.0066;
+
+    // Max active-beam + jelly gain: (1 + 2 * 1.0) * 0.7 * 1.0 * (1.6 + 0.2) = 3.78,
+    // plus at most `max_flex = 0.25 * min(bevel, thickness)` face displacement.
+    let moving_bound = ring_reach_bound(MEAS_THICKNESS, MEAS_GAP, MEAS_WIDTH, 0.0, 3.78)
+        + (0.25 * MEAS_BEVEL.min(MEAS_THICKNESS)).ceil();
+
+    let focus_right_gain = |f: &mut Fixture| {
+        f.niri().layout.focus_right();
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_states();
+        f.niri().refresh_layout();
+        f.niri().refresh_window_rules();
+    };
+
+    // --- 1. Move with active focus beam ---
+    {
+        let mut f = Fixture::with_config(meas_config(BEAM_ON, FLEX, MOTION_ANIMS));
+        f.niri_state().backend.headless().add_renderer().unwrap();
+        f.add_output(1, (OUT_W, OUT_H));
+        let id = f.add_client();
+        open_transparent(&mut f, id, (420, 460));
+        open_transparent(&mut f, id, (420, 460));
+        let right_id = f.niri().layout.windows().nth(1).unwrap().1.id().get();
+        // Start with the left window focused and settled.
+        f.niri().layout.focus_left();
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_states();
+        f.niri().refresh_layout();
+        f.niri().refresh_window_rules();
+        set_time(&mut f, Duration::ZERO);
+        f.niri_complete_animations();
+        let _ = render_at(&mut f, Duration::ZERO);
+
+        let start_rect = window_rect_by_id(&mut f, right_id);
+        let gain_t = Duration::from_secs(1);
+        set_time(&mut f, gain_t);
+        focus_right_gain(&mut f);
+        f.niri().layout.move_left();
+        // First render at `gain_t` stamps the beam's start alongside the move.
+        let _ = render_at(&mut f, gain_t);
+
+        let t1 = gain_t + Duration::from_millis(150);
+        let t2 = gain_t + Duration::from_millis(350);
+        let on1 = render_at(&mut f, t1);
+        let rect1 = window_rect_by_id(&mut f, right_id);
+        let on2 = render_at(&mut f, t2);
+        let rect2 = window_rect_by_id(&mut f, right_id);
+
+        assert!(
+            rect1.loc.x < start_rect.loc.x && rect2.loc.x < rect1.loc.x,
+            "move did not advance focused window: start={start_rect:?} t1={rect1:?} t2={rect2:?}",
+        );
+
+        // Reload `focus "none"` (cuts beam, keeps move animation) for exact `off` pairs.
+        reload_meas(&mut f, BEAM_OFF, FLEX, MOTION_ANIMS);
+        let off1 = render_at(&mut f, t1);
+        let off2 = render_at(&mut f, t2);
+        // Reload resting-only ring for exact `pinned` pairs at the same instants.
+        reload_meas(&mut f, BEAM_PINNED, FLEX, MOTION_ANIMS);
+        let pinned1 = render_at(&mut f, t1);
+        let pinned2 = render_at(&mut f, t2);
+
+        for (tag, on, off, pinned, rect) in [
+            ("move-t1", &on1, &off1, &pinned1, rect1),
+            ("move-t2", &on2, &off2, &pinned2, rect2),
+        ] {
+            let stats = measure_reach(on, off, rect, moving_bound);
+            assert_reach_confined(tag, &stats);
+            let (beam_px, beam_max) = diff(on, pinned);
+            let on_peak = light_map(on, off).into_iter().max().unwrap();
+            let pinned_peak = light_map(pinned, off).into_iter().max().unwrap();
+            assert!(
+                beam_px > 0 && beam_max >= 15 && on_peak > pinned_peak,
+                "{tag}: active beam not visible above pinned rest ring \
+                 (beam_px={beam_px}, beam_max={beam_max}, on_peak={on_peak}, pinned_peak={pinned_peak})",
+            );
+        }
+
+        let (_, x1, y1) = brightest_delta_pixel(&on1, &pinned1);
+        let (_, x2, y2) = brightest_delta_pixel(&on2, &pinned2);
+        let local1 = (x1 as f64 - rect1.loc.x, y1 as f64 - rect1.loc.y);
+        let local2 = (x2 as f64 - rect2.loc.x, y2 as f64 - rect2.loc.y);
+        let travel = (local2.0 - local1.0).hypot(local2.1 - local1.1);
+        assert!(
+            travel >= 100.0,
+            "move: beam head did not advance around moving slab: {local1:?} -> {local2:?} ({travel:.1} px)",
+        );
+
+        // Rest settles quietly after move and beam complete.
+        let rest_a = render_at(&mut f, gain_t + Duration::from_secs(4));
+        let rest_b = render_at(&mut f, gain_t + Duration::from_secs(5));
+        assert_eq!(diff(&rest_a, &rest_b), (0, 0), "move: rest did not settle");
+    }
+
+    // --- 2. Resize with active focus beam ---
+    {
+        let mut f = Fixture::with_config(meas_config(BEAM_ON, FLEX, MOTION_ANIMS));
+        f.niri_state().backend.headless().add_renderer().unwrap();
+        f.add_output(1, (OUT_W, OUT_H));
+        let id = f.add_client();
+        open_transparent(&mut f, id, (420, 460));
+        let right_surface = open_transparent(&mut f, id, (420, 460));
+        let right_id = f.niri().layout.windows().nth(1).unwrap().1.id().get();
+        // Start with the left window focused and settled.
+        f.niri().layout.focus_left();
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_states();
+        f.niri().refresh_layout();
+        f.niri().refresh_window_rules();
+        set_time(&mut f, Duration::ZERO);
+        f.niri_complete_animations();
+        let _ = render_at(&mut f, Duration::ZERO);
+
+        // Gain focus on right window and start a +200 px linear resize, then
+        // re-trigger focus gain on the frozen clock so the beam starts at t=0
+        // alongside the resize animation (client roundtrips unfreeze the clock).
+        focus_right_gain(&mut f);
+        f.niri()
+            .layout
+            .set_column_width(SizeChange::AdjustFixed(200));
+        f.double_roundtrip(id);
+        let window = f.client(id).window(&right_surface);
+        window.attach_new_shm_buffer(0);
+        window.set_size(620, 460);
+        window.ack_last_and_commit();
+        f.roundtrip(id);
+        f.niri().layout.focus_left();
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_states();
+        f.niri().refresh_layout();
+        f.niri().refresh_window_rules();
+        let _ = render_at(&mut f, Duration::ZERO);
+        focus_right_gain(&mut f);
+        let _ = render_at(&mut f, Duration::ZERO);
+
+        let t1 = Duration::from_millis(200);
+        let t2 = Duration::from_millis(400);
+        let on1 = render_at(&mut f, t1);
+        let rect1 = window_rect_by_id(&mut f, right_id);
+        let on2 = render_at(&mut f, t2);
+        let rect2 = window_rect_by_id(&mut f, right_id);
+
+        assert!(
+            rect1.size.w > 420.0 && rect2.size.w > rect1.size.w && rect2.size.w < 620.0,
+            "resize did not advance focused window: t1={rect1:?} t2={rect2:?}",
+        );
+
+        reload_meas(&mut f, BEAM_OFF, FLEX, MOTION_ANIMS);
+        let off1 = render_at(&mut f, t1);
+        let off2 = render_at(&mut f, t2);
+        reload_meas(&mut f, BEAM_PINNED, FLEX, MOTION_ANIMS);
+        let pinned1 = render_at(&mut f, t1);
+        let pinned2 = render_at(&mut f, t2);
+
+        for (tag, on, off, pinned, rect) in [
+            ("resize-t1", &on1, &off1, &pinned1, rect1),
+            ("resize-t2", &on2, &off2, &pinned2, rect2),
+        ] {
+            let stats = measure_reach(on, off, rect, moving_bound);
+            assert_reach_confined(tag, &stats);
+            let (beam_px, beam_max) = diff(on, pinned);
+            let on_peak = light_map(on, off).into_iter().max().unwrap();
+            let pinned_peak = light_map(pinned, off).into_iter().max().unwrap();
+            assert!(
+                beam_px > 0 && beam_max >= 15 && on_peak > pinned_peak,
+                "{tag}: active beam not visible above pinned rest ring \
+                 (beam_px={beam_px}, beam_max={beam_max}, on_peak={on_peak}, pinned_peak={pinned_peak})",
+            );
+        }
+
+        let (_, x1, y1) = brightest_delta_pixel(&on1, &pinned1);
+        let (_, x2, y2) = brightest_delta_pixel(&on2, &pinned2);
+        let local1 = (x1 as f64 - rect1.loc.x, y1 as f64 - rect1.loc.y);
+        let local2 = (x2 as f64 - rect2.loc.x, y2 as f64 - rect2.loc.y);
+        let travel = (local2.0 - local1.0).hypot(local2.1 - local1.1);
+        assert!(
+            travel >= 100.0,
+            "resize: beam head did not advance around resizing slab: {local1:?} -> {local2:?} ({travel:.1} px)",
+        );
+
+        let rest_a = render_at(&mut f, Duration::from_secs(4));
+        let rest_b = render_at(&mut f, Duration::from_secs(5));
+        assert_eq!(
+            diff(&rest_a, &rest_b),
+            (0, 0),
+            "resize: rest did not settle"
+        );
+    }
 }

@@ -77,6 +77,14 @@ through the comet to rest, as frozen, byte-identical renders. Set
 and compare the PNGs; the backdrop is flat gray, so refraction does not
 show there.
 
+Deterministic matched-pair pixel checks in `src/tests/ring_pair.rs` cover
+rest reach confinement and untinted `#ccccff` color
+(`ring_rest_confinement_and_color`), straight-color mixing at mid-fade
+(`ring_accent_midfade_uses_straight_color`), independent `accent`/`focus`
+selection (`ring_selectors_choose_accent_and_focus_independently`), and
+active-beam confinement during move and resize
+(`ring_motion_keeps_active_beam_confined_during_move_and_resize`).
+
 ## Focus activity
 
 Every focus gain on a tile whose response has `focus "ring-light"` starts
@@ -124,7 +132,10 @@ animations plus the drag lag below, and the size residual of a resize:
   activity × `jelly-ripple`.
 
 A zero residual is exactly rest. `JellyFingerprint` pins its time term at
-zero activity, so resting jelly adds no damage.
+zero activity, so resting jelly adds no damage. For resize-flex
+verification, run `just test-one -p niri ring_tracks_face_during_resize`
+(`src/tests/ring_pair.rs`), which checks that the ring tracks the flexed
+face during a frozen mid-resize.
 
 ## Drag follow lag
 
