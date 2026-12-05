@@ -20,21 +20,9 @@ pub const BEAM_SPILL: f32 = 0.25;
 pub const BEAM_BASE: f32 = 0.7;
 /// Head fade in and out.
 pub const BEAM_FADE: Duration = Duration::from_millis(300);
-/// The splash envelope's shorter fade-in.
-pub const BEAM_SPLASH_FADE: Duration = Duration::from_millis(100);
 /// Backstop for a beam whose tile is never rendered (so no frame ever
 /// computes its perimeter): the run is bounded per focus change regardless.
 pub const BEAM_MAX_RUN: Duration = Duration::from_secs(120);
-/// The envelope shape that ships; the other is kept for the sheets.
-pub const BEAM_ENVELOPE: Envelope = Envelope::Plateau;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Envelope {
-    /// Full brightness from fade-in to fade-out.
-    Plateau,
-    /// Brightest at launch, decaying over the run like a ripple.
-    Splash,
-}
 
 /// The face the shader draws, jelly included: half extents and fitted radii
 /// (top-left, top-right, bottom-right, bottom-left), centred at the origin.
@@ -269,46 +257,28 @@ pub fn run_length(perimeter: f64, decay_length: f64) -> f64 {
 
 /// The frame values at `elapsed` for a beam of `speed` on a `perimeter`,
 /// darkening over `decay_length` px (0: no decay). `env` is exactly zero
-/// from the lap's end on, whatever the envelope or the wander does.
+/// from the lap's end on, even with head wander.
 pub fn beam_frame(
     elapsed: Duration,
     speed: f64,
     perimeter: f64,
-    envelope: Envelope,
     noise: HeadNoise,
     decay_length: f64,
 ) -> BeamFrame {
     let t = elapsed.as_secs_f64();
     let head = speed * t;
     let lap = perimeter / speed;
-    let run = (perimeter + tail_length(perimeter)) / speed;
-    // A lap shorter than both fades shares it between them, so the head
-    // fades out only after it has finished fading in.
-    let fade_in = match envelope {
-        Envelope::Plateau => BEAM_FADE,
-        Envelope::Splash => BEAM_SPLASH_FADE,
-    }
-    .as_secs_f64()
-    .min(lap / 2.);
+    // Split a short lap between the fades so they meet at full brightness.
     let fade = BEAM_FADE.as_secs_f64().min(lap / 2.);
     let env = if t >= lap {
         0.
     } else {
-        smoothstep(0., fade_in, t)
-            * (1. - smoothstep(lap - fade, lap, t))
-            * head_gain(noise, elapsed)
-    };
-    let shape = match envelope {
-        Envelope::Plateau => 1.,
-        Envelope::Splash => {
-            let x = (1. - t / run).clamp(0., 1.);
-            x * x
-        }
+        smoothstep(0., fade, t) * (1. - smoothstep(lap - fade, lap, t)) * head_gain(noise, elapsed)
     };
     BeamFrame {
         head: head as f32,
         env: env as f32,
-        decay: (shape * distance_decay(head, decay_length)) as f32,
+        decay: distance_decay(head, decay_length) as f32,
     }
 }
 
@@ -501,16 +471,7 @@ mod tests {
     fn plateau_frame_fades_the_head_in_and_out_and_runs_until_the_tail_clears() {
         let p = 3000.;
         let v = 300.; // lap 10 s, tail 750 px → 2.5 s
-        let at = |ms: u64| {
-            beam_frame(
-                Duration::from_millis(ms),
-                v,
-                p,
-                Envelope::Plateau,
-                HeadNoise::NONE,
-                0.,
-            )
-        };
+        let at = |ms: u64| beam_frame(Duration::from_millis(ms), v, p, HeadNoise::NONE, 0.);
         assert_eq!(at(0).head, 0.);
         assert_eq!(at(0).env, 0.);
         assert_eq!(at(0).decay, 1.);
@@ -525,41 +486,6 @@ mod tests {
             "the head keeps counting through the drain"
         );
         assert_eq!(at(11_000).decay, 1.);
-    }
-
-    #[test]
-    fn splash_frame_decays_head_and_tail_together_but_keeps_the_head_cutoff() {
-        let p = 3000.;
-        let v = 300.;
-        let run = (p + tail_length(p)) / v; // 12.5 s
-        let at = |ms: u64| {
-            beam_frame(
-                Duration::from_millis(ms),
-                v,
-                p,
-                Envelope::Splash,
-                HeadNoise::NONE,
-                0.,
-            )
-        };
-        assert!((at(50).env - 0.5).abs() < 1e-6, "100 ms fade-in");
-        assert!(
-            (at(6250).decay - 0.25).abs() < 1e-6,
-            "(1 − t/run)² at half the run"
-        );
-        assert_eq!(
-            at(10_000).env,
-            0.,
-            "the head still ends its lap at the seam"
-        );
-        assert!(at(10_000).decay > 0., "while the tail is still draining");
-        let end = Duration::from_secs_f64(run);
-        assert!(
-            beam_frame(end, v, p, Envelope::Splash, HeadNoise::NONE, 0.)
-                .decay
-                .abs()
-                < 1e-6
-        );
     }
 
     #[test]
@@ -633,7 +559,7 @@ mod tests {
             hz: 5.,
             seed: 99,
         };
-        let at = |ms: u64| beam_frame(Duration::from_millis(ms), v, p, Envelope::Plateau, n, 0.);
+        let at = |ms: u64| beam_frame(Duration::from_millis(ms), v, p, n, 0.);
         // the lap's end is still exactly zero, and stays zero through the drain
         assert_eq!(at(10_000).env, 0., "exactly zero at the seam");
         assert_eq!(at(11_000).env, 0., "and for the whole drain");
@@ -657,14 +583,7 @@ mod tests {
         let p = 3000.;
         let v = 300.;
         let at = |ms: u64, length: f64| {
-            beam_frame(
-                Duration::from_millis(ms),
-                v,
-                p,
-                Envelope::Plateau,
-                HeadNoise::NONE,
-                length,
-            )
+            beam_frame(Duration::from_millis(ms), v, p, HeadNoise::NONE, length)
         };
         // 0 is no decay: the plateau, bit-identical to the knob's absence
         for ms in [0, 150, 5000, 9850, 11_000] {
@@ -688,23 +607,10 @@ mod tests {
             Duration::from_millis(1250),
             1200.,
             p,
-            Envelope::Plateau,
             HeadNoise::NONE,
             1500.,
         );
         assert_eq!(fast.decay, 0., "1500 px at 1200 px/s is 1.25 s");
-        // the splash shape and the distance decay compose
-        let splash = beam_frame(
-            Duration::from_millis(2500),
-            v,
-            p,
-            Envelope::Splash,
-            HeadNoise::NONE,
-            1500.,
-        );
-        let run = (p + tail_length(p)) / v;
-        let shape = (1. - 2.5 / run) * (1. - 2.5 / run);
-        assert!((f64::from(splash.decay) - shape * 0.25).abs() < 1e-6);
     }
 
     #[test]
@@ -722,7 +628,7 @@ mod tests {
         // at the run's end the comet contributes nothing: only the rest is left
         for length in [1500., 3200.] {
             let end = Duration::from_secs_f64(run_length(p, length) / 300.);
-            let frame = beam_frame(end, 300., p, Envelope::Plateau, HeadNoise::NONE, length);
+            let frame = beam_frame(end, 300., p, HeadNoise::NONE, length);
             for s in [0., 1000., 1499., 2999.] {
                 let v = comet(s, frame, p as f32, 1., 1.);
                 assert!(
@@ -738,16 +644,7 @@ mod tests {
         // P 240 px at 1200 px/s: a 200 ms lap, under BEAM_FADE (300 ms)
         let p = 240.;
         let v = 1200.;
-        let at = |ms: u64| {
-            beam_frame(
-                Duration::from_millis(ms),
-                v,
-                p,
-                Envelope::Plateau,
-                HeadNoise::NONE,
-                0.,
-            )
-        };
+        let at = |ms: u64| beam_frame(Duration::from_millis(ms), v, p, HeadNoise::NONE, 0.);
         // fade in over the first half, out over the second: full at the
         // midpoint, never dimmed by the fade-out before it
         assert_eq!(at(0).env, 0.);
@@ -759,14 +656,7 @@ mod tests {
         let env: Vec<f32> = (0..=100).map(|ms| at(ms).env).collect();
         assert!(env.windows(2).all(|w| w[1] >= w[0]), "{env:?}");
         // an ordinary lap keeps the full 300 ms fades
-        let long = beam_frame(
-            Duration::from_millis(150),
-            300.,
-            3000.,
-            Envelope::Plateau,
-            HeadNoise::NONE,
-            0.,
-        );
+        let long = beam_frame(Duration::from_millis(150), 300., 3000., HeadNoise::NONE, 0.);
         assert!((long.env - 0.5).abs() < 1e-6);
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ring-motion-clips.sh: review clips for the ring beam
-# (docs/materials/motion.md#ring-beam). Twelve sequences
+# (docs/materials/motion.md#ring-beam). Nine sequences
 # from a nested headless instance, each one focus gain recorded as a burst of
 # full-frame screenshots as fast as the async screenshot path allows, plus 4x
 # crops of the focused pane's corners: top-left at rest and as the tail
@@ -11,12 +11,10 @@
 # owner's judgment of head, tail, glow, spill and gap; this script records,
 # it does not grade.
 #
-# Sequences (SEQUENCES env, space-separated, default all):
+# Sequences (SEQUENCES env, space-separated, defaults to the six beam sequences):
 #   beam-run      two panes; focus the right one, settle, focus the left one:
 #                 RUN_S of frames from before the gain; `bevel 10; ring-gap 8`
 #   beam-gap16    the same at `ring-gap 16`
-#   beam-nospill  the same with BEAM_SPILL at 0, from a scratch build
-#   beam-splash   the same with BEAM_ENVELOPE at Splash, from a scratch build
 #   beam-fast     the same at `ring-beam-speed 900`
 #   beam-wander   the same at `ring-beam-noise 0.5; ring-beam-noise-hz 4`:
 #                 the head's brightness wanders as it travels
@@ -30,25 +28,30 @@
 #   tilt-swing-beam     the same with the beam on, at `ring-glow $BEAM_GLOW`:
 #                       the look the owner judges
 #   tilt-swing-slow     `view-tilt-settle 1400`, beside the 900 ms default
-#   tilt-swing-flipped  a scratch build with the swing's sign flipped: the
-#                       origin's edge comes forward first
 # Any tilt-swing sequence also gets swing-measured-sheet.py's sheet: the pane's
 # side edges measured per frame, since the swing is a few pixels at small angles.
 #
-# The scratch sequences build the tree twice more with one constant changed
-# each: a tracked-files copy under $OUT/src-<name> is edited with sed (the
-# worktree is never touched) and built into $OUT/target-scratch. Set
-# BEAM_SCRATCH=0 to skip both when that build is too slow for the host; the
-# skip is recorded in clips.txt.
-#
 # Env: NIRI_MATERIAL_WORK_ROOT (artifacts land under it), CAPTURE_TASK (the
 # task id authorizing the run), NIRI (default: this checkout's release build,
-# built here), BEAM_SCRATCH (default 1), TILT and KAPPA (the swing's view-tilt
+# built here), TILT and KAPPA (the swing's view-tilt
 # and view-distance, default 10 and 6), BEAM_GLOW (tilt-swing-beam's ring-glow,
 # default 1, the shipped value). Requires: weston, kitty, swaybg, jq,
-# ImageMagick, cargo (scratch sequences), python3 with Pillow and matplotlib
+# ImageMagick, cargo, python3 with Pillow and matplotlib
 # (the swing sheet).
 set -euo pipefail
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+BEAM_SEQUENCES="beam-run beam-gap16 beam-fast beam-wander beam-decay beam-bevel0"
+TILT_SWINGS="tilt-swing tilt-swing-beam tilt-swing-slow"
+sequence_list=${SEQUENCES:-$BEAM_SEQUENCES}
+read -r -a sequences <<< "${sequence_list//$'\n'/ }"
+for s in "${sequences[@]}"; do
+    case " $BEAM_SEQUENCES $TILT_SWINGS " in
+        *" $s "*) ;;
+        *) fail "unknown sequence $s" ;;
+    esac
+done
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
@@ -57,18 +60,14 @@ TASK=${CAPTURE_TASK:?task id authorizing this run}
 RUN=ring-clips-$$-$(date +%s)
 OUT=$EVIDENCE/ring-motion-clips-$(git rev-parse --short HEAD)/$RUN
 RT=$XDG_RUNTIME_DIR/$RUN-rt       # short: nested niri panics on long socket paths
-SEQUENCES=${SEQUENCES:-"beam-run beam-gap16 beam-nospill beam-splash beam-fast beam-wander beam-decay beam-bevel0"}
 TILT=${TILT:-10}; KAPPA=${KAPPA:-6}   # the owner's pick from the stills
 BEAM_GLOW=${BEAM_GLOW:-1}             # ring-glow's default; 3 is its ceiling
-TILT_SWINGS="tilt-swing tilt-swing-beam tilt-swing-slow tilt-swing-flipped"
 SWING_S=2.5   # view-tilt-settle is 900 ms; the rest of the burst shows the pane at rest
-BEAM_SCRATCH=${BEAM_SCRATCH:-1}
 RUN_S=15   # (P + L) / 300 on a two-column 1280x720 pane is under 12 s; 15 s keeps the tail clearing in frame
 UNIT=; HOST_SOCKET=; NIRI_PID=; NIRI_SOCKET=; HOST_SEQ=0
 mkdir -p "$OUT" "$RT"
 
 capture_meta() { python3 "$ROOT/scripts/capture/capture-meta" "$@"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
 # After a sequence's host is down; a sequence cut short is never finished.
 finish_sub_run() { capture_meta finish "$OUT" --sub-run "$1" || fail "finish refused for $1; see $OUT/capture.json"; }
 pid_running() { local state; state=$(ps -o stat= -p "$1" 2>/dev/null) || return 1; [[ $state != Z* ]]; }
@@ -147,58 +146,13 @@ SPEED=0 VTILT=$TILT VKAPPA=$KAPPA write_config "$OUT/tilt-swing.kdl"
 GLOW=$BEAM_GLOW VTILT=$TILT VKAPPA=$KAPPA write_config "$OUT/tilt-swing-beam.kdl"
 SPEED=0 VTILT=$TILT VKAPPA=$KAPPA SETTLE=1400 write_config "$OUT/tilt-swing-slow.kdl"
 
-# --- scratch builds ----------------------------------------------------------
-# A build with one constant changed, for the sheets that compare it: the
-# tracked files of HEAD are copied under $OUT/src-<name>, the sed edits are
-# applied there and checked, and the copy builds into a target directory of
-# its own under $OUT (shared by both scratch builds, so the dependencies
-# compile once). Prints the binary's path. The worktree is never edited.
-scratch_build() {   # $1 = name, $2... = "file|sed expression|expected line" edits
-    local name=$1 edit file expr want; shift
-    local src=$OUT/src-$name
-    mkdir -p "$src"
-    git archive HEAD | tar -x -C "$src"
-    for edit in "$@"; do
-        IFS='|' read -r file expr want <<< "$edit"
-        sed -i "$expr" "$src/$file"
-        grep -qF "$want" "$src/$file" || fail "scratch $name: $file lacks '$want' after '$expr'"
-    done
-    (cd "$src" && CARGO_TARGET_DIR=$OUT/target-scratch cargo build --release >> "$OUT/scratch-build.log" 2>&1) \
-        || fail "scratch $name: build failed; see $OUT/scratch-build.log"
-    cp "$OUT/target-scratch/release/niri" "$OUT/niri-$name"
-    sha256sum "$OUT/niri-$name" | tee -a "$OUT/SHA256SUMS" >&2
-    echo "$OUT/niri-$name"
-}
-wants_scratch() {   # $1 = sequence
-    [ "$BEAM_SCRATCH" != 0 ] || return 1
-    case " $SEQUENCES " in *" $1 "*) return 0 ;; *) return 1 ;; esac
-}
-NIRI_NOSPILL=; NIRI_SPLASH=; BINARIES=(--binary "$NIRI")
-if wants_scratch beam-nospill; then
-    NIRI_NOSPILL=$(scratch_build nospill \
-        'src/render_helpers/material/ring.rs|s/^pub const BEAM_SPILL: f32 = 0.25;$/pub const BEAM_SPILL: f32 = 0.00;/|pub const BEAM_SPILL: f32 = 0.00;' \
-        'src/render_helpers/shaders/material/main.frag|s/^\( *\)const float BEAM_SPILL = 0.25;$/\1const float BEAM_SPILL = 0.00;/|const float BEAM_SPILL = 0.00;')
-    BINARIES+=(--binary "$NIRI_NOSPILL")
-fi
-if wants_scratch beam-splash; then
-    NIRI_SPLASH=$(scratch_build splash \
-        'src/render_helpers/material/ring.rs|s/^pub const BEAM_ENVELOPE: Envelope = Envelope::Plateau;$/pub const BEAM_ENVELOPE: Envelope = Envelope::Splash;/|pub const BEAM_ENVELOPE: Envelope = Envelope::Splash;')
-    BINARIES+=(--binary "$NIRI_SPLASH")
-fi
-NIRI_FLIPPED=
-if wants_scratch tilt-swing-flipped; then
-    NIRI_FLIPPED=$(scratch_build flipped \
-        'src/render_helpers/material/view/mod.rs|s/^\( *\)theta: peak_deg.to_radians() \* shape,$/\1theta: -peak_deg.to_radians() * shape,/|theta: -peak_deg.to_radians() * shape,')
-    BINARIES+=(--binary "$NIRI_FLIPPED")
-fi
-
 # A build's tail refuses the first settle: wait for it before the preflight
 # (docs/materials/captures.md#exchange).
 for _ in $(seq 60); do awk '{ exit !($1 < 1.0) }' /proc/loadavg && break; sleep 5; done
 awk '{ exit !($1 < 1.0) }' /proc/loadavg || fail 'load1 did not fall below 1.0 within 5 min of the build'
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
-capture_meta identity "$OUT" --source "$ROOT" "${BINARIES[@]}" --input "$0" \
+capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" \
     --input "$OUT/beam.kdl" --input "$OUT/beam-gap16.kdl" --input "$OUT/beam-fast.kdl" \
     --input "$OUT/beam-wander.kdl" --input "$OUT/beam-decay.kdl" --input "$OUT/beam-bevel0.kdl" \
     --input "$OUT/tilt-swing.kdl" --input "$OUT/tilt-swing-beam.kdl" --input "$OUT/tilt-swing-slow.kdl" \
@@ -345,9 +299,8 @@ head_corner_crop() {   # $1 = config, $2 = seconds
 # the burst started, then focus to the left pane. The burst samples at its
 # natural rate for RUN_S from before the gain, so the whole run and the tail
 # clearing are in frame.
-beam_sequence() {   # $1 = label, $2 = config, $3 = binary
-    local saved=$NIRI ids
-    NIRI=$3
+beam_sequence() {   # $1 = label, $2 = config
+    local ids
     start_nested "$2" "$1"
     spawn_kitty_to 2
     ids=($(kitty_ids))
@@ -359,16 +312,13 @@ beam_sequence() {   # $1 = label, $2 = config, $3 = binary
     corner_crops "$1" "$OUT/$1-rest.png" "$2"
     stop_nested
     finish_sub_run "$1"
-    NIRI=$saved
 }
-seq_beam_run()     { beam_sequence beam-run     "$OUT/beam.kdl"        "$NIRI"; }
-seq_beam_gap16()   { beam_sequence beam-gap16   "$OUT/beam-gap16.kdl"  "$NIRI"; }
-seq_beam_nospill() { beam_sequence beam-nospill "$OUT/beam.kdl"        "$NIRI_NOSPILL"; }
-seq_beam_splash()  { beam_sequence beam-splash  "$OUT/beam.kdl"        "$NIRI_SPLASH"; }
-seq_beam_fast()    { beam_sequence beam-fast    "$OUT/beam-fast.kdl"   "$NIRI"; }
-seq_beam_wander()  { beam_sequence beam-wander  "$OUT/beam-wander.kdl" "$NIRI"; }
-seq_beam_decay()   { beam_sequence beam-decay   "$OUT/beam-decay.kdl"  "$NIRI"; }
-seq_beam_bevel0()  { beam_sequence beam-bevel0  "$OUT/beam-bevel0.kdl" "$NIRI"; }
+seq_beam_run()     { beam_sequence beam-run     "$OUT/beam.kdl"; }
+seq_beam_gap16()   { beam_sequence beam-gap16   "$OUT/beam-gap16.kdl"; }
+seq_beam_fast()    { beam_sequence beam-fast    "$OUT/beam-fast.kdl"; }
+seq_beam_wander()  { beam_sequence beam-wander  "$OUT/beam-wander.kdl"; }
+seq_beam_decay()   { beam_sequence beam-decay   "$OUT/beam-decay.kdl"; }
+seq_beam_bevel0()  { beam_sequence beam-bevel0  "$OUT/beam-bevel0.kdl"; }
 # 4x crops of the gaining pane's top-left corner through the swing: before,
 # at and after the overshoot (the crossing is at a third of the settle). The
 # times count from the gain, not the burst start: frames.txt offsets less
@@ -387,9 +337,8 @@ swing_crops() {   # $1 = label, $2 = gain offset from the burst start, s
 # One focus gain on a two-pane scene over SWING_S, as beam_sequence. The gain instant is
 # taken on the burst's clock just before the focus message, and the frames are chosen from
 # it; a host too slow to take six frames inside the settle fails rather than showing rest.
-swing_sequence() {   # $1 = label, $2 = config, $3 = binary
-    local ids gain early saved=$NIRI
-    NIRI=$3
+swing_sequence() {   # $1 = label, $2 = config
+    local ids gain early
     start_nested "$2" "$1"
     spawn_kitty_to 2
     ids=($(kitty_ids))
@@ -405,19 +354,15 @@ swing_sequence() {   # $1 = label, $2 = config, $3 = binary
     swing_crops "$1" "$gain"
     stop_nested
     finish_sub_run "$1"
-    NIRI=$saved
 }
-seq_tilt_swing()         { swing_sequence tilt-swing         "$OUT/tilt-swing.kdl"      "$NIRI"; }
-seq_tilt_swing_beam()    { swing_sequence tilt-swing-beam    "$OUT/tilt-swing-beam.kdl" "$NIRI"; }
-seq_tilt_swing_slow()    { swing_sequence tilt-swing-slow    "$OUT/tilt-swing-slow.kdl" "$NIRI"; }
-seq_tilt_swing_flipped() { swing_sequence tilt-swing-flipped "$OUT/tilt-swing.kdl"      "$NIRI_FLIPPED"; }
+seq_tilt_swing()         { swing_sequence tilt-swing         "$OUT/tilt-swing.kdl"; }
+seq_tilt_swing_beam()    { swing_sequence tilt-swing-beam    "$OUT/tilt-swing-beam.kdl"; }
+seq_tilt_swing_slow()    { swing_sequence tilt-swing-slow    "$OUT/tilt-swing-slow.kdl"; }
 
-for s in $SEQUENCES; do
+for s in "${sequences[@]}"; do
     case $s in
         beam-run)     seq_beam_run ;;
         beam-gap16)   seq_beam_gap16 ;;
-        beam-nospill) if [ "$BEAM_SCRATCH" = 0 ]; then echo "$s: skipped (BEAM_SCRATCH=0)" | tee -a "$OUT/clips.txt"; else seq_beam_nospill; fi ;;
-        beam-splash)  if [ "$BEAM_SCRATCH" = 0 ]; then echo "$s: skipped (BEAM_SCRATCH=0)" | tee -a "$OUT/clips.txt"; else seq_beam_splash; fi ;;
         beam-fast)    seq_beam_fast ;;
         beam-wander)  seq_beam_wander ;;
         beam-decay)   seq_beam_decay ;;
@@ -425,11 +370,10 @@ for s in $SEQUENCES; do
         tilt-swing)         seq_tilt_swing ;;
         tilt-swing-beam)    seq_tilt_swing_beam ;;
         tilt-swing-slow)    seq_tilt_swing_slow ;;
-        tilt-swing-flipped) if [ "$BEAM_SCRATCH" = 0 ]; then echo "$s: skipped (BEAM_SCRATCH=0)" | tee -a "$OUT/clips.txt"; else seq_tilt_swing_flipped; fi ;;
         *) fail "unknown sequence $s" ;;
     esac
 done
-for s in $SEQUENCES; do
+for s in "${sequences[@]}"; do
     case " $TILT_SWINGS " in
         *" $s "*) python3 -I scripts/capture/swing-measured-sheet.py "$OUT" | tee -a "$OUT/clips.txt"; break ;;
     esac

@@ -261,6 +261,24 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                          text.index('capture_preflight pixels'), text.index('capture_identity')]
                 self.assertEqual(order, sorted(order), smoke)
 
+    def test_ring_clips_rejects_retired_modes_before_setup(self):
+        with tempfile.TemporaryDirectory() as out:
+            git = Path(out) / 'git'
+            git.write_text('#!/bin/sh\necho "capture setup started" >&2\nexit 91\n')
+            git.chmod(0o755)
+            env = process_env(out)
+            env['PATH'] = out + os.pathsep + env['PATH']
+            script = self.SCRIPTS / 'ring-motion-clips.sh'
+            for mode, separator in (('beam-nospill', ' '), ('beam-splash', '\n'),
+                                    ('tilt-swing-flipped', '\t')):
+                with self.subTest(mode=mode):
+                    env['SEQUENCES'] = f'beam-run{separator}{mode}'
+                    result = subprocess.run(
+                        ['bash', str(script)], cwd=out, env=env, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr.strip(), f'FAIL: unknown sequence {mode}')
+
     def test_clip_fixtures_build_wait_then_preflight(self):
         for name in ('ring-motion-clips.sh', 'drag-lag-clips.sh', 'focus-swap-clips.sh'):
             with self.subTest(script=name):
