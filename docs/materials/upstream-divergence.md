@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-235 paths differ: 59 class B (seam), 154 class A (fork-only), 22 class C (scaffolding).
+236 paths differ: 59 class B (seam), 155 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/monitor.rs` | B | M | +238/-25 |
 | `src/layout/scrolling.rs` | B | M | +68/-8 |
 | `src/layout/tests.rs` | B | M | +318/-5 |
-| `src/layout/tile.rs` | B | M | +3446/-80 |
+| `src/layout/tile.rs` | B | M | +1411/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
 | `src/niri.rs` | B | M | +410/-1 |
