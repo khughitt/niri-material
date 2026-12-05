@@ -95,7 +95,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `packaging/arch/.gitignore` | C | A | +6/-0 |
 | `packaging/arch/PKGBUILD` | C | A | +96/-0 |
 | `scripts/gates/__init__.py` | C | A | +3/-0 |
-| `scripts/gates/package-pin` | C | A | +109/-0 |
+| `scripts/gates/package-pin` | C | A | +113/-0 |
 | `scripts/gates/target-dir-check` | C | A | +144/-0 |
 | `scripts/gates/test-affected` | C | A | +135/-0 |
 | `scripts/gates/upstream-report` | C | A | +740/-0 |
@@ -266,7 +266,7 @@ Triggered by a new upstream release tag, or quarterly, whichever comes first.
 7. Physical DRM acceptance on real hardware, with a human watching scanout. Not
    interchangeable with step 6.
 8. Prune stale acknowledgments, re-review the posture column, add a rebase-log line.
-9. Re-pin packaging: push first, then `just package-pin <commit>`, which derives
+9. Re-pin packaging: push to the packaging remote (`origin`) first, then `just package-pin <commit>`, which derives
    `pkgver`, the `source=` commit and `NIRI_BUILD_COMMIT` from that commit.
 10. Keep the old branches as archives, then change the repository's default branch on
     GitHub (`gh repo edit --default-branch materials-<newtag>`) — the weekly workflow

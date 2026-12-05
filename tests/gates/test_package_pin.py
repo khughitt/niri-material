@@ -117,11 +117,35 @@ class PinTest(unittest.TestCase):
 
         self.assertEqual(self.check(), 1)
 
+    def test_writer_requires_a_branch_on_the_packaging_remote(self):
+        self.write_pkgbuild(self.commits[0])
+        path = self.root / package_pin.PKGBUILD
+        before = path.read_bytes()
+        commit = self.commits[2]
+        run(self.root, "git", "update-ref", "refs/remotes/upstream/main", commit)
+
+        refused = self.run_cli(commit)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("origin", refused.stderr)
+        self.assertEqual(path.read_bytes(), before)
+
+        run(self.root, "git", "update-ref", "refs/remotes/origin/materials", commit)
+
+        written = self.run_cli(commit)
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertEqual(package_pin.read_pin(path.read_text()), {
+            "pkgver": f"26.04.r3.g{commit[:8]}",
+            "source_commit": commit,
+            "build_commit": commit[:8],
+        })
+
     def check(self):
-        result = subprocess.run(
-            (str(pathlib.Path(package_pin.__file__)), "--check"),
-            cwd=self.root, capture_output=True, text=True, env=process_env(self.root))
-        return result.returncode
+        return self.run_cli("--check").returncode
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            (package_pin.__file__, *args), cwd=self.root,
+            capture_output=True, text=True, env=process_env(self.root))
 
 
 if __name__ == "__main__":
