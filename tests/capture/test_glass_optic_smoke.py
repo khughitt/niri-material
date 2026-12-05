@@ -16,6 +16,11 @@ from tests.fixtures import process_env
 
 isolate(os.environ)
 
+# The launch-coverage scan and its self-test share these patterns: a script
+# that settles or begins a capture sub-run must verify its renderer.
+LAUNCH_CALL = re.compile(r'capture_meta (settle|begin)\b|settle_before_launch\b')
+VERIFY_CALL = re.compile(r'capture_meta renderer\b|verify_renderer\b')
+
 
 class TraceCoverageTest(unittest.TestCase):
     def count(self, rows):
@@ -196,27 +201,51 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                 body = self.script_function(name, 'start_nested')
                 self.assertIn('RUST_LOG=niri=debug,smithay::backend::renderer::gles=info', body)
                 self.assertIn('StandardOutput=append:', body)
+                self.assertIn('niri_from=$(clip_log_size "$OUT/niri.log")', body)
+                self.assertIn('weston_from=$(clip_log_size "$OUT/weston.log")', body)
+                self.assertIn('clip_verify_renderer "$OUT" "$2" "$OUT/niri.log" "$niri_from" '
+                              '"$OUT/weston.log" "$weston_from"', body)
                 lines = [l.strip() for l in body.splitlines()]
                 kitty = next(i for i, l in enumerate(lines) if l in ('wait_kitty 1', 'wait_app kitty'))
-                check = next(i for i, l in enumerate(lines) if 'capture_meta renderer "$OUT" --sub-run "$2"' in l)
+                check = next(i for i, l in enumerate(lines) if l.startswith('clip_verify_renderer'))
                 self.assertLess(kitty, check)
-                self.assertIn('--weston-log', lines[check] + (lines[check + 1] if check + 1 < len(lines) else ''))
+                offsets = next(i for i, l in enumerate(lines) if l.startswith('niri_from=$(clip_log_size'))
+                weston = next(i for i, l in enumerate(lines) if l.startswith('systemd-run'))
+                self.assertLess(offsets, weston)
 
     def test_every_launching_script_verifies_its_renderer(self):
-        launch = re.compile(r'capture_meta (settle|begin)\b|settle_before_launch\b')
         for path in sorted(self.SCRIPTS.glob('*.sh')):
             text = path.read_text()
-            if not launch.search(text):
+            if not LAUNCH_CALL.search(text):
                 continue
             with self.subTest(script=path.name):
-                self.assertRegex(text, r'capture_meta renderer\b|verify_renderer\b')
+                self.assertRegex(text, VERIFY_CALL.pattern)
                 self.assertRegex(text, r'gles=info|NIRI_RENDERER_LOG')
 
     def test_coverage_scan_catches_a_launcher_that_skips_the_check(self):
-        launch = re.compile(r'capture_meta (settle|begin)\b|settle_before_launch\b')
-        synthetic = 'start_nested() {\n    capture_meta settle "$OUT" --sub-run "$2"\n}\n'
-        self.assertTrue(launch.search(synthetic))
-        self.assertNotRegex(synthetic, r'capture_meta renderer\b|verify_renderer\b')
+        synthetic = ('start_nested() {\n    capture_meta settle "$OUT" --sub-run "$2"\n'
+                     '    wait_kitty 1\n}\n')
+        self.assertTrue(LAUNCH_CALL.search(synthetic))
+        self.assertFalse(VERIFY_CALL.search(synthetic))
+
+    def test_coverage_scan_self_test_shares_the_scan_patterns(self):
+        # A copied pattern in either test would drift from the scan the self-test
+        # is meant to prove. No line outside the two definitions may carry any
+        # of the patterns' regex fragments, raw or backslash-escaped — a
+        # verbatim copy, a re.compile-wrapped copy, an escaped string or a
+        # reordered alternative all fail here.
+        module = Path(__file__).read_text()
+        definitions = {line for line in module.splitlines()
+                       if line.startswith(('LAUNCH_CALL = re.compile', 'VERIFY_CALL = re.compile'))}
+        fragments = [alt for pattern in (LAUNCH_CALL, VERIFY_CALL)
+                     for alt in pattern.pattern.split('|')]
+        for line in module.splitlines():
+            if line in definitions:
+                continue
+            for fragment in fragments:
+                for form in (fragment, fragment.replace('\\', '\\\\')):
+                    self.assertNotIn(form, line,
+                                     'the scan and its self-test must share one pattern, not a copy')
 
     def test_gpu_cooldown_waits_for_six_consecutive_p8_polls(self):
         with tempfile.TemporaryDirectory() as out:
@@ -283,9 +312,17 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
         for name in ('ring-motion-clips.sh', 'drag-lag-clips.sh', 'focus-swap-clips.sh'):
             with self.subTest(script=name):
                 text = (self.SCRIPTS / name).read_text()
-                order = [text.index('cargo build --release'), text.index('load1 did not fall below 1.0'),
-                         text.index('capture_meta preflight'), text.index('capture_meta identity')]
+                order = [text.index('cargo build --release'), text.index('sha256sum "$NIRI"'),
+                         text.index('\nclip_await_load'), text.index('capture_meta preflight'),
+                         text.index('capture_meta identity')]
                 self.assertEqual(order, sorted(order), name)
+
+    def test_clip_fixtures_source_the_lib_and_record_it_in_identity(self):
+        for name in ('ring-motion-clips.sh', 'drag-lag-clips.sh', 'focus-swap-clips.sh'):
+            with self.subTest(script=name):
+                text = (self.SCRIPTS / name).read_text()
+                self.assertIn('. "$ROOT/scripts/capture/clip-lib.sh"', text, name)
+                self.assertIn('--input "$ROOT/scripts/capture/clip-lib.sh"', text, name)
 
     def test_preflight_and_identity_pass_complete_capture_arguments(self):
         with tempfile.TemporaryDirectory() as out:
@@ -311,7 +348,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                       '\nOUT=$1; CAP_PID=; GPU_CLOCK_PID=; NIRI_PID=; cleanup')
             result = self.run_bash(script, out)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertEqual((Path(out) / 'release-call').read_text(), f'release {out}')
+            self.assertEqual((Path(out) / "release-call").read_text().strip(), f"release {out}")
 
     LIFECYCLE = ('stop_weston() { :; }\nremove_runtime_dir() { :; }\nrg() { return 1; }\n'
                  'fail() { echo "FAIL: $*" >&2; exit 1; }\n')
@@ -363,6 +400,168 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
             text = (scripts / name).read_text()
             self.assertIn('capture_meta release "$OUT" || rc=1', text, name)
             self.assertNotIn('capture_meta release "$OUT" || true', text, name)
+
+    def test_ring_motion_kills_and_waits_the_burst_worker_before_compositor_teardown(self):
+        with tempfile.TemporaryDirectory() as out:
+            script = ('kill() { echo kill >> "$OUT/order"; }\n'
+                      'wait() { echo wait >> "$OUT/order"; }\n'
+                      'msg() { :; }\npid_running() { return 1; }\nsleep() { :; }\n'
+                      'systemctl() { echo weston-stop >> "$OUT/order"; }\ntimeout() { shift; "$@"; }\n'
+                      'rm() { echo rt-clean >> "$OUT/order"; }\n' +
+                      self.script_function('ring-motion-clips.sh', 'stop_nested') +
+                      '\nOUT=$1; RT=$1/rt; mkdir -p "$RT"; UNIT=u; HOST_SOCKET=$1/missing; '
+                      'NIRI_PID=; NIRI_SOCKET=; BURST_PID=42; stop_nested')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(out) / 'order').read_text().splitlines(),
+                             ['kill', 'wait', 'weston-stop', 'rt-clean'])
+
+    def test_ring_motion_reaps_a_real_burst_worker(self):
+        with tempfile.TemporaryDirectory() as out:
+            script = ('msg() { :; }\npid_running() { return 1; }\nsleep() { :; }\n'
+                      'systemctl() { :; }\ntimeout() { "$@"; }\nrm() { :; }\n' +
+                      self.script_function('ring-motion-clips.sh', 'stop_nested') +
+                      '\nOUT=$1; RT=$1/rt; mkdir -p "$RT"; UNIT=u; HOST_SOCKET=$1/missing; '
+                      'NIRI_PID=; NIRI_SOCKET=; /bin/sleep 10 >/dev/null 2>&1 & BURST_PID=$!; '
+                      'WORKER=$BURST_PID; export WORKER; stop_nested\n'
+                      'kill -0 "$WORKER" 2>/dev/null && echo still-alive || echo reaped')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), 'reaped',
+                             'stop_nested left the burst worker running')
+
+    def test_ring_motion_traps_interrupts_and_never_finishes_an_interrupted_sub_run(self):
+        ring = (self.SCRIPTS / 'ring-motion-clips.sh').read_text()
+        self.assertIn("trap 'exit 130' INT TERM", ring)
+        self.assertNotIn('finish_sub_run', self.script_function('ring-motion-clips.sh', 'cleanup'))
+
+    def test_focus_swap_cleanup_waits_for_the_burst_worker_before_teardown(self):
+        with tempfile.TemporaryDirectory() as out:
+            script = ('kill() { echo kill >> "$OUT/order"; }\n'
+                      'wait() { echo wait >> "$OUT/order"; }\n'
+                      'stop_nested() { echo stop_nested >> "$OUT/order"; }\n'
+                      'capture_meta() { echo release >> "$OUT/order"; }\n'
+                      'rm() { echo rt-clean >> "$OUT/order"; }\n' +
+                      self.script_function('focus-swap-clips.sh', 'cleanup') +
+                      '\nOUT=$1; RT=$1/rt; mkdir -p "$RT"; BURST_PID=42; cleanup')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(out) / 'order').read_text().splitlines(),
+                             ['kill', 'wait', 'stop_nested', 'rt-clean', 'release'])
+
+    def test_clip_cleanup_fails_when_release_fails(self):
+        for name in ('ring-motion-clips.sh', 'drag-lag-clips.sh', 'focus-swap-clips.sh'):
+            with self.subTest(script=name), tempfile.TemporaryDirectory() as out:
+                script = ('capture_meta() { printf "%s\\n" "$*" > "$OUT/release-call"; return 1; }\n'
+                          'kill() { :; }\nwait() { :; }\nstop_nested() { :; }\nrm() { :; }\n' +
+                          self.script_function(name, 'cleanup') +
+                          '\nOUT=$1; RT=$1/rt; BURST_PID=; cleanup')
+                result = self.run_bash(script, out)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual((Path(out) / "release-call").read_text().strip(), f"release {out}")
+
+
+class ClipLibTest(unittest.TestCase):
+    """clip-lib.sh: the side-effect-free helpers the three clip fixtures share."""
+    SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts/capture'
+
+    def lib(self):
+        return (self.SCRIPTS / 'clip-lib.sh').read_text()
+
+    def function(self, name):
+        match = re.search(r'^' + name + r'\(\) \{.*?^}', self.lib(), re.S | re.M)
+        self.assertIsNotNone(match, f'missing clip-lib shell function {name}')
+        return match.group()
+
+    def run_bash(self, script, out, *args):
+        return subprocess.run(['bash', '-eu', '-c', script, 'test', str(out), *args],
+                              text=True, capture_output=True, env=process_env(out))
+
+    def test_sourcing_the_lib_defines_only_functions(self):
+        # Sourcing must not touch the run directory, the host or the capture
+        # record: no OUT, ROOT or capture_meta exists in this shell.
+        with tempfile.TemporaryDirectory() as out:
+            script = ('set -u\n. "$2"\n'
+                      'type clip_log_size >/dev/null && type clip_verify_renderer >/dev/null '
+                      '&& type clip_await_load >/dev/null && echo sourced\n'
+                      '[ -z "$(ls -A "$1")" ] && echo empty\n')
+            result = self.run_bash(script, out, str(self.SCRIPTS / 'clip-lib.sh'))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ['sourced', 'empty'])
+
+    def test_clip_log_size_counts_absent_logs_as_zero(self):
+        with tempfile.TemporaryDirectory() as out:
+            (Path(out) / 'niri.log').write_text('GL Renderer\n')
+            script = (self.function('clip_log_size') +
+                      '\nOUT=$1; clip_log_size "$OUT/absent.log"; clip_log_size "$OUT/niri.log"')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             ['0', str((Path(out) / 'niri.log').stat().st_size)])
+
+    def test_clip_verify_renderer_slices_only_this_launchs_bytes(self):
+        with tempfile.TemporaryDirectory() as out:
+            o = Path(out)
+            (o / 'niri.log').write_text('GL Renderer: "llvmpipe"\n')
+            (o / 'weston.log').write_text('[0] GL renderer: llvmpipe\n')
+            niri_from = (o / 'niri.log').stat().st_size
+            weston_from = (o / 'weston.log').stat().st_size
+            script = ('capture_meta() { printf "%s\\n" "$*" > "$OUT/call"; }\nfail() { exit 1; }\n' +
+                      self.function('clip_verify_renderer') +
+                      '\nOUT=$1; echo \'GL Renderer: "NVIDIA"\' >> "$OUT/niri.log"; '
+                      'echo \'[1] GL renderer: NVIDIA\' >> "$OUT/weston.log"\n'
+                      f'clip_verify_renderer "$OUT" A-1 "$OUT/niri.log" {niri_from} '
+                      f'"$OUT/weston.log" {weston_from}; cat "$OUT/call"')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((o / 'A-1.niri.renderer.log').read_text(), 'GL Renderer: "NVIDIA"\n')
+            self.assertEqual((o / 'A-1.weston.renderer.log').read_text(), '[1] GL renderer: NVIDIA\n')
+            self.assertEqual(result.stdout.strip(),
+                             f'renderer {out} --sub-run A-1 --niri-log {out}/A-1.niri.renderer.log '
+                             f'--weston-log {out}/A-1.weston.renderer.log')
+
+    def test_clip_verify_renderer_invokes_the_real_check_and_propagates_refusal(self):
+        # A false-success renderer stub must not be able to pass the launch: the
+        # helper calls the real capture_meta renderer with both logs and a
+        # non-zero exit propagates.
+        with tempfile.TemporaryDirectory() as out:
+            o = Path(out)
+            (o / 'niri.log').write_text('GL Renderer: "NVIDIA"\n')
+            (o / 'weston.log').write_text('[1] GL renderer: NVIDIA\n')
+            script = ('capture_meta() { printf "%s\\n" "$*" > "$OUT/call"; return 7; }\n'
+                      'fail() { echo "FAIL: $*" >&2; exit 1; }\n' +
+                      self.function('clip_verify_renderer') +
+                      '\nOUT=$1; clip_verify_renderer "$OUT" A-1 "$OUT/niri.log" 0 "$OUT/weston.log" 0')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('A-1: renderer check refused', result.stderr)
+            call = (o / 'call').read_text()
+            self.assertIn(f'renderer {out} --sub-run A-1', call)
+            self.assertIn(f'--niri-log {out}/A-1.niri.renderer.log', call)
+            self.assertIn(f'--weston-log {out}/A-1.weston.renderer.log', call)
+
+    def test_clip_await_load_returns_once_load_falls(self):
+        with tempfile.TemporaryDirectory() as out:
+            script = ('fail() { echo "FAIL: $*" >&2; exit 1; }\n'
+                      'awk() { n=$(cat "$OUT/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$OUT/n"; '
+                      '[ "$n" -ge 2 ]; }\n'
+                      'sleep() { echo "sleep:$1" >> "$OUT/order"; }\n' +
+                      self.function('clip_await_load') + '\nOUT=$1; clip_await_load; echo done')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), 'done')
+            self.assertEqual((Path(out) / 'order').read_text().splitlines(), ['sleep:5', 'sleep:5'])
+
+    def test_clip_await_load_fails_when_load_stays_high(self):
+        with tempfile.TemporaryDirectory() as out:
+            script = ('fail() { echo "FAIL: $*" >&2; exit 1; }\n'
+                      'awk() { return 1; }\n'
+                      'sleep() { echo "sleep:$1" >> "$OUT/order"; }\n' +
+                      self.function('clip_await_load') + '\nOUT=$1; clip_await_load')
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('load1 did not fall below 1.0 within 5 min of the build', result.stderr)
+            self.assertEqual((Path(out) / 'order').read_text().count('sleep:5'), 60)
 
 
 class RenderOrderBehindMatrixTest(unittest.TestCase):

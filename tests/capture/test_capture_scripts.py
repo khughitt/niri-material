@@ -17,7 +17,7 @@ CAPTURE = ROOT / 'scripts/capture'
 OLD = 'docs/materials' + '/scripts'
 
 LIVE = """
-drag-lag-clips.sh focus-glass-content.sh focus-ring-light.sh focus-swap-clips.sh
+clip-lib.sh drag-lag-clips.sh focus-glass-content.sh focus-ring-light.sh focus-swap-clips.sh
 glass-aurora-smoke.sh glass-edge-compare.py glass-edge-sheet.sh glass-iridescence-smoke.sh
 glass-noise-layers-smoke.sh glass-noise-site-smoke.sh glass-optic-smoke-lib.sh
 glass-parameter-sweep.sh glass-render-order-metrics.py glass-render-order-smoke.sh

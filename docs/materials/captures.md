@@ -247,7 +247,10 @@ The three clip fixtures make their own run directory under the evidence root.
 | `headless` or `dedicated` | `optic-settling-smoke.sh prepare\|pilot\|matrix [--lane headless\|dedicated]`; a `matrix` needs `PILOT_DIR`, and `CASES` limits a development run, which never passes as a pilot |
 | no `capture.json` | `material-signals-smoke.sh`, `focus-ring-light.sh`, `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
 
-Support files: `vt-lib.sh` (verified `chvt` switching), `idle-inhibit-client.c`
+Support files: `vt-lib.sh` (verified `chvt` switching), `clip-lib.sh` (the
+side-effect-free helpers the three clip fixtures source: launch-local log
+slicing, renderer verification and the post-build load wait; each fixture
+keeps its own lifecycle), `idle-inhibit-client.c`
 and `session-lock-client.c` (built per run), `vdrag.py` (a scripted drag),
 `focus-glass-content.sh`, and offline analysis scripts (`*.py`). On the
 dedicated lane, `scripts/capture/screencast_consumer.py` is the screencast client: a

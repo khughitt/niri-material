@@ -47,6 +47,10 @@ app_ids() { msg -j windows | jq -r '.[].app_id'; }
 wait_app() { for _ in $(seq 100); do app_ids | grep -qx "$1" && return; sleep 0.1; done; fail "no $1 window"; }
 app_window() { msg -j windows | jq -r --arg a "$1" '.[] | select(.app_id == $a) | .id'; }
 
+# Shared side-effect-free clip helpers: log slicing, renderer verification
+# and the post-build load wait (the lifecycle stays in this script).
+. "$ROOT/scripts/capture/clip-lib.sh"
+
 stop_nested() {
     # The screenshot worker first: it talks to the niri being stopped.
     if [ -n "$BURST_PID" ]; then
@@ -114,11 +118,11 @@ FLOAT=true write_config "$OUT/floating.kdl"
 
 # A build's tail refuses the first settle: wait for it before the preflight
 # (docs/materials/captures.md#exchange).
-for _ in $(seq 60); do awk '{ exit !($1 < 1.0) }' /proc/loadavg && break; sleep 5; done
-awk '{ exit !($1 < 1.0) }' /proc/loadavg || fail 'load1 did not fall below 1.0 within 5 min of the build'
+clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
-capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" --input "$VDRAG" \
+capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" --input "$VDRAG" \
     --input "$OUT/tiled.kdl" --input "$OUT/floating.kdl" || fail "identity refused"
 
 # --- nested instance ---------------------------------------------------------
@@ -126,8 +130,8 @@ NESTED_WAYLAND=
 start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET and NESTED_WAYLAND
     capture_meta settle "$OUT" --sub-run "$2" --input "$1" || fail "settle refused before $2; see $OUT/capture.json"
     local niri_from weston_from
-    niri_from=$( [ -e "$OUT/niri.log" ] && wc -c < "$OUT/niri.log" || echo 0 )
-    weston_from=$( [ -e "$OUT/weston.log" ] && wc -c < "$OUT/weston.log" || echo 0 )
+    niri_from=$(clip_log_size "$OUT/niri.log")
+    weston_from=$(clip_log_size "$OUT/weston.log")
     HOST_SEQ=$((HOST_SEQ + 1))
     local host=$RUN-h$HOST_SEQ
     UNIT=$host-weston; HOST_SOCKET=$XDG_RUNTIME_DIR/$host
@@ -152,11 +156,7 @@ start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET and NESTED
     for f in "$RT"/wayland-*; do [ -S "$f" ] && NESTED_WAYLAND=$f; done
     [ -S "$NESTED_WAYLAND" ] || fail "nested Wayland socket not found under $RT"
     wait_app kitty
-    # This launch's renderer lines only: both logs are appended across launches.
-    tail -c "+$((niri_from + 1))" "$OUT/niri.log" > "$OUT/$2.niri.renderer.log"
-    tail -c "+$((weston_from + 1))" "$OUT/weston.log" > "$OUT/$2.weston.renderer.log"
-    capture_meta renderer "$OUT" --sub-run "$2" --niri-log "$OUT/$2.niri.renderer.log" \
-        --weston-log "$OUT/$2.weston.renderer.log" || fail "$2: renderer check refused; see $OUT/capture.json"
+    clip_verify_renderer "$OUT" "$2" "$OUT/niri.log" "$niri_from" "$OUT/weston.log" "$weston_from"
 }
 shot_request() { rm -f "$1"; msg action screenshot-screen --write-to-disk true --show-pointer false --path "$1"; }
 shot_wait() { for _ in $(seq 200); do [ -s "$1" ] && magick identify "$1" >/dev/null 2>&1 && return; sleep 0.05; done; fail "shot $1"; }

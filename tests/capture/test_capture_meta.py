@@ -1553,6 +1553,9 @@ class LifecycleTests(unittest.TestCase):
 
     def cli_preflight_without_nvidia_smi(self, lane):
         # Everything a measured preflight needs except nvidia-smi: the sampler alone must refuse.
+        # Each lane gets its own run directory, so a failure in one lane's refusal
+        # cannot be misreported from another lane's directory.
+        run = self.root / "runs" / f"no-nvidia-smi-{lane}"; run.mkdir(parents=True)
         bins = self.root / "no-nvidia-smi"; bins.mkdir(exist_ok=True)
         (bins / "host-load").write_text("#!/bin/sh\nexit 0\n"); (bins / "host-load").chmod(0o755)
         saved = {k: os.environ.get(k) for k in ("PATH", "XDG_SESSION_TYPE")}
@@ -1560,9 +1563,9 @@ class LifecycleTests(unittest.TestCase):
         stderr = io.StringIO()
         try:
             with contextlib.redirect_stderr(stderr):
-                code = cm.main(["preflight", str(self.run), "--lane", lane, "--task", "material-18c2a1",
+                code = cm.main(["preflight", str(run), "--lane", lane, "--task", "material-18c2a1",
                                 "--fixture", "t.sh", "--owner-pid", "4242"])
-            return code, stderr.getvalue()
+            return code, stderr.getvalue(), run
         finally:
             for key, value in saved.items():
                 if value is None: os.environ.pop(key, None)
@@ -1571,23 +1574,35 @@ class LifecycleTests(unittest.TestCase):
     def test_measured_lanes_without_nvidia_smi_refuse_before_touching_the_host(self):
         for lane in ("headless", "dedicated"):
             with self.subTest(lane=lane):
-                code, stderr = self.cli_preflight_without_nvidia_smi(lane)
+                code, stderr, run = self.cli_preflight_without_nvidia_smi(lane)
                 self.assertEqual(code, 2, stderr)
                 self.assertIn("nvidia-smi not found", stderr)
-                self.assertFalse((self.run / cm.RECORD).exists())   # refused before the run section and the lock
+                self.assertFalse((run / cm.RECORD).exists())   # refused before the run section and the lock
                 self.assertEqual(self.host.calls, [])
                 self.assertIsNone(cm.read_lock(self.lock))
                 self.assertFalse((self.lock.with_name(cm.ch.HOLD_NAME)).exists())
 
+    def test_measured_lanes_without_nvidia_smi_do_not_share_a_run_dir(self):
+        # A lane whose refusal leaves a record behind (a regression in itself)
+        # must fail only that lane: the sibling lane refuses against its own
+        # run directory, not one poisoned by the first.
+        code, stderr, first = self.cli_preflight_without_nvidia_smi("headless")
+        self.assertEqual(code, 2, stderr)
+        (first / cm.RECORD).write_text("{}")
+        code, stderr, second = self.cli_preflight_without_nvidia_smi("dedicated")
+        self.assertEqual(code, 2, stderr)
+        self.assertIn("nvidia-smi not found", stderr)
+        self.assertFalse((second / cm.RECORD).exists())
+
     def test_pixels_without_nvidia_smi_holds_and_records_no_gpu(self):
-        code, stderr = self.cli_preflight_without_nvidia_smi("pixels")
+        code, stderr, run = self.cli_preflight_without_nvidia_smi("pixels")
         self.assertEqual(code, 0, stderr)
-        record = cm.load_record(self.run)
+        record = cm.load_record(run)
         self.assertEqual(record["preflight"]["verdict"], "unsampled")
         self.assertNotIn("gpu", record["environment"])
         self.assertEqual([i.get("unit", i["kind"]) for i in record["hold"]["items"]],
                          ["wali-rotate.timer", "dropbox.service"])
-        self.assertEqual(cm.main(["release", str(self.run)]), 0)
+        self.assertEqual(cm.main(["release", str(run)]), 0)
         self.assertEqual(self.host.snapshot(), self.before)
 
     def test_dedicated_refuses_a_live_desktop_before_holding(self):

@@ -60,6 +60,10 @@ kitty_count() { kitty_ids | wc -l; }
 wait_kitty() { for _ in $(seq 100); do [ "$(kitty_count)" -ge "$1" ] && return; sleep 0.1; done; fail "only $(kitty_count) kitty windows, wanted $1"; }
 ms_sleep() { sleep "$(awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }')"; }
 
+# Shared side-effect-free clip helpers: log slicing, renderer verification
+# and the post-build load wait (the lifecycle stays in this script).
+. "$ROOT/scripts/capture/clip-lib.sh"
+
 stop_nested() {
     if [ -n "$NIRI_PID" ]; then
         if [ -S "$NIRI_SOCKET" ]; then msg action quit --skip-confirmation >/dev/null 2>&1 || true; fi
@@ -80,7 +84,11 @@ stop_nested() {
 }
 cleanup() {
     local rc=$?
-    [ -n "${BURST_PID:-}" ] && kill "$BURST_PID" 2>/dev/null || true
+    if [ -n "${BURST_PID:-}" ]; then
+        kill "$BURST_PID" 2>/dev/null || true
+        wait "$BURST_PID" 2>/dev/null || true
+        BURST_PID=
+    fi
     stop_nested
     rm -rf "$RT"
     capture_meta release "$OUT" || rc=1
@@ -147,11 +155,11 @@ write_config "$OUT/beam.kdl" terminal-glass terminal-glass-inactive \
 
 # A build's tail refuses the first settle: wait for it before the preflight
 # (docs/materials/captures.md#exchange).
-for _ in $(seq 60); do awk '{ exit !($1 < 1.0) }' /proc/loadavg && break; sleep 5; done
-awk '{ exit !($1 < 1.0) }' /proc/loadavg || fail 'load1 did not fall below 1.0 within 5 min of the build'
+clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
-capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" \
+capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" \
     --input "$OUT/pair.kdl" --input "$OUT/same.kdl" --input "$OUT/seed.kdl" \
     --input "$OUT/beam.kdl" || fail "identity refused"
 
@@ -159,8 +167,8 @@ capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" \
 start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET
     capture_meta settle "$OUT" --sub-run "$2" --input "$1" || fail "settle refused before $2; see $OUT/capture.json"
     local niri_from weston_from
-    niri_from=$( [ -e "$OUT/niri.log" ] && wc -c < "$OUT/niri.log" || echo 0 )
-    weston_from=$( [ -e "$OUT/weston.log" ] && wc -c < "$OUT/weston.log" || echo 0 )
+    niri_from=$(clip_log_size "$OUT/niri.log")
+    weston_from=$(clip_log_size "$OUT/weston.log")
     HOST_SEQ=$((HOST_SEQ + 1))
     local host=$RUN-h$HOST_SEQ
     UNIT=$host-weston; HOST_SOCKET=$XDG_RUNTIME_DIR/$host
@@ -177,11 +185,7 @@ start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET
     for _ in $(seq 100); do ls "$RT"/niri.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
     NIRI_SOCKET=$(ls -t "$RT"/niri.*.sock | head -1); export NIRI_SOCKET
     wait_kitty 1
-    # This launch's renderer lines only: both logs are appended across launches.
-    tail -c "+$((niri_from + 1))" "$OUT/niri.log" > "$OUT/$2.niri.renderer.log"
-    tail -c "+$((weston_from + 1))" "$OUT/weston.log" > "$OUT/$2.weston.renderer.log"
-    capture_meta renderer "$OUT" --sub-run "$2" --niri-log "$OUT/$2.niri.renderer.log" \
-        --weston-log "$OUT/$2.weston.renderer.log" || fail "$2: renderer check refused; see $OUT/capture.json"
+    clip_verify_renderer "$OUT" "$2" "$OUT/niri.log" "$niri_from" "$OUT/weston.log" "$weston_from"
 }
 spawn_kitty_to() {   # $1 = total count wanted
     while [ "$(kitty_count)" -lt "$1" ]; do

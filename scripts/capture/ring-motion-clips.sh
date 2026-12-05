@@ -64,7 +64,7 @@ TILT=${TILT:-10}; KAPPA=${KAPPA:-6}   # the owner's pick from the stills
 BEAM_GLOW=${BEAM_GLOW:-1}             # ring-glow's default; 3 is its ceiling
 SWING_S=2.5   # view-tilt-settle is 900 ms; the rest of the burst shows the pane at rest
 RUN_S=15   # (P + L) / 300 on a two-column 1280x720 pane is under 12 s; 15 s keeps the tail clearing in frame
-UNIT=; HOST_SOCKET=; NIRI_PID=; NIRI_SOCKET=; HOST_SEQ=0
+UNIT=; HOST_SOCKET=; NIRI_PID=; NIRI_SOCKET=; BURST_PID=; HOST_SEQ=0
 mkdir -p "$OUT" "$RT"
 
 capture_meta() { python3 "$ROOT/scripts/capture/capture-meta" "$@"; }
@@ -77,7 +77,15 @@ kitty_count() { kitty_ids | wc -l; }
 wait_kitty() { for _ in $(seq 100); do [ "$(kitty_count)" -ge "$1" ] && return; sleep 0.1; done; fail "only $(kitty_count) kitty windows, wanted $1"; }
 focused_id() { msg -j windows | jq -r '.[] | select(.is_focused) | .id'; }
 
+# Shared side-effect-free clip helpers: log slicing, renderer verification
+# and the post-build load wait (the lifecycle stays in this script).
+. "$ROOT/scripts/capture/clip-lib.sh"
+
 stop_nested() {
+    # The screenshot worker first: it talks to the niri being stopped.
+    if [ -n "$BURST_PID" ]; then
+        kill "$BURST_PID" 2>/dev/null || true; wait "$BURST_PID" 2>/dev/null || true; BURST_PID=
+    fi
     if [ -n "$NIRI_PID" ]; then
         if [ -S "$NIRI_SOCKET" ]; then msg action quit --skip-confirmation >/dev/null 2>&1 || true; fi
         for _ in $(seq 50); do pid_running "$NIRI_PID" || break; sleep 0.1; done
@@ -104,6 +112,7 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # --- capture protocol -------------------------------------------------------
 TARGET=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
@@ -148,11 +157,11 @@ SPEED=0 VTILT=$TILT VKAPPA=$KAPPA SETTLE=1400 write_config "$OUT/tilt-swing-slow
 
 # A build's tail refuses the first settle: wait for it before the preflight
 # (docs/materials/captures.md#exchange).
-for _ in $(seq 60); do awk '{ exit !($1 < 1.0) }' /proc/loadavg && break; sleep 5; done
-awk '{ exit !($1 < 1.0) }' /proc/loadavg || fail 'load1 did not fall below 1.0 within 5 min of the build'
+clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
-capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" \
+capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" \
     --input "$OUT/beam.kdl" --input "$OUT/beam-gap16.kdl" --input "$OUT/beam-fast.kdl" \
     --input "$OUT/beam-wander.kdl" --input "$OUT/beam-decay.kdl" --input "$OUT/beam-bevel0.kdl" \
     --input "$OUT/tilt-swing.kdl" --input "$OUT/tilt-swing-beam.kdl" --input "$OUT/tilt-swing-slow.kdl" \
@@ -162,8 +171,8 @@ capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" --input "$0" \
 start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET
     capture_meta settle "$OUT" --sub-run "$2" --input "$1" || fail "settle refused before $2; see $OUT/capture.json"
     local niri_from weston_from
-    niri_from=$( [ -e "$OUT/niri.log" ] && wc -c < "$OUT/niri.log" || echo 0 )
-    weston_from=$( [ -e "$OUT/weston.log" ] && wc -c < "$OUT/weston.log" || echo 0 )
+    niri_from=$(clip_log_size "$OUT/niri.log")
+    weston_from=$(clip_log_size "$OUT/weston.log")
     HOST_SEQ=$((HOST_SEQ + 1))
     local host=$RUN-h$HOST_SEQ
     UNIT=$host-weston; HOST_SOCKET=$XDG_RUNTIME_DIR/$host
@@ -180,11 +189,7 @@ start_nested() {   # $1 = config, $2 = sub-run name; sets NIRI_SOCKET
     for _ in $(seq 100); do ls "$RT"/niri.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
     NIRI_SOCKET=$(ls -t "$RT"/niri.*.sock | head -1); export NIRI_SOCKET
     wait_kitty 1
-    # This launch's renderer lines only: both logs are appended across launches.
-    tail -c "+$((niri_from + 1))" "$OUT/niri.log" > "$OUT/$2.niri.renderer.log"
-    tail -c "+$((weston_from + 1))" "$OUT/weston.log" > "$OUT/$2.weston.renderer.log"
-    capture_meta renderer "$OUT" --sub-run "$2" --niri-log "$OUT/$2.niri.renderer.log" \
-        --weston-log "$OUT/$2.weston.renderer.log" || fail "$2: renderer check refused; see $OUT/capture.json"
+    clip_verify_renderer "$OUT" "$2" "$OUT/niri.log" "$niri_from" "$OUT/weston.log" "$weston_from"
 }
 spawn_kitty_to() {   # $1 = total count wanted
     while [ "$(kitty_count)" -lt "$1" ]; do
