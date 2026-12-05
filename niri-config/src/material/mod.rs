@@ -16,6 +16,8 @@ pub mod face;
 pub mod optics;
 pub mod params;
 pub mod pipeline;
+#[cfg(test)]
+mod tests;
 
 /// A window-rule reference to a material definition by name.
 ///

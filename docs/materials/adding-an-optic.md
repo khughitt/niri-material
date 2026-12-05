@@ -110,7 +110,7 @@ Register the optic in niri-config:
 - `src/lib.rs`: re-export its public types.
 
 Keep parse, default, and validation-error tests beside the material tests in
-`niri-config/src/lib.rs`.
+`niri-config/src/material/tests.rs`.
 
 ## 2. GLSL: `src/render_helpers/shaders/material/<name>.frag`
 
@@ -214,7 +214,7 @@ variant to select exactly one stage, all belonging to the same optic.
 Regenerate the parameter table:
 
 ```sh
-MATERIAL_DOCS_UPDATE=1 just test
+MATERIAL_DOCS_UPDATE=1 just test-one -p niri-config -E 'test(material_parameter_table_matches_the_docs) | test(material_pipeline_schema_matches_the_file)'
 ```
 
 Add an `## Optics` subsection to `material-config.md` stating the stage,

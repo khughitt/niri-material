@@ -35,7 +35,7 @@ note = "we insert the material pass before blur; expected to conflict every cycl
 
 [[acknowledged]]
 path = "niri-config/src/lib.rs"
-note = "material and signal config live here (+1300 lines); upstream edits beside our additions"
+note = "material and signal config live here; upstream edits beside our additions"
 
 [[acknowledged]]
 path = "src/layout/scrolling.rs"

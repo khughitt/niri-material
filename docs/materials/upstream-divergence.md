@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-234 paths differ: 59 class B (seam), 153 class A (fork-only), 22 class C (scaffolding).
+235 paths differ: 59 class B (seam), 154 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `niri-config/Cargo.toml` | B | M | +2/-0 |
 | `niri-config/src/animations.rs` | B | M | +35/-0 |
 | `niri-config/src/layer_rule.rs` | B | M | +70/-1 |
-| `niri-config/src/lib.rs` | B | M | +2134/-127 |
+| `niri-config/src/lib.rs` | B | M | +136/-0 |
 | `niri-config/src/window_rule.rs` | B | M | +7/-0 |
 | `niri-ipc/README.md` | B | M | +4/-0 |
 | `niri-ipc/src/lib.rs` | B | M | +162/-1 |

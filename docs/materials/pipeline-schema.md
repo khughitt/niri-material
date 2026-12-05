@@ -180,6 +180,10 @@ names, write the file and commit it with the change:
 MATERIAL_DOCS_UPDATE=1 just test-one -p niri-config material_pipeline_schema_matches_the_file
 ```
 
-`MATERIAL_DOCS_UPDATE=1 just test` regenerates it together with the
-parameter table in material-config.md. Prism's vendored copy is refreshed
-from this file in prism's own checkout.
+To regenerate it together with the parameter table in material-config.md:
+
+```sh
+MATERIAL_DOCS_UPDATE=1 just test-one -p niri-config -E 'test(material_parameter_table_matches_the_docs) | test(material_pipeline_schema_matches_the_file)'
+```
+
+Prism's vendored copy is refreshed from this file in prism's own checkout.
