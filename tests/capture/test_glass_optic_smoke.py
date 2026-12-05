@@ -584,13 +584,6 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
         self.assertIsNotNone(match, f'missing library shell function {name}')
         return match.group()
 
-    def focus_function(self, name):
-        ring = (Path(__file__).resolve().parents[2] /
-                'scripts/capture/focus-ring-light.sh').read_text()
-        match = re.search(r'^' + name + r'\(\) \{.*?^}', ring, re.S | re.M)
-        self.assertIsNotNone(match, f'missing old-ring shell function {name}')
-        return match.group()
-
     def test_verify_runs_the_focused_pixel_matrix_in_order(self):
         cases = ('neutral_identity grain_preservation additive_matrix '
                  'dense_grain signed_transfer_probes opaque_bypass').split()
@@ -754,96 +747,6 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
             )
             self.assertIn('within-aurora within-aurora-dense-on', result.stdout)
 
-    def test_old_ring_rest_measurement_pins_roughness_and_response_values(self):
-        ring = (Path(__file__).resolve().parents[2] /
-                'scripts/capture/focus-ring-light.sh').read_text()
-        for value in ('roughness 0', 'ring-color "#ccccff"',
-                      'RING_GAP=5', 'RING_WIDTH=2.6', '--scatter 0'):
-            self.assertIn(value, ring)
-
-    def test_old_ring_writes_all_baseline_rest_selector_and_motion_configs(self):
-        with tempfile.TemporaryDirectory() as out:
-            functions = ('with_response assert_pinned_geometry assert_rest_glass '
-                         'assert_pinned_response write_baseline_config write_capture_config').split()
-            script = (
-                'PIN_IOR=1.02; PIN_THICKNESS=41.7; PIN_BEVEL=11; PIN_OFFSET=1; '\
-                'RING_GAP=5; RING_WIDTH=2.6; WORK=$1\n'
-                'DARK_ACTIVE=$\'material "dark" {\\n    ior 1.02\\n    thickness 41.7\\n    bevel 11\\n    offset-x 1\\n    offset-y 1\\n    roughness 0\\n}\'\n'
-                'DARK_INACTIVE=$\'material "dark-inactive" {\\n    ior 1.02\\n    thickness 41.7\\n    bevel 11\\n    offset-x 1\\n    offset-y 1\\n    roughness 0.5\\n}\'\n'
-                'MEAS_ACTIVE=$DARK_ACTIVE; MEAS_INACTIVE=${DARK_INACTIVE/roughness 0.5/roughness 0}\n'
-                'layout_block() { :; }; validate() { :; }\n' +
-                '\n'.join(self.focus_function(name) for name in functions) +
-                '\nRESP_ON=\'ring-beam-speed 0;\'; RESP_OFF=\'focus "none"; accent "none"; ring-beam-speed 0;\'\n'
-                'write_baseline_config "$WORK/baseline.kdl"\n'
-                'grep -Fqx "    roughness 0.5" "$WORK/baseline.kdl"\n'
-                'for response in "$RESP_ON" "$RESP_OFF" '
-                '\'accent "ring"; focus "ring-light"; ring-beam-speed 0;\' '
-                '\'accent "ring"; focus "none"; ring-beam-speed 0;\' '
-                '\'accent "none"; focus "ring-light"; ring-beam-speed 0;\' '
-                '\'accent "none"; focus "none"; ring-beam-speed 0;\' '
-                '\'ring-beam-speed 3000;\' '\
-                '; do write_capture_config "$WORK/cfg-$RANDOM.kdl" "$response" "slowdown 6;"; done\n'
-                'for config in "$WORK"/cfg-*.kdl; do '
-                '[ "$(grep -cF \"ring-color \\\"#ccccff\\\"\" "$config")" -eq 2 ]; '
-                '[ "$(grep -cF "ring-gap 5" "$config")" -eq 2 ]; '
-                '[ "$(grep -cF "ring-width 2.6" "$config")" -eq 2 ]; done')
-            result = subprocess.run(['bash', '-eu', '-c', script, 'test', out],
-                                    text=True, capture_output=True, env=process_env(out))
-            self.assertEqual(result.returncode, 0, result.stderr)
-
-    @unittest.skipUnless(os.environ.get('MATERIAL_RETAINED_NIRI'),
-                         'set MATERIAL_RETAINED_NIRI to validate generated KDL')
-    def test_old_ring_replaces_inherited_default_response_with_retained_candidate(self):
-        niri = Path(os.environ['MATERIAL_RETAINED_NIRI'])
-        self.assertTrue(niri.is_file(), niri)
-        with tempfile.TemporaryDirectory() as out:
-            functions = ('with_response assert_pinned_geometry assert_rest_glass '
-                         'assert_pinned_response write_baseline_config write_capture_config').split()
-            material = (
-                'material "dark" {\n'
-                '    glass {\n'
-                '        ior 1.02\n        thickness 41.7\n        bevel 11\n'
-                '        offset-x 1\n        offset-y 1\n        roughness 0\n'
-                '    }\n'
-            )
-            inherited = (material +
-                         '    response "default" {\n'
-                         '        accent "ring"\n        focus "ring-light"\n'
-                         '        ring-color "#ccccff"\n        ring-beam-speed 600\n'
-                         '    }\n}').rstrip()
-            inactive = inherited.replace('"dark"', '"dark-inactive"')
-            no_response = (material + '}').rstrip()
-            def ansi(value):
-                return "$'" + value.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + "'"
-            script = (
-                'PIN_IOR=1.02; PIN_THICKNESS=41.7; PIN_BEVEL=11; PIN_OFFSET=1; '
-                'RING_GAP=5; RING_WIDTH=2.6; WORK=$1; NIRI=$2\n'
-                f'DARK_ACTIVE={ansi(inherited)}\n'
-                f'DARK_INACTIVE={ansi(inactive)}\n'
-                'MEAS_ACTIVE=$DARK_ACTIVE; MEAS_INACTIVE=$DARK_INACTIVE\n'
-                f'NO_RESPONSE={ansi(no_response)}\n'
-                'layout_block() { printf "layout {\\n    focus-ring { off; }\\n}\\n"; }; '
-                'validate() { "$NIRI" validate -c "$1"; }\n' +
-                '\n'.join(self.focus_function(name) for name in functions) +
-                '\nRESP_ON=\'ring-beam-speed 0;\'; RESP_OFF=\'focus "none"; accent "none"; ring-beam-speed 0;\'\n'
-                'write_baseline_config "$WORK/baseline.kdl"\n'
-                'for response in "$RESP_ON" "$RESP_OFF" '
-                '\'accent "ring"; focus "ring-light"; ring-beam-speed 0;\' '
-                '\'accent "ring"; focus "none"; ring-beam-speed 0;\' '
-                '\'accent "none"; focus "ring-light"; ring-beam-speed 0;\' '
-                '\'accent "none"; focus "none"; ring-beam-speed 0;\' '
-                '\'ring-beam-speed 3000;\'; do write_capture_config "$WORK/cfg-$RANDOM.kdl" "$response" "slowdown 6;"; done\n'
-                '{ layout_block; with_response "$NO_RESPONSE" "$RESP_ON"; } > "$WORK/no-response.kdl"\n'
-                'validate "$WORK/no-response.kdl"\n'
-                'for config in "$WORK"/*.kdl; do '
-                '[ "$(grep -cF \'response "default"\' "$config")" -eq 2 ] || '
-                '[ "$(basename "$config")" = no-response.kdl ]; done\n'
-                '[ "$(grep -cF \'response "default"\' "$WORK/no-response.kdl")" -eq 1 ]\n'
-            )
-            result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, str(niri)],
-                                    text=True, capture_output=True, env=process_env(out))
-            self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_old_aurora_gpu_case_cools_before_trace(self):
         aurora = (Path(__file__).resolve().parents[2] /
                   'scripts/capture/glass-aurora-smoke.sh').read_text()
@@ -865,58 +768,6 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 '2026-09-18T12:00:00-04:00 gpu-zero-2 cooldown start (30s)',
                 '2026-09-18T12:00:00-04:00 gpu-zero-2 cooldown complete',
             ])
-
-    def test_resize_flex_uses_frozen_clock_check_without_capture_setup(self):
-        root = Path(__file__).resolve().parents[2]
-        for status in (0, 19):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as out:
-                out = Path(out)
-                runner = out / 'just'
-                runner.write_text(
-                    '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$FLEX_TEST_LOG"\n'
-                    'exit "$FLEX_TEST_EXIT"\n')
-                runner.chmod(0o755)
-                env = dict(HOME=str(out), PATH=str(out) + ':' + os.defpath,
-                           CASES='resize-flex', NIRI=str(out / 'missing-niri'),
-                           XDG_RUNTIME_DIR=str(out / 'runtime'),
-                           XDG_STATE_HOME=str(out / 'state'),
-                           NIRI_MATERIAL_WORK_ROOT=str(out / 'captures'),
-                           FLEX_TEST_LOG=str(out / 'invocation'),
-                           FLEX_TEST_EXIT=str(status))
-                result = subprocess.run(
-                    ['bash', str(root / 'scripts/capture/focus-ring-light.sh')],
-                    env=env, text=True, capture_output=True)
-                self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual((out / 'invocation').read_text().splitlines(), [
-                    str(root), 'test-one', '-p', 'niri', 'ring_tracks_face_during_resize',
-                ])
-                self.assertFalse((out / 'runtime').exists())
-                self.assertFalse((out / 'captures').exists())
-
-    def test_old_ring_records_per_frame_motion_reach_timing_and_geometry(self):
-        ring = (Path(__file__).resolve().parents[2] /
-                'scripts/capture/focus-ring-light.sh').read_text()
-        for value in ('motion_pair_burst()', 'motion_record()', 'ring-motion-$label-move',
-                      'ring-motion-$label-resize', 'ring-beam-speed 3000', 'toggles_start',
-                      'window_layout_json', 'animated slab geometry',
-                      'set-column-width +200', 'move-column-right'):
-            self.assertIn(value, ring)
-        self.assertNotIn('motion_window()', ring)
-        self.assertNotIn('maximum interior reach', self.focus_function('motion_record'))
-
-    def test_old_ring_motion_moves_the_tracked_rightmost_column(self):
-        motion = self.focus_function('case_ring_motion')
-        self.assertIn('move-column-left', motion)
-        self.assertNotIn('move-column-right', motion)
-
-        # `open_scene` tracks the rightmost (column 2) kitty. Niri ignores a
-        # right move at that edge; moving left must therefore change the
-        # tracked column before the labeled move burst is requested.
-        def move_column(column, direction):
-            return column - 1 if direction == 'left' and column > 0 else column
-
-        self.assertEqual(move_column(2, 'right'), 2)
-        self.assertEqual(move_column(2, 'left'), 1)
 
     def test_within_aurora_motion_records_frames_and_ipc_geometry_without_repeat_gate(self):
         aurora = self.function('within_aurora_motion')

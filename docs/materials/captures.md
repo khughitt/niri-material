@@ -245,14 +245,18 @@ The three clip fixtures make their own run directory under the evidence root.
 | `pixels` | `glass-edge-sheet.sh`, `glass-noise-layers-smoke.sh` |
 | `headless` | `glass-aurora-smoke.sh`, `glass-iridescence-smoke.sh`, `glass-noise-site-smoke.sh`, `glass-render-order-smoke.sh`, `noise-layers-cost.sh`, `noise-placement-cost.sh`, `hidden-window-attribution.sh`, `view-tilt-cost.sh`, `focus-swap-clips.sh`, `drag-lag-clips.sh`, `ring-motion-clips.sh` |
 | `headless` or `dedicated` | `optic-settling-smoke.sh prepare\|pilot\|matrix [--lane headless\|dedicated]`; a `matrix` needs `PILOT_DIR`, and `CASES` limits a development run, which never passes as a pilot |
-| no `capture.json` | `material-signals-smoke.sh`, `focus-ring-light.sh`, `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
+| no `capture.json` | `material-signals-smoke.sh`, `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
 
 Support files: `vt-lib.sh` (verified `chvt` switching), `clip-lib.sh` (the
 side-effect-free helpers the three clip fixtures source: launch-local log
 slicing, renderer verification and the post-build load wait; each fixture
 keeps its own lifecycle), `idle-inhibit-client.c`
 and `session-lock-client.c` (built per run), `vdrag.py` (a scripted drag),
-`focus-glass-content.sh`, and offline analysis scripts (`*.py`). On the
+and offline analysis scripts (`*.py`). Ring-of-light pixel checks — rest
+confinement, accent mid-fade, selectors, active-beam move and resize, and
+resize-flex (`just test-one -p niri ring_tracks_face_during_resize`) — run
+deterministically in `src/tests/ring_pair.rs` rather than through a capture
+script. On the
 dedicated lane, `scripts/capture/screencast_consumer.py` is the screencast client: a
 ScreenCast session on the case's private bus recording one monitor with the
 cursor hidden, consumed as DMA-BUFs through GStreamer GL; it prints

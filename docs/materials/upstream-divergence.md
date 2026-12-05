@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-238 paths differ: 59 class B (seam), 157 class A (fork-only), 22 class C (scaffolding).
+236 paths differ: 59 class B (seam), 155 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `scripts/gates/upstream-report` | C | A | +740/-0 |
 | `scripts/testing/__init__.py` | C | A | +3/-0 |
 | `scripts/testing/hermetic_git.py` | C | A | +17/-0 |
-| `scripts/testing/tooling_tests.py` | C | A | +560/-0 |
+| `scripts/testing/tooling_tests.py` | C | A | +559/-0 |
 | `src/animation/clock.rs` | B | M | +95/-0 |
 | `src/backend/tty.rs` | B | M | +1/-0 |
 | `src/backend/winit.rs` | B | M | +1/-0 |

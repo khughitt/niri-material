@@ -29,7 +29,6 @@ LIFECYCLE_PYTHON_SEEDS = (
 
 LIFECYCLE_CLASSES = {'DriverCleanupTests', 'VtLibTests'}
 OPTIONAL_SKIPS = {
-    'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_old_ring_replaces_inherited_default_response_with_retained_candidate',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_remaining_within_configs_validate_with_retained_candidate',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_positive_face_gate_requires_more_than_one_code',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_signed_transfer_helpers_reject_black_clipped_and_wrong_solid_output',

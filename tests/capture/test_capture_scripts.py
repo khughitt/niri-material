@@ -17,7 +17,7 @@ CAPTURE = ROOT / 'scripts/capture'
 OLD = 'docs/materials' + '/scripts'
 
 LIVE = """
-clip-lib.sh drag-lag-clips.sh focus-glass-content.sh focus-ring-light.sh focus-swap-clips.sh
+clip-lib.sh drag-lag-clips.sh focus-swap-clips.sh
 glass-aurora-smoke.sh glass-edge-compare.py glass-edge-sheet.sh glass-iridescence-smoke.sh
 glass-noise-layers-smoke.sh glass-noise-site-smoke.sh glass-optic-smoke-lib.sh
 glass-parameter-sweep.sh glass-render-order-metrics.py glass-render-order-smoke.sh
@@ -42,18 +42,24 @@ class CaptureScriptTests(unittest.TestCase):
         checked = 0
         for script in sorted(CAPTURE.glob('*.sh')):
             text = script.read_text()
-            root_line = ROOT_ASSIGNMENT.search(text)
-            if not root_line:
-                continue
             here_line = HERE_ASSIGNMENT.search(text)
+            root_line = ROOT_ASSIGNMENT.search(text)
+            if not here_line and not root_line:
+                continue
             self.assertIsNotNone(here_line, f'{script.name} climbs from an unset HERE')
-            program = (f'set -e; cd /; {here_line.group(0).replace("$0", str(script))}\n'
-                       f'{root_line.group(0)}\necho "${{REPO:-$ROOT}}"')
-            out = subprocess.run(['bash', '-c', program], capture_output=True, text=True,
-                                 env={'PATH': os.environ['PATH']}, check=True).stdout.strip()
-            self.assertEqual(Path(out), ROOT, script.name)
+            here_program = (f'set -e; cd /; {here_line.group(0).replace("$0", str(script))}\n'
+                            'echo "${HERE:-$SCRIPTS}"')
+            here_out = subprocess.run(['bash', '-c', here_program], capture_output=True, text=True,
+                                      env={'PATH': os.environ['PATH']}, check=True).stdout.strip()
+            self.assertEqual(Path(here_out), CAPTURE, script.name)
+            if root_line:
+                program = (f'set -e; cd /; {here_line.group(0).replace("$0", str(script))}\n'
+                           f'{root_line.group(0)}\necho "${{REPO:-$ROOT}}"')
+                out = subprocess.run(['bash', '-c', program], capture_output=True, text=True,
+                                     env={'PATH': os.environ['PATH']}, check=True).stdout.strip()
+                self.assertEqual(Path(out), ROOT, script.name)
             checked += 1
-        self.assertGreater(checked, 0, 'no script computes a root; the test checks nothing')
+        self.assertGreater(checked, 0, 'no script computes a script dir or root; the test checks nothing')
 
     def test_no_old_script_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
