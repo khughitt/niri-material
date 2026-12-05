@@ -1,0 +1,1474 @@
+//! Per-frame material geometry, dynamics, signals and damage inputs.
+
+use glam::DVec2;
+use niri_config::{CornerRadius, ResolvedGlass};
+use smithay::backend::renderer::element::Id;
+use smithay::backend::renderer::gles::Uniform;
+use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::Color32F;
+use smithay::utils::{Logical, Point, Rectangle, Size};
+
+#[cfg(test)]
+use super::ring::BeamFrame;
+use super::tint;
+use super::view::{self, bounds, footprint, Camera, ViewPose};
+use crate::render_helpers::signal::{color_linear, ImpulseFrame, SignalFingerprint, SignalFrame};
+
+/// Per-fragment background composition inputs, mirroring `XrayElement`'s
+/// two-layer stack for the one workspace the element belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundMapping {
+    /// Element rect in background-buffer UV, mapped through the workspace
+    /// rect (each workspace shows the full buffer).
+    pub bg_rect: [f32; 4],
+    /// Element rect in backdrop-buffer UV.
+    pub backdrop_rect: [f32; 4],
+    /// Workspace rect in element UV: inside it the shader samples the
+    /// background buffer over the workspace color, outside the backdrop
+    /// buffer over the backdrop color. Empty = backdrop everywhere.
+    pub ws_rect: [f32; 4],
+    /// Premultiplied workspace background color.
+    pub ws_color: [f32; 4],
+}
+
+/// Selects the workspace containing the element's center and derives the
+/// UV mappings. An element straddling a workspace boundary during a
+/// workspace switch resolves to its center's workspace; fragments outside
+/// that workspace's rect fall back to the backdrop layer.
+pub fn background_mapping(
+    geo_in_backdrop: Rectangle<f64, Logical>,
+    workspaces: &[(Rectangle<f64, Logical>, Color32F)],
+    backdrop_size: Size<f64, Logical>,
+) -> BackgroundMapping {
+    let center = Point::from((
+        geo_in_backdrop.loc.x + geo_in_backdrop.size.w / 2.,
+        geo_in_backdrop.loc.y + geo_in_backdrop.size.h / 2.,
+    ));
+    let (bg_rect, ws_rect, ws_color) = match workspaces.iter().find(|(geo, _)| geo.contains(center))
+    {
+        Some((ws_geo, color)) => (
+            [
+                ((geo_in_backdrop.loc.x - ws_geo.loc.x) / ws_geo.size.w) as f32,
+                ((geo_in_backdrop.loc.y - ws_geo.loc.y) / ws_geo.size.h) as f32,
+                (geo_in_backdrop.size.w / ws_geo.size.w) as f32,
+                (geo_in_backdrop.size.h / ws_geo.size.h) as f32,
+            ],
+            uv_rect(*ws_geo, geo_in_backdrop),
+            color.components(),
+        ),
+        None => ([0.; 4], [0.; 4], [0.; 4]),
+    };
+
+    BackgroundMapping {
+        bg_rect,
+        backdrop_rect: [
+            (geo_in_backdrop.loc.x / backdrop_size.w) as f32,
+            (geo_in_backdrop.loc.y / backdrop_size.h) as f32,
+            (geo_in_backdrop.size.w / backdrop_size.w) as f32,
+            (geo_in_backdrop.size.h / backdrop_size.h) as f32,
+        ],
+        ws_rect,
+        ws_color,
+    }
+}
+
+/// The slab's bevel depth: the shallower of the chamfer and the slab.
+///
+/// A bevel cannot be deeper than the glass it is cut into. This mirrors the
+/// shader's `min(mat_chamfer, mat_thickness)`; both must change together.
+/// Pass `MaterialFrame::chamfer`, which is already clamped to what the shader
+/// will draw — passing the configured bevel would disagree on small windows.
+pub(crate) fn bevel_depth(chamfer: f64, thickness: f64) -> f64 {
+    chamfer.min(thickness)
+}
+
+/// Refraction taps for the shader's multi-tap loop.
+///
+/// This is a cost dial, not an appearance one, so it is derived rather than
+/// configured: a stronger effect needs more samples to stay smooth, and
+/// dialing an effect down lowers its cost without a second knob. Zero
+/// strength keeps the shader's single-tap fast path. Strength 0.5 yields 4,
+/// the count the Quickshell prototype shipped as its default.
+fn tap_count(anisotropic_blur: f64, chromatic_aberration: f64) -> u8 {
+    let strength = anisotropic_blur.max(chromatic_aberration);
+    if strength <= 0. {
+        return 1;
+    }
+    (8. * strength).ceil().clamp(2., 8.) as u8
+}
+
+/// Glass-specific interpretation of a `SignalFrame` (docs/materials/signals.md#signal-responses).
+/// The one place glass selectors are read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlassSignalInputs {
+    pub activity_add: f32,
+    pub chromatic_aberration: f64,
+    pub distortion: f64,
+    /// `attenuation-color` after the accent tint (docs/materials/glass-optics.md#accent-tint);
+    /// the configured color, bit for bit, when untinted.
+    pub attenuation_color: [f32; 4],
+    pub samples: u8,
+    pub impulses: [ImpulseFrame; 4],
+}
+
+impl GlassSignalInputs {
+    pub fn quiet(glass: &ResolvedGlass) -> Self {
+        Self {
+            activity_add: 0.,
+            chromatic_aberration: glass.chromatic_aberration,
+            distortion: glass.distortion,
+            attenuation_color: glass.attenuation_color.to_array_unpremul(),
+            samples: tap_count(glass.anisotropic_blur, glass.chromatic_aberration),
+            impulses: Default::default(),
+        }
+    }
+}
+
+/// Glass-specific interpretation of a `SignalFrame`. The one
+/// place glass selectors and the accent tint are read.
+pub fn glass_signal_inputs(
+    frame: &SignalFrame,
+    glass: &ResolvedGlass,
+    response: &niri_config::ResolvedResponse,
+) -> GlassSignalInputs {
+    use niri_config::ImpulseResponse as R;
+
+    let mut activity_add = 0.;
+    let mut flash = 0f32;
+    let mut impulses = frame.impulses;
+    for impulse in &mut impulses {
+        match impulse.selector {
+            selector if selector == R::Ripple as u8 => {
+                activity_add += impulse.envelope;
+                *impulse = ImpulseFrame::default();
+            }
+            selector if selector == R::Flash as u8 => {
+                flash = flash.max(impulse.envelope);
+                *impulse = ImpulseFrame::default();
+            }
+            _ => {}
+        }
+    }
+    let chromatic_aberration = (glass.chromatic_aberration + 0.5 * f64::from(flash)).min(1.);
+    let distortion = (glass.distortion + 0.25 * f64::from(flash)).min(1.);
+    GlassSignalInputs {
+        activity_add: activity_add.min(0.999),
+        chromatic_aberration,
+        distortion,
+        attenuation_color: tint::accent_tint(
+            glass.attenuation_color,
+            glass.thickness,
+            glass.attenuation_distance,
+            frame.tint_chroma,
+            response.accent_tint * f64::from(frame.presence),
+        ),
+        samples: tap_count(glass.anisotropic_blur, chromatic_aberration),
+        impulses,
+    }
+}
+
+/// The material element's coordinate frame: the inflated element area plus
+/// every rect the shader needs, expressed in element UV.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialFrame {
+    /// Element area: union of the window-texture footprint and the slab.
+    pub area: Rectangle<f64, Logical>,
+    /// Window-texture footprint in element UV (where `niri_tex_win` maps).
+    pub geo_rect: [f32; 4],
+    /// Slab silhouette in element UV.
+    pub slab_rect: [f32; 4],
+    /// Element size in logical px.
+    pub area_size: [f32; 2],
+    /// Chamfer width in logical px: `bevel`, clamped to what the slab can
+    /// carry — the band actually drawn.
+    pub chamfer: f32,
+    /// The slab silhouette and the window-texture footprint, absolute logical: the rects
+    /// `slab_rect` and `geo_rect` express, which the swing's footprint projects.
+    pub slab: Rectangle<f64, Logical>,
+    pub tex: Rectangle<f64, Logical>,
+}
+
+impl MaterialFrame {
+    /// Whether the slab can carry `pose`: its camera divides by the slab's extent along the
+    /// swing, which a slab of no width or height lacks. Such a slab takes no view and
+    /// draws at rest.
+    pub fn carries(&self, pose: &ViewPose) -> bool {
+        view::extent(pose.dir, DVec2::new(self.slab.size.w, self.slab.size.h)) > 0.
+    }
+}
+
+/// Directional jelly flex derived from animation residuals — a port of the
+/// legacy jelly math (`jelly.mjs` in the niri-glass repository). The flex
+/// is tanh-saturated toward `max_flex`; `activity` normalizes overall
+/// residual magnitude into [0, 1) for the ripple gate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JellyState {
+    pub move_: [f32; 2],
+    pub resize: [f32; 2],
+    pub activity: f32,
+}
+
+pub fn jelly_state(
+    residual: Point<f64, Logical>,
+    size_residual: (f64, f64),
+    target_size: Size<f64, Logical>,
+    flex: f64,
+    max_flex: f64,
+) -> JellyState {
+    // The legacy math works on deltas toward the target.
+    let dx = -residual.x;
+    let dy = -residual.y;
+    let dw = -size_residual.0;
+    let dh = -size_residual.1;
+
+    let residual_magnitude = (dx * dx + dy * dy + dw * dw + dh * dh).sqrt();
+    let response_distance = (0.5 * target_size.w.hypot(target_size.h)).max(1.);
+    let activity = (residual_magnitude / response_distance).tanh() as f32;
+
+    if max_flex <= 0. || flex <= 0. {
+        return JellyState {
+            move_: [0.; 2],
+            resize: [0.; 2],
+            activity,
+        };
+    }
+
+    let raw_x = -flex * dx;
+    let raw_y = -flex * dy;
+    let raw_mag = raw_x.hypot(raw_y);
+    let factor = if raw_mag > 0. {
+        max_flex * (raw_mag / max_flex).tanh() / raw_mag
+    } else {
+        1.
+    };
+
+    JellyState {
+        move_: [(raw_x * factor) as f32, (raw_y * factor) as f32],
+        resize: [
+            (max_flex * (-flex * dw / max_flex).tanh()) as f32,
+            (max_flex * (-flex * dh / max_flex).tanh()) as f32,
+        ],
+        activity,
+    }
+}
+
+/// Jelly values as they reach the shader.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JellyUniforms {
+    pub move_: [f32; 2],
+    pub resize: [f32; 2],
+    pub activity: f32,
+    /// Seconds, wrapped hourly to keep f32 precision; only relative motion
+    /// matters to the ripple phase.
+    pub time: f32,
+}
+
+/// Uniform values for the signal responses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalUniforms {
+    pub accent: [f32; 4],
+    pub level: f32,
+    pub breath: f32,
+    pub light: [f32; 3],
+    pub impulse_env: [f32; 4],
+    pub impulse_prog: [f32; 4],
+    pub impulse_rgb: [[f32; 3]; 4],
+    pub impulse_resp: [i32; 4],
+    pub response: [i32; 3],
+    /// Gap from the face edge, band width, glow, rest level.
+    pub ring: [f32; 4],
+    /// Focus, beam head px, head cutoff, decay.
+    pub focus: [f32; 4],
+    /// Filament base color, linear RGB.
+    pub ring_color: [f32; 3],
+    /// Scale of the signal accent's own glow on the band.
+    pub ring_accent: f32,
+}
+
+impl SignalUniforms {
+    /// A window with no signal: bit-identical to today's output.
+    pub fn quiet(response: &niri_config::ResolvedResponse) -> Self {
+        Self {
+            accent: [0.; 4],
+            level: 0.,
+            breath: 0.,
+            light: [-1., -1., 0.],
+            impulse_env: [0.; 4],
+            impulse_prog: [0.; 4],
+            impulse_rgb: [[0.; 3]; 4],
+            impulse_resp: [0; 4],
+            response: [
+                response.accent as i32,
+                response.attention as i32,
+                response.focus as i32,
+            ],
+            ring: [
+                response.ring_gap as f32,
+                response.ring_width as f32,
+                response.ring_glow as f32,
+                response.ring_rest as f32,
+            ],
+            focus: [0., 0., 0., 0.],
+            ring_color: color_linear(response.ring_color),
+            ring_accent: response.ring_accent as f32,
+        }
+    }
+
+    /// Builds the uniforms from a frame after glass interpretation.
+    pub fn from_frame(
+        frame: &SignalFrame,
+        glass_signal: &GlassSignalInputs,
+        response: &niri_config::ResolvedResponse,
+    ) -> Self {
+        let light = if response.attention == niri_config::AttentionResponse::RimOrbit {
+            let base = -3. * std::f32::consts::FRAC_PI_4;
+            let sway = frame.level * std::f32::consts::FRAC_PI_2 * (2. * frame.breath - 1.) / 2.;
+            let angle = base + sway;
+            [angle.cos(), angle.sin(), frame.level]
+        } else {
+            [-1., -1., 0.]
+        };
+        let mut impulse_rgb = [[0.; 3]; 4];
+        let mut impulse_env = [0.; 4];
+        let mut impulse_prog = [0.; 4];
+        let mut impulse_resp = [0; 4];
+        for (slot, impulse) in glass_signal.impulses.iter().enumerate() {
+            impulse_env[slot] = impulse.envelope;
+            impulse_prog[slot] = impulse.progress;
+            impulse_resp[slot] = i32::from(impulse.selector);
+            impulse_rgb[slot] = impulse
+                .accent
+                .or_else(|| frame.accent.map(|c| c.map(|v| v * frame.presence)))
+                .unwrap_or([1.; 3]);
+        }
+        Self {
+            accent: {
+                let rgb = frame.accent.unwrap_or([0.; 3]);
+                [rgb[0], rgb[1], rgb[2], frame.presence]
+            },
+            level: frame.level,
+            breath: frame.breath,
+            light,
+            impulse_env,
+            impulse_prog,
+            impulse_rgb,
+            impulse_resp,
+            response: [
+                response.accent as i32,
+                response.attention as i32,
+                response.focus as i32,
+            ],
+            ring: [
+                response.ring_gap as f32,
+                response.ring_width as f32,
+                response.ring_glow as f32,
+                response.ring_rest as f32,
+            ],
+            focus: [
+                frame.focus,
+                frame.beam.head,
+                frame.beam.env,
+                frame.beam.decay,
+            ],
+            ring_color: color_linear(response.ring_color),
+            ring_accent: response.ring_accent as f32,
+        }
+    }
+}
+
+/// Quantized jelly inputs for damage tracking: 1/1024-px buckets for the
+/// shear, 1 ms buckets for the ripple clock while active. At rest the time
+/// term is pinned so an idle slab contributes no damage. The clock is
+/// wrapped hourly (matching the shader uniform) before quantizing —
+/// absolute milliseconds would saturate `i32` after ~24.9 days of uptime
+/// and silently freeze jelly damage.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct JellyFingerprint {
+    move_q: [i32; 2],
+    resize_q: [i32; 2],
+    activity_q: i32,
+    time_q: i32,
+}
+
+impl JellyFingerprint {
+    pub fn quantize(jelly: &JellyState, time: f64) -> Self {
+        let q = |v: f32| (v * 1024.).round() as i32;
+        Self {
+            move_q: [q(jelly.move_[0]), q(jelly.move_[1])],
+            resize_q: [q(jelly.resize[0]), q(jelly.resize[1])],
+            activity_q: q(jelly.activity),
+            time_q: if jelly.activity > 0. {
+                ((time % 3600.) * 1000.).round() as i32
+            } else {
+                0
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlassSignalFingerprint {
+    activity_add_q: i32,
+    chromatic_q: i32,
+    distortion_q: i32,
+    attenuation_q: [i32; 3],
+    samples: u8,
+}
+
+impl Default for GlassSignalFingerprint {
+    fn default() -> Self {
+        Self::quantize(&GlassSignalInputs::quiet(&ResolvedGlass::default()))
+    }
+}
+
+impl GlassSignalFingerprint {
+    pub fn quantize(glass_signal: &GlassSignalInputs) -> Self {
+        Self {
+            activity_add_q: (glass_signal.activity_add * 1024.).round() as i32,
+            chromatic_q: (glass_signal.chromatic_aberration * 1024.).round() as i32,
+            distortion_q: (glass_signal.distortion * 1024.).round() as i32,
+            attenuation_q: [0, 1, 2]
+                .map(|i| (glass_signal.attenuation_color[i] * 1024.).round() as i32),
+            samples: glass_signal.samples,
+        }
+    }
+}
+
+/// Maps `inner` into `area`-relative UV space.
+fn uv_rect(inner: Rectangle<f64, Logical>, area: Rectangle<f64, Logical>) -> [f32; 4] {
+    [
+        ((inner.loc.x - area.loc.x) / area.size.w) as f32,
+        ((inner.loc.y - area.loc.y) / area.size.h) as f32,
+        (inner.size.w / area.size.w) as f32,
+        (inner.size.h / area.size.h) as f32,
+    ]
+}
+
+/// Computes the element frame for a window at `win_geo` whose rendered
+/// texture covers `tex_geo` (both absolute logical rects).
+///
+/// The slab is the window rect inflated by `bevel - max(|offset-x|,
+/// |offset-y|)` on every side, then slid by (`offset-x`, `offset-y`), so the
+/// chamfer spans the whole widest visible band. The inflation is aligned to
+/// physical pixels the way Shadow's is, so the element geometry and damage
+/// stay exact.
+pub fn material_frame(
+    win_geo: Rectangle<f64, Logical>,
+    tex_geo: Rectangle<f64, Logical>,
+    glass: &ResolvedGlass,
+    scale: f64,
+) -> MaterialFrame {
+    let ceil = |v: f64| (v * scale).ceil() / scale;
+    let round = |v: f64| (v * scale).round() / scale;
+
+    let offset_max = glass.offset_x.abs().max(glass.offset_y.abs());
+    let inflate = ceil(glass.bevel - offset_max);
+    let offset = Point::<f64, Logical>::from((round(glass.offset_x), round(glass.offset_y)));
+    let slab = Rectangle::new(
+        win_geo.loc - Point::from((inflate, inflate)) + offset,
+        win_geo.size + Size::from((inflate * 2., inflate * 2.)),
+    );
+    let area = tex_geo.merge(slab);
+
+    MaterialFrame {
+        geo_rect: uv_rect(tex_geo, area),
+        slab_rect: uv_rect(slab, area),
+        area_size: [area.size.w as f32, area.size.h as f32],
+        // Mirrors the shader's tiny-slab guard: a window too small to carry
+        // the configured band gets whatever fits, and the field is the
+        // chamfer actually drawn so `bevel_depth` and the shader agree.
+        chamfer: {
+            let max_chamfer = (slab.size.w.min(slab.size.h) / 2. - 1.).max(0.);
+            glass.bevel.min(max_chamfer) as f32
+        },
+        slab,
+        tex: tex_geo,
+        area,
+    }
+}
+
+/// The rigid tilt's per-frame inputs to the element
+/// (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementView {
+    pub pose: ViewPose,
+    /// The render view in the coordinates the tile draws in, when the render has one.
+    pub crop: Option<Rectangle<f64, Logical>>,
+    /// The wall's beam spill gain.
+    pub wall_spill: f32,
+    /// How far past the computed geometry the quad is drawn, logical px; 0 outside the
+    /// containment test.
+    pub grow: f64,
+}
+
+/// The frame's camera under `pose`, on its slab. The slab must carry the pose
+/// (`MaterialFrame::carries`).
+pub(super) fn frame_camera(frame: &MaterialFrame, pose: &ViewPose) -> Camera {
+    let (min, max) = bounds(frame.slab);
+    Camera::new(pose, min, max - min)
+}
+
+/// The element's drawn area: `frame.area` at rest; during a swing the
+/// footprint merged with it, cropped to the render view grown by one physical px, and rounded
+/// out to physical px. A crop that leaves nothing gives an empty rect.
+pub fn drawn_area(
+    frame: &MaterialFrame,
+    view: Option<&ElementView>,
+    thickness: f64,
+    scale: f64,
+) -> Rectangle<f64, Logical> {
+    let Some(view) = view else {
+        return frame.area;
+    };
+    let camera = frame_camera(frame, &view.pose);
+    let (lo, hi) = footprint(&camera, bounds(frame.slab), bounds(frame.tex), thickness);
+    let mut area = Rectangle::from_extremities((lo.x, lo.y), (hi.x, hi.y)).merge(frame.area);
+    if let Some(crop) = view.crop {
+        let px = 1. / scale;
+        let grown = Rectangle::new(
+            crop.loc - Point::from((px, px)),
+            crop.size + Size::from((2. * px, 2. * px)),
+        );
+        let Some(cropped) = area.intersection(grown) else {
+            return Rectangle::new(area.loc, Size::default());
+        };
+        area = cropped;
+    }
+    let g = view.grow;
+    let area = Rectangle::new(
+        area.loc - Point::from((g, g)),
+        area.size + Size::from((2. * g, 2. * g)),
+    );
+    let lo = Point::from((
+        (area.loc.x * scale).floor() / scale,
+        (area.loc.y * scale).floor() / scale,
+    ));
+    let hi = Point::from((
+        ((area.loc.x + area.size.w) * scale).ceil() / scale,
+        ((area.loc.y + area.size.h) * scale).ceil() / scale,
+    ));
+    Rectangle::from_extremities(lo, hi)
+}
+
+/// Everything the material element's pixels depend on that the damage
+/// tracker cannot see for itself.
+///
+/// Element geometry and alpha are deliberately absent: smithay's damage
+/// tracker already compares those between frames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputFingerprint {
+    /// Commit of the offscreen the window body rendered into.
+    pub window: CommitCounter,
+    /// Identity of the background buffer being sampled.
+    pub background_id: Id,
+    /// Commit of the background buffer being sampled.
+    pub background: CommitCounter,
+    /// Identity of the backdrop buffer being sampled.
+    pub backdrop_id: Id,
+    /// Commit of the backdrop buffer being sampled.
+    pub backdrop: CommitCounter,
+    /// Pixel mapping and workspace color used by the shader.
+    pub mapping: BackgroundMapping,
+    /// Backdrop color composed behind the backdrop buffer.
+    pub backdrop_color: [f32; 4],
+    /// The window's rendered corner radius, which the shader rounds the slab
+    /// to. Animated by the tile, so it changes with no config change.
+    pub corner_radius: CornerRadius,
+    pub jelly: JellyFingerprint,
+    pub signal: SignalFingerprint,
+    pub glass_signal: GlassSignalFingerprint,
+    /// Every optic's uniform values this frame, in `OPTICS` order. Static
+    /// optics repeat their values; an animated one changes them, which is
+    /// damage.
+    pub optics: Vec<Uniform<'static>>,
+    /// The rigid tilt's inputs this frame; `None` at rest, so a settled pane's fingerprint is
+    /// unchanged by the tilt.
+    pub view: Option<ElementView>,
+}
+
+#[cfg(test)]
+pub(super) fn commit_after(n: usize) -> CommitCounter {
+    let mut c = CommitCounter::default();
+    for _ in 0..n {
+        c.increment();
+    }
+    c
+}
+
+#[cfg(test)]
+pub(super) fn fingerprint(
+    window: usize,
+    background: usize,
+    background_id: &Id,
+    backdrop_id: &Id,
+) -> InputFingerprint {
+    fingerprint2(window, background, background_id, 1, backdrop_id)
+}
+
+#[cfg(test)]
+pub(super) fn fingerprint2(
+    window: usize,
+    background: usize,
+    background_id: &Id,
+    backdrop: usize,
+    backdrop_id: &Id,
+) -> InputFingerprint {
+    InputFingerprint {
+        window: commit_after(window),
+        background: commit_after(background),
+        background_id: background_id.clone(),
+        backdrop: commit_after(backdrop),
+        backdrop_id: backdrop_id.clone(),
+        mapping: BackgroundMapping {
+            bg_rect: [0.; 4],
+            backdrop_rect: [0.; 4],
+            ws_rect: [0.; 4],
+            ws_color: [0.; 4],
+        },
+        backdrop_color: [0.; 4],
+        corner_radius: CornerRadius::default(),
+        jelly: JellyFingerprint::default(),
+        signal: SignalFingerprint::default(),
+        glass_signal: GlassSignalFingerprint::default(),
+        optics: Vec::new(),
+        view: None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn accent_frame(
+    accent: Option<[f32; 3]>,
+    presence: f32,
+) -> crate::render_helpers::signal::SignalFrame {
+    crate::render_helpers::signal::SignalFrame {
+        accent,
+        level: 1. / 3.,
+        breath: 0.,
+        impulses: Default::default(),
+        presence,
+        tint_chroma: accent.map(crate::render_helpers::signal::accent_chroma),
+        focus: 0.,
+        beam: BeamFrame::REST,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn accepted_glass() -> ResolvedGlass {
+    ResolvedGlass {
+        thickness: 31.2,
+        attenuation_color: niri_config::Color::from_rgba8_unpremul(0x0d, 0x1d, 0x1e, 0xff),
+        attenuation_distance: 11.,
+        ..ResolvedGlass::default()
+    }
+}
+
+#[cfg(test)]
+pub(super) fn swing_view(pose: ViewPose, crop: Option<Rectangle<f64, Logical>>) -> ElementView {
+    ElementView {
+        pose,
+        crop,
+        wall_spill: 1.,
+        grow: 0.,
+    }
+}
+
+#[cfg(test)]
+fn peak_pose() -> ViewPose {
+    ViewPose {
+        theta: 20f64.to_radians(),
+        dir: DVec2::new(0.6, 0.8),
+        weight: 1.,
+        kappa: 1.5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use smithay::utils::{Physical, Scale};
+
+    use super::super::view::view_quad;
+    use super::*;
+
+    #[test]
+    fn jelly_at_rest_is_neutral() {
+        let j = jelly_state(
+            Point::from((0., 0.)),
+            (0., 0.),
+            Size::new(800., 600.),
+            0.004,
+            3.,
+        );
+        assert_eq!(j.move_, [0., 0.]);
+        assert_eq!(j.resize, [0., 0.]);
+        assert_eq!(j.activity, 0.);
+    }
+
+    #[test]
+    fn jelly_move_trails_the_residual() {
+        // The tile sits 100 px left of its target (residual −100): the
+        // front face must trail right→left, i.e. lag toward the old
+        // position: negative x.
+        let j = jelly_state(
+            Point::from((-100., 0.)),
+            (0., 0.),
+            Size::new(800., 600.),
+            0.004,
+            3.,
+        );
+        assert!(j.move_[0] < 0.);
+        assert_eq!(j.move_[1], 0.);
+        assert!(j.activity > 0.);
+    }
+
+    #[test]
+    fn jelly_move_saturates_at_max_flex() {
+        let j = jelly_state(
+            Point::from((100_000., 0.)),
+            (0., 0.),
+            Size::new(800., 600.),
+            0.004,
+            3.,
+        );
+        assert!(j.move_[0] <= 3.0 + 1e-4);
+        assert!(j.move_[0] > 2.9);
+    }
+
+    #[test]
+    fn jelly_zero_max_flex_still_reports_activity() {
+        let j = jelly_state(
+            Point::from((50., 0.)),
+            (0., 0.),
+            Size::new(800., 600.),
+            0.004,
+            0.,
+        );
+        assert_eq!(j.move_, [0., 0.]);
+        assert!(j.activity > 0.);
+    }
+
+    #[test]
+    fn jelly_fingerprint_ignores_time_at_rest() {
+        let a = JellyFingerprint::quantize(
+            &JellyState {
+                move_: [0.; 2],
+                resize: [0.; 2],
+                activity: 0.,
+            },
+            1.0,
+        );
+        let b = JellyFingerprint::quantize(
+            &JellyState {
+                move_: [0.; 2],
+                resize: [0.; 2],
+                activity: 0.,
+            },
+            2.0,
+        );
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn jelly_fingerprint_tracks_time_while_active() {
+        let j = JellyState {
+            move_: [1., 0.],
+            resize: [0.; 2],
+            activity: 0.5,
+        };
+        let a = JellyFingerprint::quantize(&j, 1.0);
+        let b = JellyFingerprint::quantize(&j, 1.05);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn background_mapping_at_rest_is_identity_like() {
+        let ws = Rectangle::new(Point::new(0., 0.), Size::new(1920., 1080.));
+        let color = Color32F::new(0.1, 0.2, 0.3, 1.);
+        let geo = Rectangle::new(Point::new(192., 108.), Size::new(384., 216.));
+
+        let m = background_mapping(geo, &[(ws, color)], Size::new(1920., 1080.));
+
+        assert_eq!(m.bg_rect, [0.1, 0.1, 0.2, 0.2]);
+        assert_eq!(m.backdrop_rect, [0.1, 0.1, 0.2, 0.2]);
+        assert_eq!(m.ws_rect, [-0.5, -0.5, 5., 5.]);
+        assert_eq!(m.ws_color, color.components());
+    }
+
+    #[test]
+    fn background_mapping_overview_scales_through_the_workspace() {
+        let ws = Rectangle::new(Point::new(480., 270.), Size::new(960., 540.));
+        let color = Color32F::new(0., 0., 0., 1.);
+        let geo = Rectangle::new(Point::new(720., 405.), Size::new(96., 54.));
+
+        let m = background_mapping(geo, &[(ws, color)], Size::new(1920., 1080.));
+
+        assert_eq!(m.bg_rect, [0.25, 0.25, 0.1, 0.1]);
+    }
+
+    #[test]
+    fn background_mapping_without_a_containing_workspace_is_backdrop_only() {
+        let geo = Rectangle::new(Point::new(0., 0.), Size::new(100., 100.));
+
+        let m = background_mapping(geo, &[], Size::new(1920., 1080.));
+
+        assert_eq!(m.ws_rect, [0.; 4]);
+        assert_eq!(m.ws_color, [0.; 4]);
+    }
+
+    #[test]
+    fn material_frame_inflates_by_bevel_less_offset() {
+        let mut glass = ResolvedGlass::default();
+        glass.bevel = 10.;
+        glass.offset_x = 0.;
+        glass.offset_y = 0.;
+        let win = Rectangle::new(Point::new(0., 0.), Size::new(200., 100.));
+
+        let frame = material_frame(win, win, &glass, 1.);
+
+        // Zero offset: the whole bevel becomes uniform inflation.
+        assert_eq!(
+            frame.area,
+            Rectangle::new(Point::new(-10., -10.), Size::new(220., 120.))
+        );
+        assert_eq!(frame.slab_rect, [0., 0., 1., 1.]);
+        assert_eq!(
+            frame.geo_rect,
+            [10. / 220., 10. / 120., 200. / 220., 100. / 120.]
+        );
+        assert_eq!(frame.area_size, [220., 120.]);
+        assert_eq!(frame.chamfer, 10.);
+    }
+
+    #[test]
+    fn material_frame_offset_slides_the_slab() {
+        let mut glass = ResolvedGlass::default();
+        glass.bevel = 12.;
+        glass.offset_x = 6.;
+        glass.offset_y = 6.;
+        let win = Rectangle::new(Point::new(100., 50.), Size::new(200., 100.));
+
+        let frame = material_frame(win, win, &glass, 1.);
+
+        // inflate = 12 - 6 = 6, then slid by 6: the slab's top-left lands on
+        // the window's top-left and the band is entirely right/bottom.
+        assert_eq!(
+            frame.area,
+            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+        );
+        assert_eq!(frame.chamfer, 12.);
+    }
+
+    #[test]
+    fn material_frame_defaults_match_the_pre_change_geometry() {
+        // Pins the re-parameterization: the shipped defaults
+        // produce exactly the frame the old lip 6 / shift 6 constants did.
+        let glass = ResolvedGlass::default();
+        let win = Rectangle::new(Point::new(100., 50.), Size::new(200., 100.));
+
+        let frame = material_frame(win, win, &glass, 1.);
+
+        assert_eq!(
+            frame.area,
+            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+        );
+        assert_eq!(frame.chamfer, 12.);
+    }
+
+    #[test]
+    fn material_frame_clamps_the_chamfer_on_a_tiny_window() {
+        let tiny = Rectangle::new(Point::new(0., 0.), Size::new(8., 8.));
+        let mut glass = ResolvedGlass::default();
+        glass.bevel = 12.;
+
+        // Zero offset inflates by the whole bevel, so the slab always grows
+        // faster than the band: 8x8 becomes 32x32, half 16, cap 15. The clamp
+        // is unreachable this way no matter how large the bevel gets.
+        glass.offset_x = 0.;
+        glass.offset_y = 0.;
+        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 12.);
+
+        // Offsetting by the full bevel drops the inflation to zero, so the
+        // slab stays 8x8: half is 4 and the band the shader draws is 3.
+        glass.offset_x = 12.;
+        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 3.);
+    }
+
+    #[test]
+    fn bevel_depth_is_the_shallower_of_bevel_and_thickness() {
+        // Default: bevel 12, thickness 20 — the old constant was also 12, so
+        // the shipped look is unchanged.
+        assert_eq!(bevel_depth(12., 20.), 12.);
+        // A bevel deeper than the old constant but shallower than the slab
+        // is now honoured; the old code capped it at 12.
+        assert_eq!(bevel_depth(15., 20.), 15.);
+        // A slab shallower than the bevel now limits it; the old code
+        // returned 12 regardless of thickness.
+        assert_eq!(bevel_depth(12., 5.), 5.);
+        // Both directions collapse to the bevel when it is the shallower.
+        assert_eq!(bevel_depth(4., 20.), 4.);
+    }
+
+    #[test]
+    fn tap_count_follows_the_strongest_multi_tap_effect() {
+        // Neutral: the shader's single-tap fast path.
+        assert_eq!(tap_count(0., 0.), 1);
+        // Below one tap's worth still gets a real average, not one sample.
+        assert_eq!(tap_count(0.125, 0.), 2);
+        // The prototype shipped `samples 4`; mid strength reproduces it.
+        assert_eq!(tap_count(0.5, 0.), 4);
+        assert_eq!(tap_count(0., 0.5), 4);
+        // Full strength is the old maximum.
+        assert_eq!(tap_count(1., 0.), 8);
+        // The stronger effect wins.
+        assert_eq!(tap_count(0.125, 1.), 8);
+    }
+
+    #[test]
+    fn glass_signal_inputs_sums_ripples_and_maxes_flash() {
+        use niri_config::ImpulseResponse as R;
+
+        use crate::render_helpers::signal::{ImpulseFrame, SignalFrame};
+
+        let mut frame = SignalFrame {
+            accent: None,
+            level: 0.,
+            breath: 0.,
+            impulses: Default::default(),
+            presence: 0.,
+            tint_chroma: None,
+            focus: 0.,
+            beam: BeamFrame::REST,
+        };
+        frame.impulses[0] = ImpulseFrame {
+            selector: R::Ripple as u8,
+            envelope: 0.7,
+            progress: 0.1,
+            accent: None,
+        };
+        frame.impulses[1] = ImpulseFrame {
+            selector: R::Ripple as u8,
+            envelope: 0.6,
+            progress: 0.2,
+            accent: None,
+        };
+        frame.impulses[2] = ImpulseFrame {
+            selector: R::Flash as u8,
+            envelope: 0.4,
+            progress: 0.3,
+            accent: None,
+        };
+        frame.impulses[3] = ImpulseFrame {
+            selector: R::Flash as u8,
+            envelope: 0.8,
+            progress: 0.4,
+            accent: None,
+        };
+        let glass = ResolvedGlass::default();
+        let g = glass_signal_inputs(&frame, &glass, &niri_config::ResolvedResponse::default());
+
+        assert!(
+            (g.activity_add - 0.999).abs() < 1e-6,
+            "ripples clamp to [0, 1)"
+        );
+        assert!(
+            (g.chromatic_aberration - 0.4).abs() < 1e-6,
+            "0 + 0.5 * max(0.4, 0.8)"
+        );
+        assert!((g.distortion - 0.2).abs() < 1e-6);
+        assert_eq!(g.samples, tap_count(0., 0.4));
+        assert!(
+            g.impulses.iter().all(|i| i.selector == R::None as u8),
+            "consumed slots become none"
+        );
+    }
+
+    #[test]
+    fn rim_light_only_moves_under_rim_orbit() {
+        use niri_config::{AttentionResponse, ResolvedResponse};
+
+        use crate::render_helpers::signal::SignalFrame;
+
+        let frame = SignalFrame {
+            accent: Some([1., 0.5, 0.]),
+            level: 1.,
+            breath: 1.,
+            impulses: Default::default(),
+            presence: 1.,
+            tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
+            focus: 0.,
+            beam: BeamFrame::REST,
+        };
+        let g = glass_signal_inputs(
+            &frame,
+            &ResolvedGlass::default(),
+            &niri_config::ResolvedResponse::default(),
+        );
+        let mut r = ResolvedResponse::default();
+        for (attention, moves) in [
+            (AttentionResponse::RimOrbit, true),
+            (AttentionResponse::RingPulse, false),
+            (AttentionResponse::None, false),
+        ] {
+            r.attention = attention;
+            let u = SignalUniforms::from_frame(&frame, &g, &r);
+            let quiet = SignalUniforms::quiet(&r).light;
+            assert_eq!(u.light != quiet, moves, "{attention:?}");
+        }
+    }
+
+    #[test]
+    fn glass_signal_inputs_leaves_sweep_alone() {
+        use niri_config::ImpulseResponse as R;
+
+        use crate::render_helpers::signal::{ImpulseFrame, SignalFrame};
+
+        let mut frame = SignalFrame {
+            accent: None,
+            level: 0.,
+            breath: 0.,
+            impulses: Default::default(),
+            presence: 0.,
+            tint_chroma: None,
+            focus: 0.,
+            beam: BeamFrame::REST,
+        };
+        frame.impulses[0] = ImpulseFrame {
+            selector: R::Sweep as u8,
+            envelope: 0.5,
+            progress: 0.5,
+            accent: None,
+        };
+        let g = glass_signal_inputs(
+            &frame,
+            &ResolvedGlass::default(),
+            &niri_config::ResolvedResponse::default(),
+        );
+
+        assert_eq!(g.impulses[0].selector, R::Sweep as u8);
+        assert_eq!(g.activity_add, 0.);
+        assert_eq!(g.samples, 1);
+    }
+
+    #[test]
+    fn default_glass_signal_fingerprint_matches_quiet_default_glass() {
+        let quiet = GlassSignalInputs::quiet(&ResolvedGlass::default());
+        assert_eq!(
+            GlassSignalFingerprint::default(),
+            GlassSignalFingerprint::quantize(&quiet)
+        );
+    }
+
+    #[test]
+    fn material_frame_aligns_to_physical_pixels() {
+        let mut glass = ResolvedGlass::default();
+        glass.bevel = 5.3;
+        glass.offset_x = 0.;
+        glass.offset_y = 0.;
+        let win = Rectangle::new(Point::new(0., 0.), Size::new(100., 100.));
+
+        let frame = material_frame(win, win, &glass, 2.);
+
+        // ceil(5.3 * 2) / 2 = 5.5
+        assert_eq!(frame.area.loc, Point::new(-5.5, -5.5));
+        // The inflation is still snapped up to the physical grid, but the
+        // chamfer is the bevel exactly. The old code reused its rounded lip
+        // for both, so `lip 5.3` at scale 2 reported a 5.5 chamfer; the band
+        // width has no reason to be pixel-aligned.
+        assert_eq!(frame.chamfer, 5.3);
+    }
+
+    #[test]
+    fn material_frame_merges_an_oversized_texture_footprint() {
+        let mut glass = ResolvedGlass::default();
+        glass.bevel = 6.;
+        glass.offset_x = 0.;
+        glass.offset_y = 0.;
+        let win = Rectangle::new(Point::new(0., 0.), Size::new(200., 100.));
+        // CSD shadows: the texture extends 20 px past the window.
+        let tex = Rectangle::new(Point::new(-20., -20.), Size::new(240., 140.));
+
+        let frame = material_frame(win, tex, &glass, 1.);
+
+        assert_eq!(frame.area, tex);
+        // The slab is smaller than the area here.
+        assert_eq!(
+            frame.slab_rect,
+            [14. / 240., 14. / 140., 212. / 240., 112. / 140.]
+        );
+    }
+
+    #[test]
+    fn signal_uniforms_carry_presence_focus_beam_and_selectors() {
+        use niri_config::{FocusResponse, ResolvedResponse};
+
+        use crate::render_helpers::signal::{color_linear, SignalFrame};
+
+        let mut r = ResolvedResponse::default();
+        let quiet = SignalUniforms::quiet(&r);
+        assert_eq!(quiet.focus, [0., 0., 0., 0.]);
+        assert_eq!(quiet.ring, [8., 2.6, 1., 1.], "gap, width, glow, rest");
+        assert_eq!(quiet.ring_accent, 1.);
+        assert_eq!(quiet.ring_color, color_linear(r.ring_color));
+        assert_eq!(quiet.response, [1, 1, 1], "ring, rim-orbit, ring-light");
+        assert_eq!(quiet.accent[3], 0.);
+
+        let frame = SignalFrame {
+            accent: Some([1., 0.5, 0.]),
+            level: 0.,
+            breath: 0.,
+            impulses: Default::default(),
+            presence: 0.25,
+            tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
+            focus: 1.,
+            beam: BeamFrame {
+                head: 1234.5,
+                env: 0.5,
+                decay: 1.,
+            },
+        };
+        let g = glass_signal_inputs(
+            &frame,
+            &ResolvedGlass::default(),
+            &niri_config::ResolvedResponse::default(),
+        );
+        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        assert_eq!(
+            u.accent,
+            [1., 0.5, 0., 0.25],
+            "straight rgb, presence in alpha"
+        );
+        assert_eq!(u.focus, [1., 1234.5, 0.5, 1.], "focus, head, env, decay");
+        assert_eq!(u.ring, [8., 2.6, 1., 1.]);
+        r.ring_rest = 0.;
+        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring[3], 0.);
+        r.ring_accent = 0.;
+        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring_accent, 0.);
+
+        r.focus = FocusResponse::None;
+        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).response[2], 0);
+
+        // All four accent/focus selector combinations reach the shader independently.
+        use niri_config::AccentResponse;
+        for (accent, focus, want) in [
+            (AccentResponse::Ring, FocusResponse::RingLight, [1, 1]),
+            (AccentResponse::Ring, FocusResponse::None, [1, 0]),
+            (AccentResponse::None, FocusResponse::RingLight, [0, 1]),
+            (AccentResponse::None, FocusResponse::None, [0, 0]),
+        ] {
+            r.accent = accent;
+            r.focus = focus;
+            let u = SignalUniforms::from_frame(&frame, &g, &r);
+            assert_eq!([u.response[0], u.response[2]], want, "{accent:?} {focus:?}");
+        }
+    }
+
+    #[test]
+    fn inherited_impulse_color_fades_with_presence() {
+        use niri_config::{ImpulseResponse as R, ResolvedResponse};
+
+        use crate::render_helpers::signal::{ImpulseFrame, SignalFrame};
+
+        let r = ResolvedResponse::default();
+        let mut frame = SignalFrame {
+            accent: Some([1., 0.5, 0.]),
+            level: 0.,
+            breath: 0.,
+            impulses: Default::default(),
+            presence: 0.5,
+            tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
+            focus: 0.,
+            beam: BeamFrame::REST,
+        };
+        frame.impulses[0] = ImpulseFrame {
+            selector: R::Sweep as u8,
+            envelope: 1.,
+            progress: 0.2,
+            accent: None,
+        };
+        frame.impulses[1] = ImpulseFrame {
+            selector: R::Sweep as u8,
+            envelope: 1.,
+            progress: 0.2,
+            accent: Some([0., 0., 1.]),
+        };
+        let g = glass_signal_inputs(
+            &frame,
+            &ResolvedGlass::default(),
+            &niri_config::ResolvedResponse::default(),
+        );
+        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        assert_eq!(
+            u.impulse_rgb[0],
+            [0.5, 0.25, 0.],
+            "inherited window accent scaled by presence"
+        );
+        assert_eq!(
+            u.impulse_rgb[1],
+            [0., 0., 1.],
+            "explicit impulse color untouched"
+        );
+
+        frame.accent = None;
+        frame.presence = 0.;
+        let g = glass_signal_inputs(
+            &frame,
+            &ResolvedGlass::default(),
+            &niri_config::ResolvedResponse::default(),
+        );
+        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        assert_eq!(
+            u.impulse_rgb[0],
+            [1., 1., 1.],
+            "no accent falls back to white"
+        );
+    }
+
+    #[test]
+    fn the_signal_light_is_never_vertical() {
+        // The glint and edge-highlight normalize the light's xy.
+        for attention in [
+            niri_config::AttentionResponse::None,
+            niri_config::AttentionResponse::RimOrbit,
+        ] {
+            let r = niri_config::ResolvedResponse {
+                attention,
+                ..niri_config::ResolvedResponse::default()
+            };
+            for level in [0., 0.5, 1.] {
+                for breath in [0., 0.5, 1.] {
+                    let frame = SignalFrame {
+                        accent: None,
+                        level,
+                        breath,
+                        impulses: Default::default(),
+                        presence: 0.,
+                        tint_chroma: None,
+                        focus: 0.,
+                        beam: BeamFrame::REST,
+                    };
+                    let g = glass_signal_inputs(&frame, &ResolvedGlass::default(), &r);
+                    let [x, y, _] = SignalUniforms::from_frame(&frame, &g, &r).light;
+                    assert!(
+                        x.hypot(y) >= 0.99,
+                        "{attention:?} {level} {breath}: ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn untinted_attenuation_is_the_configured_color_bitwise() {
+        use niri_config::ResolvedResponse;
+
+        let orange = Some([1., 0.133, 0.]);
+        let tinted = ResolvedResponse {
+            accent_tint: 1.,
+            ..Default::default()
+        };
+        for glass in [ResolvedGlass::default(), accepted_glass()] {
+            let configured = glass.attenuation_color.to_array_unpremul();
+            let cases = [
+                (
+                    "weight 0",
+                    glass_signal_inputs(
+                        &accent_frame(orange, 1.),
+                        &glass,
+                        &ResolvedResponse::default(),
+                    ),
+                ),
+                (
+                    "presence 0",
+                    glass_signal_inputs(&accent_frame(orange, 0.), &glass, &tinted),
+                ),
+                (
+                    "no accent",
+                    glass_signal_inputs(&accent_frame(None, 0.), &glass, &tinted),
+                ),
+                ("quiet", GlassSignalInputs::quiet(&glass)),
+            ];
+            for (name, g) in cases {
+                assert_eq!(g.attenuation_color, configured, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn attenuation_tint_weight_is_accent_tint_times_presence() {
+        use niri_config::ResolvedResponse;
+
+        use crate::render_helpers::material::tint::accent_tint;
+        use crate::render_helpers::signal::accent_chroma;
+
+        let glass = accepted_glass();
+        let half = ResolvedResponse {
+            accent_tint: 0.5,
+            ..Default::default()
+        };
+        let orange = [1., 0.133, 0.];
+        let blue = [0., 0.133, 1.];
+        // A frame mid-way through orange → blue, and black → orange.
+        for (from, to) in [(orange, blue), ([0.; 3], orange)] {
+            for t in [0., 0.5, 1.] {
+                let k = [0, 1, 2].map(|i| {
+                    accent_chroma(from)[i] + (accent_chroma(to)[i] - accent_chroma(from)[i]) * t
+                });
+                let mut frame = accent_frame(Some(to), 0.5);
+                frame.tint_chroma = Some(k);
+                let g = glass_signal_inputs(&frame, &glass, &half);
+                let expected = accent_tint(
+                    glass.attenuation_color,
+                    glass.thickness,
+                    glass.attenuation_distance,
+                    Some(k),
+                    0.25,
+                );
+                assert_eq!(g.attenuation_color, expected, "t={t}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_weight_only_change_changes_the_glass_fingerprint() {
+        use niri_config::ResolvedResponse;
+
+        let glass = accepted_glass();
+        let frame = accent_frame(Some([1., 0.133, 0.]), 1.);
+        let at = |w| {
+            let r = ResolvedResponse {
+                accent_tint: w,
+                ..Default::default()
+            };
+            GlassSignalFingerprint::quantize(&glass_signal_inputs(&frame, &glass, &r))
+        };
+        assert_ne!(
+            at(0.4),
+            at(0.6),
+            "a reload that changes only accent-tint commits damage"
+        );
+        assert_eq!(at(0.4), at(0.4));
+    }
+
+    #[test]
+    fn the_drawn_area_is_the_resting_area_at_rest_and_the_footprint_in_a_swing() {
+        let glass = ResolvedGlass::default();
+        let win = Rectangle::new(Point::new(100., 80.), Size::new(400., 300.));
+        let tex = Rectangle::new(Point::new(60., 40.), Size::new(480., 380.));
+        let frame = material_frame(win, tex, &glass, 1.);
+        assert_eq!(drawn_area(&frame, None, glass.thickness, 1.), frame.area);
+        let identity = swing_view(ViewPose::identity(DVec2::X, 6.), None);
+        assert_eq!(
+            drawn_area(&frame, Some(&identity), glass.thickness, 1.),
+            frame.area
+        );
+
+        let swing = swing_view(peak_pose(), None);
+        let drawn = drawn_area(&frame, Some(&swing), glass.thickness, 1.);
+        let camera = frame_camera(&frame, &peak_pose());
+        let (lo, hi) = footprint(
+            &camera,
+            bounds(frame.slab),
+            bounds(frame.tex),
+            glass.thickness,
+        );
+        assert!(drawn.contains_rect(frame.area), "{drawn:?}");
+        assert!(drawn.loc.x <= lo.x && drawn.loc.y <= lo.y);
+        assert!(drawn.loc.x + drawn.size.w >= hi.x && drawn.loc.y + drawn.size.h >= hi.y);
+
+        let crop = Rectangle::new(Point::new(0., 0.), Size::new(300., 1000.));
+        let cropped = drawn_area(
+            &frame,
+            Some(&swing_view(peak_pose(), Some(crop))),
+            glass.thickness,
+            1.,
+        );
+        assert_eq!(cropped.loc.x, drawn.loc.x.max(-1.));
+        assert_eq!(
+            cropped.loc.x + cropped.size.w,
+            301.,
+            "the crop grown by one physical px"
+        );
+        let away = Rectangle::new(Point::new(5000., 0.), Size::new(10., 10.));
+        let gone = drawn_area(
+            &frame,
+            Some(&swing_view(peak_pose(), Some(away))),
+            glass.thickness,
+            1.,
+        );
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    #[test]
+    fn a_slab_with_no_extent_along_the_swing_carries_no_view() {
+        // A zero-width window on a flat slab: no extent along x, so no camera (λ = w / (κE)).
+        let glass = ResolvedGlass {
+            bevel: 0.,
+            offset_x: 0.,
+            offset_y: 0.,
+            ..Default::default()
+        };
+        let win = Rectangle::new(Point::new(100., 80.), Size::new(0., 300.));
+        let frame = material_frame(win, win, &glass, 1.);
+        assert_eq!(frame.slab.size.w, 0., "the case");
+        let along_x = ViewPose {
+            dir: DVec2::X,
+            ..peak_pose()
+        };
+        assert!(!frame.carries(&along_x));
+        assert!(!frame.carries(&ViewPose::identity(DVec2::X, 6.)));
+        // Along y the slab has its height.
+        assert!(frame.carries(&ViewPose {
+            dir: DVec2::Y,
+            ..peak_pose()
+        }));
+        assert!(frame.carries(&peak_pose()));
+    }
+
+    #[test]
+    fn the_drawn_quad_maps_the_resting_area_at_fractional_scale() {
+        let glass = ResolvedGlass::default();
+        for scale in [1., 1.25, 1.5, 2.] {
+            let win = Rectangle::new(Point::new(100.4, 80.8), Size::new(400., 300.));
+            let frame = material_frame(win, win, &glass, scale);
+            let drawn = drawn_area(
+                &frame,
+                Some(&swing_view(peak_pose(), None)),
+                glass.thickness,
+                scale,
+            );
+            assert!(drawn.contains_rect(frame.area), "{scale}: {drawn:?}");
+            for v in [drawn.loc.x, drawn.loc.y, drawn.size.w, drawn.size.h] {
+                assert!(
+                    ((v * scale) - (v * scale).round()).abs() < 1e-9,
+                    "{scale}: {drawn:?}"
+                );
+            }
+            let q = view_quad(frame.area, drawn, scale);
+            let s = Scale::from(scale);
+            let a: Rectangle<i32, Physical> = frame.area.to_physical_precise_round(s);
+            let d: Rectangle<i32, Physical> = drawn.to_physical_precise_round(s);
+            // The drawn quad's UV at the area's physical corners is the area's UV 0 and 1.
+            for (corner, want) in [(a.loc, 0.), (a.loc + a.size.to_point(), 1.)] {
+                let u = f64::from(corner.x - d.loc.x) / f64::from(d.size.w);
+                let got = f64::from(q[0]) + u * f64::from(q[2]);
+                assert!((got - want).abs() < 1e-6, "{scale}: x {got} vs {want}");
+                let v = f64::from(corner.y - d.loc.y) / f64::from(d.size.h);
+                let got = f64::from(q[1]) + v * f64::from(q[3]);
+                assert!((got - want).abs() < 1e-6, "{scale}: y {got} vs {want}");
+            }
+            assert_eq!(view_quad(frame.area, frame.area, scale), [0., 0., 1., 1.]);
+        }
+    }
+
+    #[test]
+    fn the_view_joins_the_fingerprint() {
+        let background_id = Id::new();
+        let backdrop_id = Id::new();
+        let at_rest = fingerprint(1, 1, &background_id, &backdrop_id);
+        assert_eq!(at_rest.view, None);
+        let swinging = InputFingerprint {
+            view: Some(swing_view(peak_pose(), None)),
+            ..at_rest.clone()
+        };
+        assert_ne!(at_rest, swinging);
+    }
+}

@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 use std::time::Duration;
 
 use glam::{DVec2, DVec3};
+use smithay::utils::{Logical, Physical, Rectangle, Scale};
 
 use super::ring::hash01;
 
@@ -124,6 +125,14 @@ pub struct Camera {
 
 /// An axis-aligned box as (min, max).
 pub type Bounds = (DVec2, DVec2);
+
+/// A rect as the (min, max) corners `view` works in.
+pub(super) fn bounds(r: Rectangle<f64, Logical>) -> Bounds {
+    (
+        DVec2::new(r.loc.x, r.loc.y),
+        DVec2::new(r.loc.x + r.size.w, r.loc.y + r.size.h),
+    )
+}
 
 /// E: a slab's extent along the unit direction `dir`, the length κ multiplies.
 pub fn extent(dir: DVec2, slab_size: DVec2) -> f64 {
@@ -254,6 +263,40 @@ pub fn footprint(camera: &Camera, slab: Bounds, tex: Bounds, thickness: f64) -> 
     (lo, hi)
 }
 
+/// `mat_view_quad`: the drawn quad's UV mapped to the resting area's UV, offset then scale,
+/// from both rects as drawn (rounded to physical px), so the resting area's UV is what today's
+/// path samples. (0, 0, 1, 1) when the two agree.
+pub fn view_quad(
+    area: Rectangle<f64, Logical>,
+    drawn: Rectangle<f64, Logical>,
+    scale: f64,
+) -> [f32; 4] {
+    let scale = Scale::from(scale);
+    let a: Rectangle<i32, Physical> = area.to_physical_precise_round(scale);
+    let d: Rectangle<i32, Physical> = drawn.to_physical_precise_round(scale);
+    let (aw, ah) = (f64::from(a.size.w), f64::from(a.size.h));
+    [
+        (f64::from(d.loc.x - a.loc.x) / aw) as f32,
+        (f64::from(d.loc.y - a.loc.y) / ah) as f32,
+        (f64::from(d.size.w) / aw) as f32,
+        (f64::from(d.size.h) / ah) as f32,
+    ]
+}
+
+/// `mat_view_seed`: framebuffer px per element-local logical px, row-major. smithay's
+/// projection is a signed permutation scaled to NDC, so its signs are the framebuffer's axes,
+/// and `gl_FragCoord` grows with NDC on both. `projection` is column-major.
+pub fn seed_basis(projection: &[f32; 9], scale: f64) -> [f32; 4] {
+    let sign = |v: f32| if v.abs() < 1e-12 { 0. } else { v.signum() };
+    let s = scale as f32;
+    [
+        sign(projection[0]) * s,
+        sign(projection[3]) * s,
+        sign(projection[1]) * s,
+        sign(projection[4]) * s,
+    ]
+}
+
 /// Whether a wall with in-plane outward normal `n0`, `h` px from the pivot, faces the camera
 /// under `pose`: D sin|θ| (n₀ · ŝ) > h, with D = κE / w and ŝ = sign(θ) dir.
 pub fn wall_faces_camera(pose: &ViewPose, extent: f64, n0: DVec2, h: f64) -> bool {
@@ -313,6 +356,8 @@ pub fn quad_grow() -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use smithay::utils::Transform;
+
     use super::*;
 
     #[test]
@@ -698,5 +743,75 @@ mod tests {
                 "r.z ≥ 0 at {s} in the slab's footprint"
             );
         }
+    }
+    /// smithay's frame projection for an output of `mode` physical px under `transform`,
+    /// column-major: its glOrtho, then the transform's own matrix, then the GL flip
+    /// (`GlesRenderer::render`).
+    fn smithay_projection(transform: Transform, mode: (f32, f32)) -> [f32; 9] {
+        use glam::Mat3;
+
+        let m = |t: Transform| Mat3::from_cols_array(AsRef::<[f32; 9]>::as_ref(&t.matrix()));
+        let (w, h) = match transform {
+            Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 => {
+                (mode.1, mode.0)
+            }
+            _ => mode,
+        };
+        let ortho = Mat3::from_cols_array(&[2. / w, 0., 0., 0., -2. / h, 0., -1., 1., 1.]);
+        // Flipped180's matrix is smithay's `flip180`.
+        (m(Transform::Flipped180) * m(transform) * ortho).to_cols_array()
+    }
+
+    #[test]
+    fn the_seed_basis_follows_the_projection() {
+        // Column-major, as smithay's `projection()` returns it: Normal, 270° and 180°.
+        let normal = [2. / 1280., 0., 0., 0., 2. / 720., 0., -1., -1., 1.];
+        assert_eq!(seed_basis(&normal, 1.5), [1.5, 0., 0., 1.5]);
+        let turned = [0., -2. / 720., 0., 2. / 1280., 0., 0., -1., 1., 1.];
+        assert_eq!(seed_basis(&turned, 1.), [0., 1., -1., 0.]);
+        let flipped = [-2. / 1280., 0., 0., 0., -2. / 720., 0., 1., 1., 1.];
+        assert_eq!(seed_basis(&flipped, 2.), [-2., 0., 0., -2.]);
+
+        // The literals are smithay's own projections.
+        assert_eq!(smithay_projection(Transform::Normal, (1280., 720.)), normal);
+        assert_eq!(smithay_projection(Transform::_270, (1280., 720.)), turned);
+        assert_eq!(smithay_projection(Transform::_180, (1280., 720.)), flipped);
+
+        // Every transform, 90° and mirrored ones included: the basis is the framebuffer's
+        // derivative along each logical axis. gl_FragCoord is (NDC + 1) / 2 times the
+        // framebuffer's size in physical px, so d(fb)/d(logical) = P · fb / 2 · scale.
+        let mode = (1280f32, 720f32);
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let p = smithay_projection(transform, mode);
+            let scale = 1.25;
+            let s = scale as f32;
+            let want = [
+                p[0] * mode.0 / 2. * s,
+                p[3] * mode.0 / 2. * s,
+                p[1] * mode.1 / 2. * s,
+                p[4] * mode.1 / 2. * s,
+            ];
+            let got = seed_basis(&p, scale);
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() < 1e-6, "{transform:?}: {got:?} vs {want:?}");
+            }
+        }
+        assert_eq!(
+            seed_basis(&smithay_projection(Transform::_90, mode), 1.),
+            [0., -1., 1., 0.]
+        );
+        assert_eq!(
+            seed_basis(&smithay_projection(Transform::Flipped, mode), 1.),
+            [-1., 0., 0., 1.]
+        );
     }
 }
