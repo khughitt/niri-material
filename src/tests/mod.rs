@@ -14,6 +14,7 @@ mod fullscreen;
 mod glass_edge;
 mod layer_shell;
 mod material;
+mod material_pipeline;
 mod noise_layers;
 mod noise_site;
 mod remove_output;

@@ -93,7 +93,7 @@ fn checker(x: u16, y: u16) -> u32 {
     }
 }
 
-fn wallpaper(f: &mut Fixture, id: ClientId) {
+pub(super) fn wallpaper(f: &mut Fixture, id: ClientId) {
     let layer = f
         .client(id)
         .create_layer(None, Layer::Background, "frost-checker");
