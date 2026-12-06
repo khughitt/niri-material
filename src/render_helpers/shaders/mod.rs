@@ -9,7 +9,7 @@ use smithay::backend::renderer::gles::{
 use super::renderer::NiriRenderer;
 use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
-use crate::render_helpers::material::optics::{self, OPTICS};
+use crate::render_helpers::material::optics::{self, FIXED_STAGES, OPTICS};
 
 /// The material fragment shader: the precision line, the shared helpers,
 /// the prelude, each optic's GLSL in `OPTICS` order, then main. A comment
@@ -24,6 +24,10 @@ pub(crate) fn material_source() -> String {
     for entry in OPTICS {
         source.push_str(&format!("\n// ---- optic: {}\n", entry.name));
         source.push_str(entry.glsl);
+    }
+    for stage in FIXED_STAGES {
+        source.push_str(&format!("\n// ---- fixed stage: {}\n", stage.name));
+        source.push_str(stage.glsl);
     }
     source.push_str("\n// ---- main\n");
     source.push_str(include_str!("material/main.frag"));
@@ -90,7 +94,6 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_attenuation_distance", UniformType::_1f),
         UniformName::new("mat_chromatic_aberration", UniformType::_1f),
         UniformName::new("mat_distortion", UniformType::_1f),
-        UniformName::new("mat_distortion_scale", UniformType::_1f),
         UniformName::new("mat_samples", UniformType::_1f),
         UniformName::new("mat_anisotropic_blur", UniformType::_1f),
         UniformName::new("mat_jelly_ripple", UniformType::_1f),
@@ -113,6 +116,7 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_light_ior", UniformType::_1f),
         UniformName::new("mat_bevel_profile", UniformType::_1f),
     ];
+    names.extend(optics::fixed_uniform_names());
     names.extend(optics::uniform_names());
     names
 }
@@ -901,6 +905,28 @@ mod tests {
                 "{optic} reads geometry state outside Frag"
             );
         }
+    }
+
+    fn assert_fixed_stage(name: &str, call: &str) {
+        let source = material_source();
+        let marker = format!("// ---- fixed stage: {name}\n");
+        let body = source
+            .split_once(&marker)
+            .unwrap_or_else(|| panic!("{name} is not registered"))
+            .1
+            .split_once("// ---- ")
+            .unwrap()
+            .0;
+        assert!(strip_comments(body).contains(call), "{name} defines {call}");
+        for view in [false, true] {
+            let calls = hook_calls(&main_body(view), call);
+            assert_eq!(calls.len(), 1, "{name} is called once (view {view})");
+        }
+    }
+
+    #[test]
+    fn material_pipeline_stage_boundaries_distortion() {
+        assert_fixed_stage("distortion", "distortion_normal(");
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal

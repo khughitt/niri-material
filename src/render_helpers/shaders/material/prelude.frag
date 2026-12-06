@@ -40,7 +40,6 @@ uniform vec4 mat_attenuation_color;
 uniform float mat_attenuation_distance;
 uniform float mat_chromatic_aberration;
 uniform float mat_distortion;
-uniform float mat_distortion_scale;
 uniform float mat_samples;
 uniform float mat_anisotropic_blur;
 uniform float mat_jelly_ripple;

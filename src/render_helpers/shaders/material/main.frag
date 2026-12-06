@@ -53,16 +53,7 @@ void main() {
     if (coverage > 0.0) {
         vec3 n = f.structural;
 
-        // Distortion perturbs the normal before the ray is built (drei
-        // computes its distortion normal ahead of the sample loop too).
-        // Position is element-local; continuity across slabs is not
-        // needed since slabs are visually separate.
-        if (mat_distortion > 0.0) {
-            vec3 dp = vec3(f.p, 0.0) * (mat_distortion_scale * 0.01);
-            n = normalize(n + mat_distortion * vec3(
-                snoiseFractal(dp), snoiseFractal(dp.zxy), snoiseFractal(dp.yxz)));
-        }
-
+        n = distortion_normal(n, f);
         if (mat_jelly_activity > 0.0 && mat_jelly_ripple > 0.0) {
             vec3 rp = vec3(f.p, 0.0) * 0.005 + mat_jelly_seed;
             vec3 phase = vec3(mat_jelly_time, -mat_jelly_time, -mat_jelly_time) * 0.5;

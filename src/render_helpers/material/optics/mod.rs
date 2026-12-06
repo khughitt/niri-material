@@ -89,6 +89,47 @@ pub static OPTICS: &[OpticEntry] = &[
     OpticEntry::of::<iridescence::IridescenceOptic>(),
 ];
 
+/// Fixed stages join shader assembly and upload without entering v1 optic metadata.
+pub(crate) struct FixedStage {
+    pub(crate) name: &'static str,
+    pub(crate) glsl: &'static str,
+    uniforms: &'static [FixedUniform],
+}
+
+struct FixedUniform {
+    name: &'static str,
+    value: fn(&ResolvedGlass) -> f32,
+}
+
+pub(crate) static FIXED_STAGES: &[FixedStage] = &[FixedStage {
+    name: "distortion",
+    glsl: include_str!("../../shaders/material/distortion.frag"),
+    uniforms: &[FixedUniform {
+        name: "mat_distortion_scale",
+        value: |g| g.distortion_scale as f32,
+    }],
+}];
+
+pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {
+    FIXED_STAGES.iter().flat_map(|stage| {
+        stage
+            .uniforms
+            .iter()
+            .map(|uniform| UniformName::new(uniform.name, UniformType::_1f))
+    })
+}
+
+pub(crate) fn fixed_uniform_values(
+    glass: &ResolvedGlass,
+) -> impl Iterator<Item = Uniform<'static>> + '_ {
+    FIXED_STAGES.iter().flat_map(move |stage| {
+        stage
+            .uniforms
+            .iter()
+            .map(move |uniform| Uniform::new(uniform.name, (uniform.value)(glass)))
+    })
+}
+
 /// Every optic's uniform names, in `OPTICS` order, for the program.
 pub fn uniform_names() -> Vec<UniformName<'static>> {
     OPTICS
