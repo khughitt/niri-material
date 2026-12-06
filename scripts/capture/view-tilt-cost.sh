@@ -12,17 +12,40 @@
 # Needs OUT (a fresh dir), CAPTURE_TASK and NIRI_MATERIAL_WORK_ROOT in the environment.
 # VIEW_TILT_COST_AB=<baseline niri-tracy> is required; VIEW_TILT_COST_PILOT=1 runs three
 # damage steps per case and two gains.
+# For a resting-only checkpoint comparison, set VIEW_TILT_COST_A to the prebuilt
+# candidate, VIEW_TILT_COST_IPC to a plain niri client and VIEW_TILT_COST_{A,B}_CONFIGS
+# to the native config directories (each with tilt0.kdl and fine.kdl).
 set -eu
 PILOT=${VIEW_TILT_COST_PILOT:-0}
 case "$PILOT" in 0|1) ;; *) echo "VIEW_TILT_COST_PILOT must be 0 or 1" >&2; exit 2 ;; esac
 AB=${VIEW_TILT_COST_AB:-}
 [ -n "$AB" ] && [ -x "$AB" ] || { echo "VIEW_TILT_COST_AB must name an executable" >&2; exit 2; }
+A=${VIEW_TILT_COST_A:-}
+CASES=(tilt0 tilt10 fine)
+if [ -n "$A" ]; then
+    [ -x "$A" ] || { echo "VIEW_TILT_COST_A must name an executable" >&2; exit 2; }
+    IPC=${VIEW_TILT_COST_IPC:?name the plain niri executable used for IPC}
+    [ -x "$IPC" ] || { echo "VIEW_TILT_COST_IPC must name an executable" >&2; exit 2; }
+    A_CONFIGS=${VIEW_TILT_COST_A_CONFIGS:?name the directory with candidate configs}
+    B_CONFIGS=${VIEW_TILT_COST_B_CONFIGS:?name the directory with control configs}
+    CASES=(tilt0 fine)
+    for cfg_dir in "$A_CONFIGS" "$B_CONFIGS"; do
+        for base in "${CASES[@]}"; do
+            [ -f "$cfg_dir/$base.kdl" ] || { echo "Missing $cfg_dir/$base.kdl" >&2; exit 2; }
+        done
+    done
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 source "$HERE/glass-optic-smoke-lib.sh"
 trap cleanup_cost EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-build_binaries
+if [ -n "$A" ]; then
+    NIRI=$IPC
+    NIRI_TRACY=$A
+else
+    build_binaries
+fi
 await_load
 capture_preflight headless
 cp "$AB" "$OUT/niri-tracy-b"
@@ -36,7 +59,7 @@ declare -A GLASS=([tilt0]="$LIVE" [tilt10]="$LIVE" [fine]="$LIVE"$'\nnoise 0.3 t
 declare -A VIEW=([tilt0]='view-tilt 0' [tilt10]=$'view-tilt 10\n        view-distance 6' [fine]='view-tilt 0')
 ORDER=()
 declare -A BIN=() BASE=() SIDE=()
-for base in tilt0 tilt10 fine; do for round in 1 2; do for side in a b; do
+for base in "${CASES[@]}"; do for round in 1 2; do for side in a b; do
     name=$base-$side$round; ORDER+=("$name"); BASE[$name]=$base; SIDE[$name]=$side
     BIN[$name]=$NIRI_TRACY; [ "$side" = a ] || BIN[$name]=$OUT/niri-tracy-b
 done; done; done
@@ -52,7 +75,13 @@ write_cost_config() {   # $1 path, $2 case, $3 side
 }
 for name in "${ORDER[@]}"; do
     cfg=$OUT/$name.kdl
-    write_cost_config "$cfg" "${BASE[$name]}" "${SIDE[$name]}"
+    if [ -n "$A" ]; then
+        native=$A_CONFIGS
+        [ "${SIDE[$name]}" = a ] || native=$B_CONFIGS
+        cp "$native/${BASE[$name]}.kdl" "$cfg"
+    else
+        write_cost_config "$cfg" "${BASE[$name]}" "${SIDE[$name]}"
+    fi
     start_nested "${BIN[$name]}" "$cfg"
     capture_bg "$name"; capture_ready "$name"
     start_wall "$WALL"
@@ -85,13 +114,15 @@ begin, end = markers[0][0], markers[-1][0] + markers[-1][1]
 values = [d for n, t, d in gpu if n == 'MaterialRenderElement::draw' and begin <= t <= end]
 assert len(values) >= steps, f'{name}: {len(values)} material draws for {steps} damages'
 print(f'{name}_MaterialRenderElement::draw_median_ms={statistics.median(values) / 1e6:.6f}')
+print(f'{name}_reload_markers={len(markers)}')
+print(f'{name}_material_draws={len(values)}')
 PYREPORT
 done
-python3 - "$OUT/metrics.txt" <<'PYVERDICT' >> "$OUT/metrics.txt"
+python3 - "$OUT/metrics.txt" "${CASES[@]}" <<'PYVERDICT' >> "$OUT/metrics.txt"
 import sys
 m = dict(line.strip().split('=', 1) for line in open(sys.argv[1]) if '=' in line)
 get = lambda n: float(m[f'{n}_MaterialRenderElement::draw_median_ms'])
-for base in ['tilt0', 'tilt10', 'fine']:
+for base in sys.argv[2:]:
     a1, a2, b1, b2 = (get(f'{base}-{s}') for s in ['a1', 'a2', 'b1', 'b2'])
     b = (b1 + b2) / 2
     a = (a1 + a2) / 2
@@ -105,6 +136,14 @@ for base in ['tilt0', 'tilt10', 'fine']:
     print(f'{base}_bound_ms={bound:.6f}')
     print(f'{base}_verdict={verdict}')
 PYVERDICT
+
+if [ -n "$A" ]; then
+    finish
+    for base in "${CASES[@]}"; do
+        rg -qx "${base}_verdict=PASS" "$OUT/metrics.txt" || fail "$base comparison did not pass"
+    done
+    exit 0
+fi
 
 # The swing case, on a only: two windows, focus gains on the probe every 3 s.
 cfg=$OUT/swing.kdl

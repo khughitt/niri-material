@@ -11,9 +11,8 @@ use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
 use crate::render_helpers::material::optics::{self, FIXED_STAGES, OPTICS};
 
-/// The material fragment shader: the precision line, the shared helpers,
-/// the prelude, each optic's GLSL in `OPTICS` order, then main. A comment
-/// marker per part keeps compile-error line numbers locatable by hand.
+/// The material fragment shader assembles shared helpers, the geometry prelude,
+/// the noise core, registered stages and main. Markers locate compile errors.
 pub(crate) fn material_source() -> String {
     let mut source = String::from("precision highp float;\n// ---- common\n");
     source.push_str(include_str!("material/common.frag"));
@@ -37,8 +36,8 @@ pub(crate) fn material_source() -> String {
 /// The material program's view variant
 /// (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt): the same source
 /// with `MATERIAL_VIEW` defined after the precision line, so the rigid tilt's `#ifdef` blocks
-/// compile in. `material_source()` defines nothing, so the rest program preprocesses to the
-/// base's text; the view variant is bound only while a swing runs.
+/// compile in. The rest program omits those blocks. The view variant is bound only while a
+/// swing runs.
 pub(crate) fn material_view_source() -> String {
     let precision = "precision highp float;\n";
     let source = material_source();
@@ -66,7 +65,7 @@ pub(crate) fn grain_source() -> String {
     source
 }
 
-/// The material program's uniforms: the core list, then every optic's.
+/// The shared and stage-owned uniforms of the material program.
 pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
     let mut names = vec![
         UniformName::new("mat_win_rect", UniformType::_4f),

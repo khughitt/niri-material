@@ -1,9 +1,8 @@
 //! Optics: the self-contained stages of the glass pipeline, renderer side.
 //!
-//! `OPTICS` is the one ordered registry. The shader is assembled from each
-//! entry's `glsl` in this order, the program's uniform list is extended with
-//! each entry's `uniforms`, each frame's uniform values come from `values`,
-//! and the redraw deadline takes the minimum of every `next_change`.
+//! `OPTICS` registers the public v1 optics and their timed uniform values.
+//! `FIXED_STAGES` adds shader source and exclusively owned static uniforms.
+//! The fixed stages have no independent redraw deadlines.
 //! Stages: `docs/materials/render-pipeline.md`.
 
 use std::time::Duration;

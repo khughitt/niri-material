@@ -4,7 +4,7 @@ Type: guide; document types 1. An optic is one stage of the glass pipeline:
 its KDL node, resolved values, uniforms, GLSL, and documentation. This recipe
 uses `noise` as the worked example. Where each stage runs is in
 [render-pipeline.md](render-pipeline.md), what the existing optics compute and
-the specular hook's `Surface` in [glass-optics.md](glass-optics.md), the stage
+the specular hook's `Frag` in [glass-optics.md](glass-optics.md), the stage
 record in [pipeline-schema.md](pipeline-schema.md), and the parameter table in
 [material-config.md](material-config.md).
 
@@ -119,25 +119,24 @@ their older names. Define one function for each hook the optic uses:
 
 | Hook | Signature | Neutral return |
 | --- | --- | --- |
-| `normal` | `vec3 <name>_normal(vec3 n, vec2 p)` | `n` |
-| `behind` | `vec3 <name>_behind(vec3 color, vec2 fragCoord)` | `color` |
-| `within` | `vec3 <name>_within(vec2 p, vec3 n, vec3 att, float innerDist)` | `vec3(0.0)` |
-| `specular` | `vec3 <name>_specular(vec3 specular, Surface s)` | `specular` |
-| `emissive` | `vec3 <name>_emissive(vec2 p, vec3 n, vec3 att, float innerDist)` | `vec3(0.0)` |
-| `post` | `vec3 <name>_post(vec3 color, vec2 fragCoord)` | `color` |
+| `normal` | `vec3 <name>_normal(vec3 n, Frag f)` | `n` |
+| `behind` | `vec3 <name>_behind(vec3 color, Frag f)` | `color` |
+| `within` | `vec3 <name>_within(Frag f)` | `vec3(0.0)` |
+| `specular` | `vec3 <name>_specular(vec3 specular, Frag f)` | `specular` |
+| `emissive` | `vec3 <name>_emissive(Frag f)` | `vec3(0.0)` |
+| `post` | `vec3 <name>_post(vec3 color, Frag f)` | `color` |
 
 `behind` transforms the averaged linear backdrop once, outside the tap loop,
 before attenuation. Saturation and noise encode internally to preserve their
 sRGB formulas and return linear light; neutral returns before conversion.
 `within` adds attenuated interior light at its refracted landing point and
 therefore owns remaining-path attenuation. `emissive` is surface-only light:
-it must return an unattenuated contribution even though its signature carries
-`att`.
+it returns an unattenuated contribution.
 `post` acts on the encoded glass after final encoding and before coverage;
 `noise_post` applies the film-site grain layers there.
 
 `specular` receives the accumulated specular light and the fragment's
-`Surface`, and returns the new total; the fields and the call order are in
+`Frag`, and returns the new total; the fields and the call order are in
 [glass-optics.md](glass-optics.md#specular-hook).
 
 A hyphenated optic name keeps its hyphen in `NAME`, `ORDER` and the KDL node,
@@ -147,8 +146,9 @@ and becomes underscores in file, module, hook and uniform names
 
 The file is concatenated after `common.frag`, which provides `hash12`,
 `fineGrain` and the colour conversions, and `prelude.frag`, which provides
-`snoise`, `snoiseFractal`, `sdRoundedBox`, the slab globals,
-`mat_jelly_seed`, `mat_thickness`, and `mat_ior`. Put the neutral check first. Neutral is an explicit resolved value;
+`snoise`, `snoiseFractal`, `sdRoundedBox`, the `Frag` declaration,
+`mat_jelly_seed`, `mat_thickness`, and `mat_ior`. Stages read the surface
+through `Frag`. Put the neutral check first. Neutral is an explicit resolved value;
 omission may instead inherit a non-neutral global blur value, as `noise` and
 `saturation` do while backdrop blur is effective.
 

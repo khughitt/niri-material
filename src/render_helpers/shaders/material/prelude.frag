@@ -1,6 +1,5 @@
-// Material prelude: core uniforms, shared globals, slab and refraction taps.
-// common.frag precedes it; shaders/mod.rs emits precision first, then each
-// optic in OPTICS order and main.frag. The compile path prepends #version.
+// Material prelude: shared uniforms, slab geometry and the fragment context.
+// The noise core and registered stages follow it in the material program.
 
 const float PI = 3.14159265358979;
 
@@ -71,9 +70,7 @@ uniform vec4 mat_view_quad;
 uniform vec4 mat_view_seed;
 #endif
 
-// Slab geometry published by slabSurface for the focus filament: the outer
-// silhouette and the face (the chamfer's inner edge, jelly included), which
-// the ring beam runs inside.
+// Geometry shared by the slab and view trace while they build Frag.
 vec2 g_center;
 vec2 g_half;
 vec4 g_outer_r;

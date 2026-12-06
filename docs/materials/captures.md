@@ -240,6 +240,15 @@ also holds the retained Tracy 0.13.1 tools). Those sharing
 Weston, niri, the settle-before-launch and renderer calls, and the exit trap.
 The three clip fixtures make their own run directory under the evidence root.
 
+For a resting shader checkpoint comparison, run `view-tilt-cost.sh` with
+`VIEW_TILT_COST_A` and `VIEW_TILT_COST_AB` pointing at the prebuilt candidate
+and control Tracy binaries, and `VIEW_TILT_COST_IPC` pointing at a plain niri
+executable. Supply each revision's native `tilt0.kdl` and `fine.kdl` through
+`VIEW_TILT_COST_A_CONFIGS` and `VIEW_TILT_COST_B_CONFIGS`. The script
+interleaves two runs per side and case. Its report records reload markers,
+draw counts, median milliseconds per draw and the verdict. Run the pilot
+and completed comparisons through the headless lane's quiet TTY queue.
+
 | Lane | Harnesses in `scripts/capture/` |
 | --- | --- |
 | `pixels` | `glass-edge-sheet.sh`, `glass-noise-layers-smoke.sh` |

@@ -22,6 +22,29 @@ LAUNCH_CALL = re.compile(r'capture_meta (settle|begin)\b|settle_before_launch\b'
 VERIFY_CALL = re.compile(r'capture_meta renderer\b|verify_renderer\b')
 
 
+class ViewTiltCostInputsTest(unittest.TestCase):
+    def test_prebuilt_comparison_requires_both_native_configs_before_preflight(self):
+        script = Path(__file__).resolve().parents[2] / 'scripts/capture/view-tilt-cost.sh'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate, control = root / 'candidate', root / 'control'
+            candidate.mkdir()
+            control.mkdir()
+            for config in (candidate / 'tilt0.kdl', candidate / 'fine.kdl', control / 'tilt0.kdl'):
+                config.touch()
+            env = process_env(root)
+            env.update(
+                VIEW_TILT_COST_A='/bin/true',
+                VIEW_TILT_COST_AB='/bin/true',
+                VIEW_TILT_COST_IPC='/bin/true',
+                VIEW_TILT_COST_A_CONFIGS=str(candidate),
+                VIEW_TILT_COST_B_CONFIGS=str(control),
+            )
+            result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(f'Missing {control / "fine.kdl"}', result.stderr)
+
+
 class TraceCoverageTest(unittest.TestCase):
     def count(self, rows):
         lib = (Path(__file__).resolve().parents[2] /

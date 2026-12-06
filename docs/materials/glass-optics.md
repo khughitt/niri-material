@@ -126,7 +126,7 @@ the face) times the sum of two terms:
   slab's tint and fades into dark glass even when `ior` is low (`f0 = 1.5 %` at
   `ior` 1.28).
 
-The Fresnel glint in `main.frag` (`F * (0.15 + 0.85 * facing)`) stays on raw
+The Fresnel glint in `glint.frag` (`F * (0.15 + 0.85 * facing)`) stays on raw
 Schlick so default glass (`reflection 0`) is unchanged and dark glass never
 gains an untinted white ramp across the bevel. Neutral at 0.
 `reflection_weight` in `bevel.rs` mirrors the profile, and
@@ -149,13 +149,13 @@ slope matches `H` (`R / bevel = 0.414`). It is not multiplied by `F`.
 
 ## Specular hook
 
-A specular optic defines `vec3 <name>_specular(vec3 specular, Surface s)`.
+A specular optic defines `vec3 <name>_specular(vec3 specular, Frag f)`.
 It receives the specular light accumulated so far (the glint, then each
 earlier specular optic's result) and returns the new total, so the site is a
 sequence: `reflection` and `edge-highlight` add to it, and `iridescence` hues
 everything before it. `main.frag` calls the hooks in `OPTICS` order, then
-mixes in the signal accent. `Surface` (declared in `prelude.frag`) is the
-fragment's surface:
+calls `accent_mix_specular`. `Frag` (declared in `prelude.frag`) carries
+the geometry and optical inputs. The specular stages use these fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -251,7 +251,7 @@ scales and that the lattice does not show.
 
 The ring's light lands through the light-path index
 `1 + (ior - 1) * light-ior`, a fifth of `thickness` into the slab, along the
-perturbed normal (`lightShift`). `main.frag` caps the length of that shared
+perturbed normal (`lightShift`). `ring.frag` caps the length of that shared
 shift at half `ring-gap` before `filamentBand` evaluates the band. A chamfer
 pixel then lands short of the core, so the chamfer shows the band's flank and
 halo and never a second copy of the core. The per-channel aberration offsets
