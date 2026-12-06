@@ -60,11 +60,11 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
-| `.githooks/post-checkout` | C | A | +3/-0 |
-| `.githooks/post-commit` | C | A | +3/-0 |
-| `.githooks/post-merge` | C | A | +3/-0 |
-| `.githooks/pre-commit` | C | A | +34/-0 |
-| `.githooks/pre-push` | C | A | +91/-0 |
+| `.githooks/post-checkout` | C | A | - |
+| `.githooks/post-commit` | C | A | - |
+| `.githooks/post-merge` | C | A | - |
+| `.githooks/pre-commit` | C | A | - |
+| `.githooks/pre-push` | C | A | - |
 | `.github/FUNDING.yml` | B | D | +0/-1 |
 | `.github/ISSUE_TEMPLATE/bug_report.md` | B | M | +2/-0 |
 | `.github/ISSUE_TEMPLATE/config.yml` | B | M | +6/-9 |
@@ -72,14 +72,14 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `.github/workflows/ci.yml` | B | M | +78/-5 |
 | `.github/workflows/release.yml` | B | D | +0/-66 |
 | `.gitignore` | B | M | +3/-1 |
-| `AGENTS.md` | C | A | +118/-0 |
+| `AGENTS.md` | C | A | - |
 | `Cargo.lock` | B | M | +2/-0 |
 | `Cargo.toml` | B | M | +4/-0 |
 | `README.md` | B | M | +37/-0 |
 | `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +55/-0 |
 | `docs/wiki/IPC.md` | B | M | +71/-0 |
 | `docs/wiki/Nvidia.md` | B | M | +7/-31 |
-| `justfile` | C | A | +151/-0 |
+| `justfile` | C | A | - |
 | `niri-config/Cargo.toml` | B | M | +2/-0 |
 | `niri-config/src/animations.rs` | B | M | +35/-0 |
 | `niri-config/src/layer_rule.rs` | B | M | +70/-1 |
@@ -92,16 +92,16 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `niri-visual-tests/src/cases/tile.rs` | B | M | +12/-8 |
 | `niri-visual-tests/src/cases/window.rs` | B | M | +1/-0 |
 | `niri-visual-tests/src/test_window.rs` | B | M | +23/-1 |
-| `packaging/arch/.gitignore` | C | A | +6/-0 |
-| `packaging/arch/PKGBUILD` | C | A | +96/-0 |
-| `scripts/gates/__init__.py` | C | A | +3/-0 |
-| `scripts/gates/package-pin` | C | A | +113/-0 |
-| `scripts/gates/target-dir-check` | C | A | +144/-0 |
-| `scripts/gates/test-affected` | C | A | +135/-0 |
-| `scripts/gates/upstream-report` | C | A | +740/-0 |
-| `scripts/testing/__init__.py` | C | A | +3/-0 |
-| `scripts/testing/hermetic_git.py` | C | A | +17/-0 |
-| `scripts/testing/tooling_tests.py` | C | A | +559/-0 |
+| `packaging/arch/.gitignore` | C | A | - |
+| `packaging/arch/PKGBUILD` | C | A | - |
+| `scripts/gates/__init__.py` | C | A | - |
+| `scripts/gates/package-pin` | C | A | - |
+| `scripts/gates/target-dir-check` | C | A | - |
+| `scripts/gates/test-affected` | C | A | - |
+| `scripts/gates/upstream-report` | C | A | - |
+| `scripts/testing/__init__.py` | C | A | - |
+| `scripts/testing/hermetic_git.py` | C | A | - |
+| `scripts/testing/tooling_tests.py` | C | A | - |
 | `src/animation/clock.rs` | B | M | +95/-0 |
 | `src/backend/tty.rs` | B | M | +1/-0 |
 | `src/backend/winit.rs` | B | M | +1/-0 |
@@ -136,13 +136,13 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/tests/mod.rs` | B | M | +13/-0 |
 | `src/window/mapped.rs` | B | M | +58/-0 |
 | `src/window/mod.rs` | B | M | +36/-2 |
-| `tools/README.md` | C | A | +31/-0 |
-| `tools/code-organization.md` | C | A | +97/-0 |
-| `tools/ops-check` | C | A | +882/-0 |
-| `tools/ops-docs` | C | A | +1291/-0 |
-| `tools/tt` | C | A | +2161/-0 |
+| `tools/README.md` | C | A | - |
+| `tools/code-organization.md` | C | A | - |
+| `tools/ops-check` | C | A | - |
+| `tools/ops-docs` | C | A | - |
+| `tools/tt` | C | A | - |
 
-Class A paths are counted, not listed: fork-only additions with no upstream counterpart, including capture scripts and tooling tests. Class C lists distributed tools and gate/testing infrastructure. Because class A is counted, editing an existing class-A file's contents can never make this block stale; only adding or removing one can. Task records under `tasks/` are not counted.
+Class A paths are counted, not listed: fork-only additions with no upstream counterpart, including capture scripts and tooling tests. Class C lists distributed tools and gate/testing infrastructure without line counts, because it is fork-only too. Editing an existing class A or class C file's contents can never make this block stale; only adding or removing one can. Task records under `tasks/` are not counted.
 <!-- END GENERATED: local -->
 
 ## Upstream drift
