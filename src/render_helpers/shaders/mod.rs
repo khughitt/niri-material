@@ -88,7 +88,6 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_bg_prefilter_mix", UniformType::_1f),
         UniformName::new("mat_backdrop_prefilter_mix", UniformType::_1f),
         UniformName::new("mat_ior", UniformType::_1f),
-        UniformName::new("mat_scatter", UniformType::_1f),
         UniformName::new("mat_thickness", UniformType::_1f),
         UniformName::new("mat_attenuation_color", UniformType::_4f),
         UniformName::new("mat_attenuation_distance", UniformType::_1f),
@@ -640,15 +639,15 @@ mod tests {
         assert!(main.contains("specular = reflection_specular(specular, f);"));
         assert!(main.contains("specular = edge_highlight_specular(specular, f);"));
         assert!(main.contains("specular = iridescence_specular(specular, f);"));
-        assert!(main.contains("spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - f.across);"));
+        assert!(include_str!("material/ring.frag").contains("spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - f.across);"));
         assert!(!main.contains("innerDist / slabChamfer"));
-        let within = main.find("vec3 within = vec3(0.0);").unwrap();
+        let within = main.find("vec3 within = ring_light(f);").unwrap();
         let specular = main.find("vec3 specular =").unwrap();
         assert!(averaged < saturation && saturation < noise && noise < attenuation);
         assert!(attenuation < within && within < specular);
-        assert!(main.contains("float depth = mat_thickness * 0.2;"));
-        assert!(!main.contains("float mask"));
-        assert!(!main.contains("* mask"));
+        assert!(include_str!("material/ring.frag").contains("float depth = mat_thickness * 0.2;"));
+        assert!(!include_str!("material/ring.frag").contains("float mask"));
+        assert!(!include_str!("material/ring.frag").contains("* mask"));
         assert!(!main.contains("aurora_emissive"));
         assert!(!main.contains("saturation_post("));
         let encode = main.find("vec3 glassColor = linearToSrgb(").unwrap();
@@ -941,6 +940,11 @@ mod tests {
     #[test]
     fn material_pipeline_stage_boundaries_tint() {
         assert_fixed_stage("tint", "tint_colour(");
+    }
+
+    #[test]
+    fn material_pipeline_stage_boundaries_ring() {
+        assert_fixed_stage("ring", "ring_light(");
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal

@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn the_shader_names_the_same_constants() {
-        let frag = include_str!("../shaders/material/main.frag");
+        let frag = include_str!("../shaders/material/ring.frag");
         for (name, value) in [
             ("BEAM_HEAD_SIGMA", format!("{:.1}", BEAM_HEAD_SIGMA)),
             ("BEAM_TAIL_START", format!("{:.1}", BEAM_TAIL_START)),
@@ -739,7 +739,7 @@ mod tests {
             ("BEAM_BASE", format!("{:.1}", BEAM_BASE)),
         ] {
             let line = format!("const float {name} = {value};");
-            assert!(frag.contains(&line), "main.frag lacks `{line}`");
+            assert!(frag.contains(&line), "ring.frag lacks `{line}`");
         }
     }
 

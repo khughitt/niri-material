@@ -478,7 +478,6 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_bg_prefilter_mix", bg_texture.mix),
             Uniform::new("mat_backdrop_prefilter_mix", backdrop_texture.mix),
             Uniform::new("mat_ior", g.ior as f32),
-            Uniform::new("mat_scatter", scatter(g.roughness, g.ior)),
             Uniform::new("mat_thickness", g.thickness as f32),
             Uniform::new("mat_attenuation_color", self.glass_signal.attenuation_color),
             Uniform::new("mat_attenuation_distance", g.attenuation_distance as f32),

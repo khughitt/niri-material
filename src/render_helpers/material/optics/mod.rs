@@ -128,6 +128,14 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
         glsl: include_str!("../../shaders/material/tint.frag"),
         uniforms: &[],
     },
+    FixedStage {
+        name: "ring",
+        glsl: include_str!("../../shaders/material/ring.frag"),
+        uniforms: &[FixedUniform {
+            name: "mat_scatter",
+            value: |g| super::scatter(g.roughness, g.ior),
+        }],
+    },
 ];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {
