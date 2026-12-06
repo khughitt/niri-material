@@ -56,7 +56,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-247 paths differ: 59 class B (seam), 166 class A (fork-only), 22 class C (scaffolding).
+248 paths differ: 59 class B (seam), 167 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/render_helpers/effect_buffer.rs` | B | M | +636/-15 |
 | `src/render_helpers/mod.rs` | B | M | +39/-0 |
 | `src/render_helpers/resize.rs` | B | M | +6/-1 |
-| `src/render_helpers/shaders/mod.rs` | B | M | +729/-1 |
+| `src/render_helpers/shaders/mod.rs` | B | M | +734/-1 |
 | `src/screencasting/mod.rs` | B | M | +1/-0 |
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |

@@ -957,6 +957,11 @@ mod tests {
         assert_fixed_stage("accent-mix", "accent_mix_specular(");
     }
 
+    #[test]
+    fn material_pipeline_stage_boundaries_sweeps() {
+        assert_fixed_stage("sweeps", "sweeps_light(");
+    }
+
     /// Uniform names that are not parameters: slab geometry, jelly and signal
     /// state, textures, and the window's seed.
     const NON_PARAMETER_UNIFORMS: &[&str] = &[
