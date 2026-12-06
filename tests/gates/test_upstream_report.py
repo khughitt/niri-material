@@ -530,6 +530,36 @@ class Stage(Fixture):
         with unittest.mock.patch.dict(os.environ, {"GIT_INDEX_FILE": temporary}):
             self.assertEqual(report.stage(self.root, record), ([], False), "fresh: no refusal")
 
+    def test_class_c_content_edit_keeps_the_report_fresh_through_a_pathspec_commit(self):
+        """A vendored-tool update edits an existing class C file. Class C is fork-only,
+        so its line counts are not listed and the edit cannot stale the report."""
+        self.stage_document()
+        self.write("tools/tt", "#!/bin/sh\necho one\n")
+        self.git("add", "tools/tt")
+        record = report.resolve_baseline(self.root, report.load_baseline(self.root))
+        report.stage(self.root, record)
+        self.write("tools/tt", "#!/bin/sh\necho one\necho two\necho three\n")
+        self.git("add", "tools/tt")
+        self.assertEqual(report.check(self.root, record), [])
+        temporary = str(self.root / ".git" / "next-index-1234.lock")
+        shutil.copy(self.root / ".git" / "index", temporary)
+        with unittest.mock.patch.dict(os.environ, {"GIT_INDEX_FILE": temporary}):
+            self.assertEqual(report.stage(self.root, record), ([], False))
+
+    def test_class_c_rows_carry_no_line_counts_and_class_b_rows_keep_theirs(self):
+        self.stage_document()
+        self.write("tools/tt", "#!/bin/sh\necho one\n")
+        self.git("add", "tools/tt")
+        record = report.resolve_baseline(self.root, report.load_baseline(self.root))
+        report.stage(self.root, record)
+        staged = self.staged_report()
+        class_c = [l for l in staged.splitlines() if l.startswith("| `tools/tt`")]
+        class_b = [l for l in staged.splitlines() if l.startswith("| `src/lib.rs`")]
+        self.assertEqual(len(class_c), 1)
+        self.assertNotIn("+1/-0", class_c[0])
+        self.assertNotRegex(class_c[0], r"\+\d+/-\d+")
+        self.assertIn("+1/-1", class_b[0])
+
     def test_unstaged_source_change_stays_out_of_the_staged_report(self):
         self.stage_document()
         record = report.resolve_baseline(self.root, report.load_baseline(self.root))

@@ -194,18 +194,20 @@ def render_local(record, rows):
         if kind == "A":
             continue
         renamed = f" (was `{row.previous}`)" if row.previous else ""
+        # Class C is fork-only, so its line counts say nothing about upstream
+        # divergence; listing them would stale the block on every content edit.
+        counts = f"+{row.added}/-{row.removed}" if kind == "B" else "-"
         lines.append(
-            f"| `{row.path}`{renamed} | {kind} | {row.status} "
-            f"| +{row.added}/-{row.removed} |"
+            f"| `{row.path}`{renamed} | {kind} | {row.status} | {counts} |"
         )
     lines.append("")
     lines.append(
         "Class A paths are counted, not listed: fork-only additions with no "
         "upstream counterpart, including capture scripts and tooling tests. Class C "
-        "lists distributed tools and gate/testing infrastructure. Because class A "
-        "is counted, editing an "
-        "existing class-A file's contents can never make this block stale; only "
-        "adding or removing one can. Task records under `tasks/` are not counted."
+        "lists distributed tools and gate/testing infrastructure without line "
+        "counts, because it is fork-only too. Editing an existing class A or "
+        "class C file's contents can never make this block stale; only adding or "
+        "removing one can. Task records under `tasks/` are not counted."
     )
     return "\n".join(lines)
 
