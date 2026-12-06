@@ -54,15 +54,7 @@ void main() {
         vec3 n = f.structural;
 
         n = distortion_normal(n, f);
-        if (mat_jelly_activity > 0.0 && mat_jelly_ripple > 0.0) {
-            vec3 rp = vec3(f.p, 0.0) * 0.005 + mat_jelly_seed;
-            vec3 phase = vec3(mat_jelly_time, -mat_jelly_time, -mat_jelly_time) * 0.5;
-            vec3 ripple = vec3(
-                snoiseJelly(rp + phase),
-                snoiseJelly(rp.zxy + phase),
-                0.0);
-            n = normalize(n + mat_jelly_activity * mat_jelly_ripple * ripple);
-        }
+        n = ripple_normal(n, f);
 #ifdef MATERIAL_VIEW
 
         // The wall takes its normal as both normals:

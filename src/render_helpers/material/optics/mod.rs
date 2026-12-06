@@ -101,14 +101,21 @@ struct FixedUniform {
     value: fn(&ResolvedGlass) -> f32,
 }
 
-pub(crate) static FIXED_STAGES: &[FixedStage] = &[FixedStage {
-    name: "distortion",
-    glsl: include_str!("../../shaders/material/distortion.frag"),
-    uniforms: &[FixedUniform {
-        name: "mat_distortion_scale",
-        value: |g| g.distortion_scale as f32,
-    }],
-}];
+pub(crate) static FIXED_STAGES: &[FixedStage] = &[
+    FixedStage {
+        name: "distortion",
+        glsl: include_str!("../../shaders/material/distortion.frag"),
+        uniforms: &[FixedUniform {
+            name: "mat_distortion_scale",
+            value: |g| g.distortion_scale as f32,
+        }],
+    },
+    FixedStage {
+        name: "ripple",
+        glsl: include_str!("../../shaders/material/ripple.frag"),
+        uniforms: &[],
+    },
+];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {
     FIXED_STAGES.iter().flat_map(|stage| {
