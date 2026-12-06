@@ -29,7 +29,8 @@ fn active_scene() -> Scene {
         &[
             "saturation 0.4",
             "iridescence 0.6",
-            "aurora 0.6",
+            // The optic timeline starts at process time, independently of the frame clock.
+            "aurora 0.6 { drift-hz 0; }",
             "distortion 0.8 scale=1",
             "anisotropic-blur 0.6",
             "jelly-ripple 0.4",
@@ -111,6 +112,10 @@ fn material_pipeline_identity() {
 
     let active_scene = active_scene();
     let rest_active = render_active(&active_scene, None, false);
+    assert!(
+        rest_active == render_active(&active_scene, None, false),
+        "the active control must repeat on a fresh compositor"
+    );
     save("active-rest", &rest_active);
     let tilt = ViewPose {
         theta: 10_f64.to_radians(),
