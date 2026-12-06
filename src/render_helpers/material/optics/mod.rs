@@ -141,6 +141,11 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
         glsl: include_str!("../../shaders/material/glint.frag"),
         uniforms: &[],
     },
+    FixedStage {
+        name: "accent-mix",
+        glsl: include_str!("../../shaders/material/accent_mix.frag"),
+        uniforms: &[],
+    },
 ];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {

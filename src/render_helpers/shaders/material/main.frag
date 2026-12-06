@@ -82,9 +82,7 @@ void main() {
         specular = reflection_specular(specular, f);
         specular = edge_highlight_specular(specular, f);
         specular = iridescence_specular(specular, f);
-        if (mat_sig_accent.w > 0.0 && mat_sig_light.z > 0.0)
-            specular = mix(specular, specular * mat_sig_accent.rgb * 2.0,
-                           mat_sig_light.z * mat_sig_accent.w);
+        specular = accent_mix_specular(specular, f);
 
         vec3 emissive = vec3(0.0);
 
