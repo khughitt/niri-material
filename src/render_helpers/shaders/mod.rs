@@ -947,6 +947,11 @@ mod tests {
         assert_fixed_stage("ring", "ring_light(");
     }
 
+    #[test]
+    fn material_pipeline_stage_boundaries_glint() {
+        assert_fixed_stage("glint", "glint_light(");
+    }
+
     /// Uniform names that are not parameters: slab geometry, jelly and signal
     /// state, textures, and the window's seed.
     const NON_PARAMETER_UNIFORMS: &[&str] = &[

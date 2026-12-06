@@ -494,11 +494,12 @@ mod tests {
     #[test]
     fn the_shader_names_the_face_constants() {
         let main = include_str!("shaders/material/main.frag");
+        let glint = include_str!("shaders/material/glint.frag");
         let prelude = include_str!("shaders/material/prelude.frag");
         // The constants are tied to the shader text, not to a literal.
         assert!(
-            main.contains(&format!("f.fresnel * ({SPECULAR_FLOOR} + 0.85 * facing)")),
-            "SPECULAR_FLOOR {SPECULAR_FLOOR} differs from main.frag"
+            glint.contains(&format!("f.fresnel * ({SPECULAR_FLOOR} + 0.85 * facing)")),
+            "SPECULAR_FLOOR {SPECULAR_FLOOR} differs from glint.frag"
         );
         assert!(
             prelude.contains(&format!(
@@ -507,7 +508,7 @@ mod tests {
             "COEFF_FLOOR {COEFF_FLOOR} differs from prelude.frag"
         );
         for line in [
-            "vec3 specular = vec3(f.fresnel * (0.15 + 0.85 * facing));",
+            "vec3 specular = glint_light(f);",
             "vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);",
         ] {
             assert!(main.contains(line), "main.frag lacks `{line}`");

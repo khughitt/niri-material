@@ -136,6 +136,11 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
             value: |g| super::scatter(g.roughness, g.ior),
         }],
     },
+    FixedStage {
+        name: "glint",
+        glsl: include_str!("../../shaders/material/glint.frag"),
+        uniforms: &[],
+    },
 ];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {

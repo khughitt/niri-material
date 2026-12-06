@@ -77,16 +77,7 @@ void main() {
         // Within hooks, in OPTICS order (render-pipeline.md within stage).
         within += aurora_within(f);
 
-        // Fresnel edge glint, on the Schlick term computed with the
-        // attenuation. Replaces the legacy
-        // environment-probe specular on the chamfer; additive to the
-        // slab terms. The strength constants are art-directed against the
-        // legacy look and validated visually, not physically derived.
-        float facing = 0.0;
-        if (length(f.structural.xy) > 0.001)
-            facing = max(dot(normalize(f.structural.xy),
-                             normalize(mat_sig_light.xy)), 0.0);
-        vec3 specular = vec3(f.fresnel * (0.15 + 0.85 * facing));
+        vec3 specular = glint_light(f);
         // Specular hooks, in OPTICS order (render-pipeline.md stage 6).
         specular = reflection_specular(specular, f);
         specular = edge_highlight_specular(specular, f);
