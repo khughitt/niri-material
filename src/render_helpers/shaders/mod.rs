@@ -629,7 +629,7 @@ mod tests {
         let noise = main.find("sampled = noise_behind(").unwrap();
         let context = main.find("Frag f = buildFrag(").unwrap();
         let attenuation = main
-            .find("vec3 transmitted = sampled * f.att * (1.0 - f.fresnel);")
+            .find("vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);")
             .unwrap();
         assert!(context < averaged);
         assert!(material_uniform_names()
@@ -936,6 +936,11 @@ mod tests {
     #[test]
     fn material_pipeline_stage_boundaries_backdrop_taps() {
         assert_fixed_stage("backdrop-taps", "backdrop_taps_sample(");
+    }
+
+    #[test]
+    fn material_pipeline_stage_boundaries_tint() {
+        assert_fixed_stage("tint", "tint_colour(");
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal

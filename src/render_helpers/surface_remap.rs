@@ -508,7 +508,7 @@ mod tests {
         );
         for line in [
             "vec3 specular = vec3(f.fresnel * (0.15 + 0.85 * facing));",
-            "vec3 transmitted = sampled * f.att * (1.0 - f.fresnel);",
+            "vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);",
         ] {
             assert!(main.contains(line), "main.frag lacks `{line}`");
         }

@@ -123,6 +123,11 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
             value: |g| g.anisotropic_blur as f32,
         }],
     },
+    FixedStage {
+        name: "tint",
+        glsl: include_str!("../../shaders/material/tint.frag"),
+        uniforms: &[],
+    },
 ];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {

@@ -71,7 +71,7 @@ void main() {
         sampled = saturation_behind(sampled, f);
         sampled = noise_behind(sampled, f);
 
-        vec3 transmitted = sampled * f.att * (1.0 - f.fresnel);
+        vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);
 
         // Ring beam constants: ring.rs holds the same values under the same
         // names, and a test there checks these lines.
