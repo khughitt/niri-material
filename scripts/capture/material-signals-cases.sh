@@ -14,8 +14,9 @@
 #   matrix  all 28 named redraw-count cases in dependency order
 #
 # Optional:
-#   CASES="<space/newline-separated case names>" narrows the selected cases;
-#   prerequisites of dependent cases must appear earlier in CASES.
+#   CASES="<space/newline-separated case names>" narrows the mode's cases: each
+#   must belong to the mode's set, and prerequisites of dependent cases must
+#   appear earlier in CASES.
 #
 # Env: OUT (fresh artifact dir), NIRI_MATERIAL_WORK_ROOT (evidence root holding
 # the retained Tracy 0.13.1 tools), CAPTURE_TASK (task id authorizing the run).
@@ -92,6 +93,7 @@ select_cases() {
             exit 1
             ;;
     esac
+    local mode_set=" ${SELECTED_CASES[*]} "
     if [ -n "${CASES+x}" ]; then
         local raw=()
         IFS=$' \t\r\n' read -r -d '' -a raw <<< "${CASES}"$'\0' || true
@@ -101,6 +103,10 @@ select_cases() {
     local seen=" " c req
     for c in "${SELECTED_CASES[@]}"; do
         is_known_case "$c" || { echo "FAIL: unknown case $c" >&2; exit 1; }
+        case $mode_set in
+            *" $c "*) ;;
+            *) echo "FAIL: case $c is not in the $mode set; CASES narrows the mode" >&2; exit 1 ;;
+        esac
         case $seen in
             *" $c "*) echo "FAIL: duplicate case $c" >&2; exit 1 ;;
         esac
@@ -392,13 +398,18 @@ impulse_none_case() {   # $1 name, $2 cfg, $3 setup
 
 toggle_control_case() {   # $1 name, $2 cfg
     run_case "$1" "$2" setup_other_focused during_focus_toggles
+    # count_steady runs in a command substitution, where errexit is off: a failed
+    # heartbeat check leaves no count rather than stopping the script.
     STEADY_N=$(count_steady "$1")
+    is_number "$STEADY_N" || fail "$1: no redraw count (see the heartbeat check above)"
 }
 
 focus_toggle_case() {   # $1 name, $2 cfg, $3 control total
+    is_number "$3" || fail "$1: control count is not numeric: '$3'"
     run_case "$1" "$2" setup_other_focused during_focus_toggles
     local total after quiet_tail bound
     total=$(count_steady "$1")
+    is_number "$total" || fail "$1: no redraw count (see the heartbeat check above)"
     quiet_tail=$(awk -v s="$TOGGLE_SPAN" 'BEGIN { printf "%.1f", 18 - s }')
     awk -v t="$quiet_tail" 'BEGIN { exit !(t >= 2) }' \
         || fail "$1: toggles took $TOGGLE_SPAN s, leaving only $quiet_tail s of quiet tail to measure"

@@ -1587,7 +1587,7 @@ fn ipc_signal_event_stream_ordering_rejections_and_slot_bound() {
         "slot-bound rejection must leave folded signal byte-identical"
     );
 
-    // 8. Ordered event assertions matching material-signals-smoke.sh::mode_ipc.
+    // 8. Ordered event assertions (formerly the retired material-signals-smoke.sh ipc mode).
     let signal_events: Vec<&Option<niri_ipc::Signal>> = recorded_events
         .iter()
         .filter_map(|e| match e {

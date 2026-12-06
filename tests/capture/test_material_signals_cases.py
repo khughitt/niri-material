@@ -145,10 +145,11 @@ class MaterialSignalsCasesTest(unittest.TestCase):
                 (['pilot'], {'CASES': 'focus-none-toggle'}, 'FAIL: case focus-none-toggle requires prerequisite toggle-control earlier in CASES'),
                 (['pilot'], {'CASES': 'focus-none-toggle toggle-control'}, 'FAIL: case focus-none-toggle requires prerequisite toggle-control earlier in CASES'),
                 (['pilot'], {'CASES': 'idle-resume'}, 'FAIL: case idle-resume requires prerequisite demand-pulse earlier in CASES'),
-                (['pilot'], {'CASES': 'reduced-flash'}, 'FAIL: case reduced-flash requires prerequisite demand-pulse earlier in CASES'),
-                (['pilot'], {'CASES': 'slowdown'}, 'FAIL: case slowdown requires prerequisite demand-pulse earlier in CASES'),
-                (['pilot'], {'CASES': 'ten-breathe'}, 'FAIL: case ten-breathe requires prerequisite demand-breathe earlier in CASES'),
-                (['pilot'], {'CASES': 'ten-flash'}, 'FAIL: case ten-flash requires prerequisite demand-flash earlier in CASES'),
+                (['matrix'], {'CASES': 'reduced-flash'}, 'FAIL: case reduced-flash requires prerequisite demand-pulse earlier in CASES'),
+                (['matrix'], {'CASES': 'slowdown'}, 'FAIL: case slowdown requires prerequisite demand-pulse earlier in CASES'),
+                (['matrix'], {'CASES': 'ten-breathe'}, 'FAIL: case ten-breathe requires prerequisite demand-breathe earlier in CASES'),
+                (['matrix'], {'CASES': 'ten-flash'}, 'FAIL: case ten-flash requires prerequisite demand-flash earlier in CASES'),
+                (['pilot'], {'CASES': 'demand-pulse slowdown'}, 'FAIL: case slowdown is not in the pilot set; CASES narrows the mode'),
             ]
             for args, extra, expected in bad_runs:
                 with self.subTest(args=args, extra=extra):
@@ -247,6 +248,7 @@ class MaterialSignalsCasesTest(unittest.TestCase):
                 'burst_in_steady',
                 'count_steady',
                 'impulse_none_case',
+                'toggle_control_case',
                 'focus_toggle_case',
                 'beam_run_case',
                 'idle_case',
@@ -307,6 +309,7 @@ class MaterialSignalsCasesTest(unittest.TestCase):
             'beam_run_case stalled "$OUT/beam.kdl" 3',
             'done_pulse_case stalled "$OUT/base.kdl"',
             'idle_case stalled "$OUT/idle-5s.kdl" true 540',
+            'toggle_control_case stalled "$OUT/no-material.kdl"',
         ):
             with self.subTest(stalled=case_cmd), tempfile.TemporaryDirectory() as out:
                 src = Path(out) / 'src.csv'
@@ -323,6 +326,17 @@ class MaterialSignalsCasesTest(unittest.TestCase):
                 result = self.run_bash(script, out)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('incomplete or stalled final 20 s trace', result.stderr)
+
+        # 2b. A missing control count fails focus_toggle_case instead of shrinking its bound.
+        with tempfile.TemporaryDirectory() as out:
+            o = Path(out)
+            end_ns = 36 * 10**9
+            tog_redraws = [('Niri::redraw', end_ns - 17_500_000_000 + i * 200_000_000) for i in range(4)]
+            write_trace_csv(o / 'focus-none-toggle.csv', heartbeat_rows() + tog_redraws)
+            script = harness + 'TOGGLE_SPAN=4.0\nfocus_toggle_case focus-none-toggle "$OUT/focus-none.kdl" ""\n'
+            result = self.run_bash(script, out)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('FAIL: focus-none-toggle: control count is not numeric', result.stderr)
 
         # 3. Negative controls for assertion bounds.
         with tempfile.TemporaryDirectory() as out:

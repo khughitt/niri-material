@@ -8,7 +8,7 @@
 # and GPU cost come from Tracy: the `profile-with-tracy` build is captured
 # for 30 s, `Niri::redraw` zones are counted in the final 20 s, and the
 # `MaterialRenderElement::draw` GPU zone's median between 20 s and 28 s is
-# the frame cost, following material-signals-smoke.sh.
+# the frame cost, following the retired material-signals-smoke.sh gpu mode.
 #
 # Env: OUT (artifact dir), NIRI_MATERIAL_WORK_ROOT (holds the retained Tracy
 # 0.13.1 tools under material-roughness-b220152d/tools).
