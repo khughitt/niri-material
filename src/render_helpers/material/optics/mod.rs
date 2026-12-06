@@ -115,6 +115,14 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
         glsl: include_str!("../../shaders/material/ripple.frag"),
         uniforms: &[],
     },
+    FixedStage {
+        name: "backdrop-taps",
+        glsl: include_str!("../../shaders/material/backdrop_taps.frag"),
+        uniforms: &[FixedUniform {
+            name: "mat_anisotropic_blur",
+            value: |g| g.anisotropic_blur as f32,
+        }],
+    },
 ];
 
 pub(crate) fn fixed_uniform_names() -> impl Iterator<Item = UniformName<'static>> {

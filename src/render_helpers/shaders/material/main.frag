@@ -65,35 +65,7 @@ void main() {
 
         f.perturbed = n;
 
-        // Neutral effects make every tap identical: skip the loop and
-        // jitter entirely. Config validation keeps both non-negative, so
-        // exact zero agrees with the gates.
-        vec3 sampled;
-        if (mat_anisotropic_blur == 0.0 && mat_chromatic_aberration == 0.0) {
-            sampled = tap(f, mat_ior, f.height);
-        } else {
-            float count = clamp(mat_samples, 1.0, 8.0);
-            vec3 acc = vec3(0.0);
-            for (int i = 0; i < 8; ++i) {
-                float fi = float(i);
-                if (fi >= count)
-                    break;
-                float r1 = hash12(f.seed + fi * 17.0);
-                float r2 = hash12(f.seed + fi * 71.0 + 3.7);
-                // Apply the smear to the local height.
-                float t = f.height * (1.0 + mat_anisotropic_blur * (fi + r1) / count);
-                if (mat_chromatic_aberration > 0.0) {
-                    // drei's per-sample per-channel ior spread
-                    float spread = mat_chromatic_aberration * (fi + r2) / count;
-                    acc.r += tap(f, mat_ior, t).r;
-                    acc.g += tap(f, mat_ior * (1.0 + spread), t).g;
-                    acc.b += tap(f, mat_ior * (1.0 + 2.0 * spread), t).b;
-                } else {
-                    acc += tap(f, mat_ior, t);
-                }
-            }
-            sampled = acc / count;
-        }
+        vec3 sampled = backdrop_taps_sample(f);
 
         // Behind hooks act once on the averaged linear backdrop.
         sampled = saturation_behind(sampled, f);

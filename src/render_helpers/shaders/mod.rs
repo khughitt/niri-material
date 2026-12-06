@@ -95,7 +95,6 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_chromatic_aberration", UniformType::_1f),
         UniformName::new("mat_distortion", UniformType::_1f),
         UniformName::new("mat_samples", UniformType::_1f),
-        UniformName::new("mat_anisotropic_blur", UniformType::_1f),
         UniformName::new("mat_jelly_ripple", UniformType::_1f),
         UniformName::new("mat_sig_accent", UniformType::_4f),
         UniformName::new("mat_sig_level", UniformType::_1f),
@@ -625,7 +624,7 @@ mod tests {
             .iter()
             .any(|name| { name.name == "mat_scatter" && name.type_ == UniformType::_1f }));
         let main = source.split_once("void main()").unwrap().1;
-        let averaged = main.find("sampled = acc / count;").unwrap();
+        let averaged = main.find("sampled = backdrop_taps_sample(").unwrap();
         let saturation = main.find("sampled = saturation_behind(").unwrap();
         let noise = main.find("sampled = noise_behind(").unwrap();
         let context = main.find("Frag f = buildFrag(").unwrap();
@@ -932,6 +931,11 @@ mod tests {
     #[test]
     fn material_pipeline_stage_boundaries_ripple() {
         assert_fixed_stage("ripple", "ripple_normal(");
+    }
+
+    #[test]
+    fn material_pipeline_stage_boundaries_backdrop_taps() {
+        assert_fixed_stage("backdrop-taps", "backdrop_taps_sample(");
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal

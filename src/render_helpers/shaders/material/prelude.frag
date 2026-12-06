@@ -41,7 +41,6 @@ uniform float mat_attenuation_distance;
 uniform float mat_chromatic_aberration;
 uniform float mat_distortion;
 uniform float mat_samples;
-uniform float mat_anisotropic_blur;
 uniform float mat_jelly_ripple;
 uniform vec4 mat_sig_accent;
 uniform float mat_sig_level;
@@ -823,26 +822,6 @@ float rayPath(vec3 t, float h) {
 // the structural cap so every refracted ray points down.
 vec3 liftTapNormal(vec3 n) {
     return normalize(vec3(n.xy, max(n.z, TAP_MIN_Z)));
-}
-
-// One refraction tap: bend the orthographic ray at the lifted normal, follow
-// it to the backdrop plane under height h, and sample the composed background
-// there. Offsets are logical px mapped through the element-UV frame; the
-// element and the background buffers share the y-down orientation.
-vec3 tap(Frag f, float ior, float h) {
-    vec3 refr = refract(vec3(0.0, 0.0, -1.0), liftTapNormal(f.perturbed), 1.0 / ior);
-#ifdef MATERIAL_VIEW
-    if (f.viewOn)
-        refr = refract(f.ray, liftTapNormal(f.perturbed), 1.0 / ior);
-#endif
-    vec2 vv = f.v + (refr.xy * rayPath(refr, h)) / mat_area_size;
-#ifdef MATERIAL_VIEW
-    // Under a tilt the exit point on the back plane goes through toScreen.
-    if (f.viewOn)
-        vv += viewScreenShift(vec3(f.v * mat_area_size + refr.xy * rayPath(refr, h), -mat_thickness), f.center)
-            / mat_area_size;
-#endif
-    return srgbToLinear(sampleBackground(vv));
 }
 
 // Interior light follows the perturbed normal through the light-path index

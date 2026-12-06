@@ -488,7 +488,6 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             ),
             Uniform::new("mat_distortion", self.glass_signal.distortion as f32),
             Uniform::new("mat_samples", f32::from(self.glass_signal.samples)),
-            Uniform::new("mat_anisotropic_blur", g.anisotropic_blur as f32),
             Uniform::new("mat_jelly_ripple", g.jelly_ripple as f32),
             Uniform::new("mat_sig_accent", self.signal.accent),
             Uniform::new("mat_sig_level", self.signal.level),
