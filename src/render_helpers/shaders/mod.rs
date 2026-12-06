@@ -19,6 +19,8 @@ pub(crate) fn material_source() -> String {
     source.push_str(include_str!("material/common.frag"));
     source.push_str("\n// ---- prelude\n");
     source.push_str(include_str!("material/prelude.frag"));
+    source.push_str("\n// ---- noise core\n");
+    source.push_str(include_str!("material/noise_core.frag"));
     for entry in OPTICS {
         source.push_str(&format!("\n// ---- optic: {}\n", entry.name));
         source.push_str(entry.glsl);
@@ -44,19 +46,17 @@ pub(crate) fn material_view_source() -> String {
 
 /// The effect-program grain pass (`noise site=backdrop`): a complete
 /// `#version 100` fragment program over `blur.vert`'s `v_coords`, built from
-/// the shared helpers, the noise optic's GLSL and `grain.frag`'s main.
+/// the shared helpers, the noise core, the source wrapper and grain.frag.
 pub(crate) fn grain_source() -> String {
-    let noise = OPTICS
-        .iter()
-        .find(|entry| entry.name == "noise")
-        .expect("the noise optic is registered");
     let mut source = String::from(
         "#version 100\nprecision highp float;\nvarying vec2 v_coords;\nuniform sampler2D tex;\n",
     );
     source.push_str("\n// ---- common\n");
     source.push_str(include_str!("material/common.frag"));
-    source.push_str("\n// ---- optic: noise\n");
-    source.push_str(noise.glsl);
+    source.push_str("\n// ---- noise core\n");
+    source.push_str(include_str!("material/noise_core.frag"));
+    source.push_str("\n// ---- noise source\n");
+    source.push_str(include_str!("material/noise_source.frag"));
     source.push_str("\n// ---- main\n");
     source.push_str(include_str!("grain.frag"));
     source
@@ -866,6 +866,21 @@ mod tests {
         );
         let body = strip_comments(source.split_once("// ---- main").unwrap().1);
         assert_eq!(hook_calls(&body, "noise_source(").len(), 1);
+    }
+
+    #[test]
+    fn material_pipeline_stage_boundaries_noise() {
+        let grain = strip_comments(&grain_source());
+        assert!(grain.contains("vec4 noise_source("));
+        assert!(!grain.contains("mat_noise_site"));
+        for material_only in ["noise_behind(", "noise_post(", "Frag "] {
+            assert!(!grain.contains(material_only), "{material_only}");
+        }
+        for view in [false, true] {
+            let material = strip_comments(&variant(&material_source(), view));
+            assert!(!material.contains("noise_source("));
+            assert_eq!(material.matches("float noiseValue(").count(), 1);
+        }
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal
