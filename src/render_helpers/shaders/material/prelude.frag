@@ -96,20 +96,32 @@ const float BEVEL_TANH_CLAMP = 10.0;
 const float RAY_PATH_FLOOR = 0.25;
 const float TAP_MIN_Z = 0.05;
 
-// What a specular hook sees of the surface at this fragment
-// (docs/materials/glass-optics.md#specular-hook).
-struct Surface {
+// Geometry and optical inputs at one fragment. The rest program omits the view fields.
+struct Frag {
     vec2 p;            // element-local logical px
     vec2 v;            // element UV
+    vec2 seed;         // framebuffer seed, snapped to whole pixels during a view tilt
     vec3 structural;   // the slab's normal
     vec3 perturbed;    // after distortion and jelly ripple
-    float cosine;      // structural.z, clamped to [0, 1]
+    float cosine;      // clamped cosine of the viewing angle at the structural normal
     float fresnel;     // Schlick at the structural normal
+    vec3 att;          // body transmittance along the structural ray
     float across;      // u: 0 at the face edge, 1 at the silhouette, 0 on the face
     vec2 acrossDir;    // normalize(grad u), outward across the bevel
-    float outerDist;   // signed distance to the silhouette, negative inside
+    float outerDist;
+    float innerDist;
+    float chamfer;
+    float height;
+    vec2 faceCenter;
+    vec2 faceHalf;
+    vec4 faceRadii;
 #ifdef MATERIAL_VIEW
-    vec3 view;         // toward the viewer: +z at the identity pose
+    bool viewOn;
+    vec3 view;
+    vec3 ray;
+    vec2 seedGlide;
+    bool wall;
+    vec2 center;
 #endif
 };
 
@@ -521,11 +533,11 @@ vec3 viewRotateDelta(vec3 v) {
 
 // toScreen(q) − q.xy for a slab-local point: into the world, then onto z = 0
 // along its camera ray. Exactly zero at the identity.
-vec2 viewScreenShift(vec3 q) {
-    vec3 dq = viewRotateDelta(q - vec3(g_center, 0.0));
+vec2 viewScreenShift(vec3 q, vec2 center) {
+    vec3 dq = viewRotateDelta(q - vec3(center, 0.0));
     vec2 exy = q.xy + dq.xy;
     float zeta = (q.z + dq.z) * mat_view.z;
-    return dq.xy + (exy - g_center) * (zeta / (1.0 - zeta));
+    return dq.xy + (exy - center) * (zeta / (1.0 - zeta));
 }
 
 // The camera ray through screen point p, slab-local, and its window-plane hit. slabFrame must
@@ -818,17 +830,17 @@ vec3 liftTapNormal(vec3 n) {
 // it to the backdrop plane under height h, and sample the composed background
 // there. Offsets are logical px mapped through the element-UV frame; the
 // element and the background buffers share the y-down orientation.
-vec3 tap(vec2 v, vec3 n, float ior, float h) {
-    vec3 refr = refract(vec3(0.0, 0.0, -1.0), liftTapNormal(n), 1.0 / ior);
+vec3 tap(Frag f, float ior, float h) {
+    vec3 refr = refract(vec3(0.0, 0.0, -1.0), liftTapNormal(f.perturbed), 1.0 / ior);
 #ifdef MATERIAL_VIEW
-    if (g_view_on)
-        refr = refract(g_ray, liftTapNormal(n), 1.0 / ior);
+    if (f.viewOn)
+        refr = refract(f.ray, liftTapNormal(f.perturbed), 1.0 / ior);
 #endif
-    vec2 vv = v + (refr.xy * rayPath(refr, h)) / mat_area_size;
+    vec2 vv = f.v + (refr.xy * rayPath(refr, h)) / mat_area_size;
 #ifdef MATERIAL_VIEW
     // Under a tilt the exit point on the back plane goes through toScreen.
-    if (g_view_on)
-        vv += viewScreenShift(vec3(v * mat_area_size + refr.xy * rayPath(refr, h), -mat_thickness))
+    if (f.viewOn)
+        vv += viewScreenShift(vec3(f.v * mat_area_size + refr.xy * rayPath(refr, h), -mat_thickness), f.center)
             / mat_area_size;
 #endif
     return srgbToLinear(sampleBackground(vv));
@@ -836,12 +848,12 @@ vec3 tap(vec2 v, vec3 n, float ior, float h) {
 
 // Interior light follows the perturbed normal through the light-path index
 // and lands `depth` px into the slab; this is that in-plane displacement.
-vec2 lightShift(vec3 n, float ior, float depth) {
+vec2 lightShift(Frag f, float ior, float depth) {
 #ifdef MATERIAL_VIEW
-    if (g_view_on)
-        return refract(g_ray, n, 1.0 / ior).xy * depth;
+    if (f.viewOn)
+        return refract(f.ray, f.perturbed, 1.0 / ior).xy * depth;
 #endif
-    return refract(vec3(0.0, 0.0, -1.0), n, 1.0 / ior).xy * depth;
+    return refract(vec3(0.0, 0.0, -1.0), f.perturbed, 1.0 / ior).xy * depth;
 }
 
 // The band at a landing point `q`: a Gaussian of its distance inward from
@@ -850,8 +862,8 @@ vec2 lightShift(vec3 n, float ior, float depth) {
 // landing here, so dense glass cannot carry the core out past the face.
 // The per-channel aberration offsets ride on top of the capped shift, so
 // the chromatic split survives the cap.
-float filamentBand(vec2 q, float gap, float width, float scatter) {
-    float d = -sdRoundedBox(q - g_face_center, g_face_half, g_face_r);
+float filamentBand(Frag f, vec2 q, float gap, float width, float scatter) {
+    float d = -sdRoundedBox(q - f.faceCenter, f.faceHalf, f.faceRadii);
     float coreWidth = width + 6.0 * scatter;
     float haloWidth = 9.0 + 18.0 * scatter;
     float core = (d - gap) / coreWidth;
@@ -863,11 +875,11 @@ float filamentBand(vec2 q, float gap, float width, float scatter) {
 // Arc position along the beam line (the face box shrunk by `gap`), clockwise
 // from the end of the top-left arc, and the line's perimeter. A projection:
 // valid for any q, chamfer points included. Mirrors ring.rs `arc_position`.
-float arcPosition(vec2 q, float gap, out float perimeter) {
-    vec2 h = g_face_half - vec2(gap);
-    vec4 r = max(g_face_r - vec4(gap), vec4(0.0));     // TL, TR, BR, BL
+float arcPosition(Frag f, vec2 q, float gap, out float perimeter) {
+    vec2 h = f.faceHalf - vec2(gap);
+    vec4 r = max(f.faceRadii - vec4(gap), vec4(0.0));     // TL, TR, BR, BL
     perimeter = 4.0 * (h.x + h.y) - (2.0 - HALF_PI) * (r.x + r.y + r.z + r.w);
-    vec2 d = q - g_face_center;
+    vec2 d = q - f.faceCenter;
     float top = 2.0 * h.x - r.x - r.y;
     float right = 2.0 * h.y - r.y - r.z;
     float bottom = 2.0 * h.x - r.z - r.w;
@@ -901,4 +913,101 @@ float arcPosition(vec2 q, float gap, out float perimeter) {
     if (d.x > 0.0) return afterTop + clamp(d.y + h.y - r.y, 0.0, right);
     // the left edge starts where the bottom-left arc ends, at y = h − r.w
     return afterBottom + clamp(h.y - r.w - d.y, 0.0, left);
+}
+
+#ifdef MATERIAL_VIEW
+// The decal follows the camera ray to its window-plane hit.
+vec2 viewWindowUv(vec2 v, vec2 p, out bool hasDecal) {
+    hasDecal = true;
+    if (mat_view_on == 1) {
+        g_view_on = true;
+        float frameChamfer;
+        slabFrame(frameChamfer);
+        g_chamfer = frameChamfer;
+        g_rise = min(frameChamfer, mat_thickness);
+        viewBegin(p);
+        hasDecal = g_decal_ok;
+        return v + g_h0_shift / mat_area_size;
+    }
+    return v;
+}
+#endif
+
+void setFragOptics(inout Frag f) {
+    // Beer-Lambert along the structural ray to the backdrop plane
+    // (docs/materials/glass-optics.md#slab-and-ray-model): the face path is the thickness
+    // exactly; on the bevel the glass thins. Distortion moves taps but does not lengthen it.
+    f.cosine = clamp(f.structural.z, 0.0, 1.0);
+#ifdef MATERIAL_VIEW
+    if (f.viewOn)
+        f.cosine = clamp(dot(f.view, f.structural), 0.0, 1.0);
+#endif
+    vec3 structuralRay = refract(vec3(0.0, 0.0, -1.0), f.structural, 1.0 / mat_ior);
+#ifdef MATERIAL_VIEW
+    if (f.viewOn)
+        structuralRay = refract(f.ray, f.structural, 1.0 / mat_ior);
+#endif
+    float opticalDistance = rayPath(structuralRay, f.height);
+    f.att = pow(clamp(mat_attenuation_color.rgb, vec3(0.001), vec3(1.0)),
+                vec3(opticalDistance / mat_attenuation_distance));
+    // Schlick from the configured IOR on the structural normal. What the surface reflects is
+    // not transmitted (docs/materials/glass-optics.md#fresnel-transmission).
+    float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);
+    f0 = f0 * f0;
+    f.fresnel = f0 + (1.0 - f0) * pow(1.0 - f.cosine, 5.0);
+}
+
+Frag buildFrag(vec2 v, vec2 p, out float coverage) {
+    Frag f;
+    f.v = v;
+    f.p = p;
+    f.seed = gl_FragCoord.xy;
+#ifdef MATERIAL_VIEW
+    f.seedGlide = vec2(0.0);
+    if (g_view_on) {
+        vec2 hitShift = viewHit();
+        f.p = f.p + hitShift;
+        f.v = f.v + hitShift / mat_area_size;
+        vec2 fb = vec2(dot(mat_view_seed.xy, hitShift), dot(mat_view_seed.zw, hitShift));
+        vec2 whole = floor(fb + 0.5);
+        f.seed = gl_FragCoord.xy + whole;
+        f.seedGlide = fb - whole;
+    }
+#endif
+    slabSurface(f.p, coverage, f.structural, f.outerDist, f.innerDist, f.chamfer,
+                f.height, f.across, f.acrossDir);
+#ifdef MATERIAL_VIEW
+    // The outline coverage and the wall. A face hit far from the outline keeps
+    // the coverage slabSurface gave it, which is 1 there.
+    if (g_view_on && (!g_face_hit || g_face_near))
+        coverage = g_view_coverage;
+    if (g_view_on && !g_face_hit) {
+        if (g_wall) {
+            vec2 gOut = softOuterGrad(f.p - g_center, g_half, g_outer_r);
+            if (gOut == vec2(0.0))
+                gOut = sdRoundedBoxGrad(f.p - g_center, g_half, g_outer_r);
+            f.structural = vec3(gOut, 0.0);
+            f.height = g_hit_z + mat_thickness;
+            f.across = 1.0;
+            f.acrossDir = gOut;
+            f.outerDist = 0.0;
+        }
+    }
+    f.viewOn = g_view_on;
+    f.view = g_view;
+    f.ray = g_ray;
+    f.wall = g_wall;
+    f.center = g_center;
+#endif
+    f.faceCenter = g_face_center;
+    f.faceHalf = g_face_half;
+    f.faceRadii = g_face_r;
+    f.perturbed = f.structural;
+    // Misses return initialized fields, with no optical work.
+    f.cosine = 0.0;
+    f.fresnel = 0.0;
+    f.att = vec3(0.0);
+    if (coverage > 0.0)
+        setFragOptics(f);
+    return f;
 }

@@ -612,8 +612,8 @@ mod tests {
         assert!(!source.starts_with("#version"));
         assert!(source.contains("iridescence_specular(specular"));
         assert!(source.contains("uniform float mat_scatter;"));
-        assert!(source.contains("aurora_within(p, n, att, innerDist)"));
-        assert!(source.contains("filamentBand(q0, gap, width, mat_scatter)"));
+        assert!(source.contains("aurora_within(f)"));
+        assert!(source.contains("filamentBand(f, q0, gap, width, mat_scatter)"));
         assert!(source.contains("uniform vec4 mat_sig_focus;"));
         assert!(source.contains("uniform vec4 mat_sig_ring;"));
         assert!(source.contains("uniform float mat_sig_ring_accent;"));
@@ -624,21 +624,20 @@ mod tests {
         let averaged = main.find("sampled = acc / count;").unwrap();
         let saturation = main.find("sampled = saturation_behind(").unwrap();
         let noise = main.find("sampled = noise_behind(").unwrap();
-        let fresnel = main.find("float fresnel = f0 + ").unwrap();
+        let context = main.find("Frag f = buildFrag(").unwrap();
         let attenuation = main
-            .find("vec3 transmitted = sampled * att * (1.0 - fresnel);")
+            .find("vec3 transmitted = sampled * f.att * (1.0 - f.fresnel);")
             .unwrap();
-        assert!(fresnel < attenuation);
+        assert!(context < averaged);
         assert!(material_uniform_names()
             .iter()
             .any(|name| name.name == "mat_bevel_profile" && name.type_ == UniformType::_1f));
-        assert!(source.contains("struct Surface {"));
-        assert!(source.contains("vec3 iridescence_specular(vec3 specular, Surface s)"));
-        assert!(main.contains("Surface surf = Surface(p, v, surfaceNormal, n, surfaceCosine, fresnel, bevelAcross, acrossDir, slabDist, g_view);"));
-        assert!(main.contains("specular = reflection_specular(specular, surf);"));
-        assert!(main.contains("specular = edge_highlight_specular(specular, surf);"));
-        assert!(main.contains("specular = iridescence_specular(specular, surf);"));
-        assert!(main.contains("spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - bevelAcross);"));
+        assert!(source.contains("struct Frag {"));
+        assert!(source.contains("vec3 iridescence_specular(vec3 specular, Frag f)"));
+        assert!(main.contains("specular = reflection_specular(specular, f);"));
+        assert!(main.contains("specular = edge_highlight_specular(specular, f);"));
+        assert!(main.contains("specular = iridescence_specular(specular, f);"));
+        assert!(main.contains("spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - f.across);"));
         assert!(!main.contains("innerDist / slabChamfer"));
         let within = main.find("vec3 within = vec3(0.0);").unwrap();
         let specular = main.find("vec3 specular =").unwrap();
@@ -651,7 +650,7 @@ mod tests {
         assert!(!main.contains("saturation_post("));
         let encode = main.find("vec3 glassColor = linearToSrgb(").unwrap();
         let post = main
-            .find("glassColor = noise_post(glassColor, seed);")
+            .find("glassColor = noise_post(glassColor, f);")
             .unwrap();
         let coverage = main
             .find("glassed = vec4(glassColor, 1.0) * coverage;")
@@ -883,6 +882,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn material_pipeline_stage_boundaries_frag() {
+        for view in [false, true] {
+            let source = strip_comments(&variant(&material_source(), view));
+            assert!(
+                source.contains("struct Frag {"),
+                "the fragment context is missing"
+            );
+            assert_eq!(hook_calls(&main_body(view), "buildFrag(").len(), 1);
+        }
+        for optic in ["noise", "reflection", "edge-highlight"] {
+            let entry = OPTICS.iter().find(|entry| entry.name == optic).unwrap();
+            assert!(
+                !strip_comments(entry.glsl)
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|token| token.starts_with("g_")),
+                "{optic} reads geometry state outside Frag"
+            );
+        }
+    }
+
     /// Uniform names that are not parameters: slab geometry, jelly and signal
     /// state, textures, and the window's seed.
     const NON_PARAMETER_UNIFORMS: &[&str] = &[
@@ -1000,6 +1020,17 @@ mod tests {
         let rest = variant(&material_source(), false);
         for token in ["mat_view", "g_view", "g_seed_glide", "slabFrame("] {
             assert!(!rest.contains(token), "the rest program names {token}");
+        }
+        for (ty, field) in [
+            ("bool", "viewOn"),
+            ("vec3", "view"),
+            ("vec3", "ray"),
+            ("vec2", "seedGlide"),
+            ("bool", "wall"),
+        ] {
+            assert!(source.contains(&format!("{ty} {field};")));
+            assert!(!rest.contains(&format!("{ty} {field};")));
+            assert!(!rest.contains(&format!("f.{field}")));
         }
         let main = source.split_once("void main()").unwrap().1;
         assert!(main.contains("if (mat_view_on == 1)\n        v = mat_view_quad.xy + niri_v_coords * mat_view_quad.zw;"));

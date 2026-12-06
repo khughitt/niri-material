@@ -5,25 +5,11 @@ void main() {
     if (mat_view_on == 1)
         v = mat_view_quad.xy + niri_v_coords * mat_view_quad.zw;
 #endif
+    // The view trace and fragment geometry use the same pre-hit position.
     vec2 p = v * mat_area_size;
 #ifdef MATERIAL_VIEW
-
-    // The rigid tilt (docs/materials/motion.md#tilted-slab-trace): the slab-local ray and its
-    // window-plane hit. The decal is sampled there, and the glass is shaded at the hit; every shift
-    // is exactly zero at the identity, and the seed stays on the pixel lattice.
-    vec2 winV = v;
-    bool hasDecal = true;
-    vec2 seed = gl_FragCoord.xy;
-    if (mat_view_on == 1) {
-        g_view_on = true;
-        float frameChamfer;
-        slabFrame(frameChamfer);
-        g_chamfer = frameChamfer;
-        g_rise = min(frameChamfer, mat_thickness);
-        viewBegin(p);
-        winV = v + g_h0_shift / mat_area_size;
-        hasDecal = g_decal_ok;
-    }
+    bool hasDecal;
+    vec2 winV = viewWindowUv(v, p, hasDecal);
 #endif
 
     // Window sample: zero outside the texture footprint. Corner clipping
@@ -45,54 +31,19 @@ void main() {
     }
 
     float coverage;
-    vec3 surfaceNormal;
-    float slabDist;
-    float innerDist;
-    float slabChamfer;
-    float surfaceHeight;
-    float bevelAcross;
-    vec2 acrossDir;
+    Frag f = buildFrag(v, p, coverage);
 #ifdef MATERIAL_VIEW
-    if (g_view_on) {
-        vec2 hitShift = viewHit();
-        p = p + hitShift;
-        v = v + hitShift / mat_area_size;
-        vec2 fb = vec2(dot(mat_view_seed.xy, hitShift), dot(mat_view_seed.zw, hitShift));
-        vec2 whole = floor(fb + 0.5);
-        seed = gl_FragCoord.xy + whole;
-        g_seed_glide = fb - whole;
-    }
-#endif
-    slabSurface(p, coverage, surfaceNormal, slabDist, innerDist, slabChamfer,
-                surfaceHeight, bevelAcross, acrossDir);
-#ifdef MATERIAL_VIEW
-    // The outline coverage and the wall. A face hit far from the outline keeps
-    // the coverage slabSurface gave it, which is 1 there.
-    if (g_view_on && (!g_face_hit || g_face_near))
-        coverage = g_view_coverage;
-    if (g_view_on && !g_face_hit) {
-        if (g_wall) {
-            vec2 gOut = softOuterGrad(p - g_center, g_half, g_outer_r);
-            if (gOut == vec2(0.0))
-                gOut = sdRoundedBoxGrad(p - g_center, g_half, g_outer_r);
-            surfaceNormal = vec3(gOut, 0.0);
-            surfaceHeight = g_hit_z + mat_thickness;
-            bevelAcross = 1.0;
-            acrossDir = gOut;
-            slabDist = 0.0;
-        }
-    }
     // The frozen renders' probes (src/tests/view_tilt.rs): a spill gain of -1 paints wall hits
     // magenta and leaves the rest clear; -2 writes the coverage as grey, and a coverage outside
     // [0, 1], NaN included, as green. Only the test hook uploads a negative gain.
-    if (g_view_on && mat_view.w < 0.0) {
+    if (f.viewOn && mat_view.w < 0.0) {
         if (mat_view.w < -1.5) {
             if (!(coverage >= 0.0 && coverage <= 1.0))
                 gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
             else
                 gl_FragColor = vec4(coverage);
         } else {
-            gl_FragColor = g_wall && coverage > 0.0 ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(0.0);
+            gl_FragColor = f.wall && coverage > 0.0 ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(0.0);
         }
         return;
     }
@@ -100,20 +51,20 @@ void main() {
 
     vec4 glassed = vec4(0.0);
     if (coverage > 0.0) {
-        vec3 n = surfaceNormal;
+        vec3 n = f.structural;
 
         // Distortion perturbs the normal before the ray is built (drei
         // computes its distortion normal ahead of the sample loop too).
         // Position is element-local; continuity across slabs is not
         // needed since slabs are visually separate.
         if (mat_distortion > 0.0) {
-            vec3 dp = vec3(p, 0.0) * (mat_distortion_scale * 0.01);
+            vec3 dp = vec3(f.p, 0.0) * (mat_distortion_scale * 0.01);
             n = normalize(n + mat_distortion * vec3(
                 snoiseFractal(dp), snoiseFractal(dp.zxy), snoiseFractal(dp.yxz)));
         }
 
         if (mat_jelly_activity > 0.0 && mat_jelly_ripple > 0.0) {
-            vec3 rp = vec3(p, 0.0) * 0.005 + mat_jelly_seed;
+            vec3 rp = vec3(f.p, 0.0) * 0.005 + mat_jelly_seed;
             vec3 phase = vec3(mat_jelly_time, -mat_jelly_time, -mat_jelly_time) * 0.5;
             vec3 ripple = vec3(
                 snoiseJelly(rp + phase),
@@ -125,16 +76,18 @@ void main() {
 
         // The wall takes its normal as both normals:
         // distortion and ripple do not bend it.
-        if (g_view_on && g_wall)
-            n = surfaceNormal;
+        if (f.viewOn && f.wall)
+            n = f.structural;
 #endif
+
+        f.perturbed = n;
 
         // Neutral effects make every tap identical: skip the loop and
         // jitter entirely. Config validation keeps both non-negative, so
         // exact zero agrees with the gates.
         vec3 sampled;
         if (mat_anisotropic_blur == 0.0 && mat_chromatic_aberration == 0.0) {
-            sampled = tap(v, n, mat_ior, surfaceHeight);
+            sampled = tap(f, mat_ior, f.height);
         } else {
             float count = clamp(mat_samples, 1.0, 8.0);
             vec3 acc = vec3(0.0);
@@ -142,59 +95,28 @@ void main() {
                 float fi = float(i);
                 if (fi >= count)
                     break;
-#ifdef MATERIAL_VIEW
-                float r1 = hash12(seed + fi * 17.0);
-                float r2 = hash12(seed + fi * 71.0 + 3.7);
-#else
-                float r1 = hash12(gl_FragCoord.xy + fi * 17.0);
-                float r2 = hash12(gl_FragCoord.xy + fi * 71.0 + 3.7);
-#endif
-                // Today's smear rule applied to the local height.
-                float t = surfaceHeight * (1.0 + mat_anisotropic_blur * (fi + r1) / count);
+                float r1 = hash12(f.seed + fi * 17.0);
+                float r2 = hash12(f.seed + fi * 71.0 + 3.7);
+                // Apply the smear to the local height.
+                float t = f.height * (1.0 + mat_anisotropic_blur * (fi + r1) / count);
                 if (mat_chromatic_aberration > 0.0) {
                     // drei's per-sample per-channel ior spread
                     float spread = mat_chromatic_aberration * (fi + r2) / count;
-                    acc.r += tap(v, n, mat_ior, t).r;
-                    acc.g += tap(v, n, mat_ior * (1.0 + spread), t).g;
-                    acc.b += tap(v, n, mat_ior * (1.0 + 2.0 * spread), t).b;
+                    acc.r += tap(f, mat_ior, t).r;
+                    acc.g += tap(f, mat_ior * (1.0 + spread), t).g;
+                    acc.b += tap(f, mat_ior * (1.0 + 2.0 * spread), t).b;
                 } else {
-                    acc += tap(v, n, mat_ior, t);
+                    acc += tap(f, mat_ior, t);
                 }
             }
             sampled = acc / count;
         }
 
         // Behind hooks act once on the averaged linear backdrop.
-#ifdef MATERIAL_VIEW
-        sampled = saturation_behind(sampled, seed);
-        sampled = noise_behind(sampled, seed);
-#else
-        sampled = saturation_behind(sampled, gl_FragCoord.xy);
-        sampled = noise_behind(sampled, gl_FragCoord.xy);
-#endif
+        sampled = saturation_behind(sampled, f);
+        sampled = noise_behind(sampled, f);
 
-        // Beer-Lambert along the structural ray to the backdrop plane
-        // (docs/materials/glass-optics.md#slab-and-ray-model): the face path is the thickness
-        // exactly; on the bevel the glass thins. Distortion moves taps but does not lengthen it.
-        float surfaceCosine = clamp(surfaceNormal.z, 0.0, 1.0);
-#ifdef MATERIAL_VIEW
-        if (g_view_on)
-            surfaceCosine = clamp(dot(g_view, surfaceNormal), 0.0, 1.0);
-#endif
-        vec3 structuralRay = refract(vec3(0.0, 0.0, -1.0), surfaceNormal, 1.0 / mat_ior);
-#ifdef MATERIAL_VIEW
-        if (g_view_on)
-            structuralRay = refract(g_ray, surfaceNormal, 1.0 / mat_ior);
-#endif
-        float opticalDistance = rayPath(structuralRay, surfaceHeight);
-        vec3 att = pow(clamp(mat_attenuation_color.rgb, vec3(0.001), vec3(1.0)),
-                       vec3(opticalDistance / mat_attenuation_distance));
-        // Schlick from the configured IOR on the structural normal. What the surface reflects is
-        // not transmitted (docs/materials/glass-optics.md#fresnel-transmission).
-        float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);
-        f0 = f0 * f0;
-        float fresnel = f0 + (1.0 - f0) * pow(1.0 - surfaceCosine, 5.0);
-        vec3 transmitted = sampled * att * (1.0 - fresnel);
+        vec3 transmitted = sampled * f.att * (1.0 - f.fresnel);
 
         // Ring beam constants: ring.rs holds the same values under the same
         // names, and a test there checks these lines.
@@ -215,21 +137,21 @@ void main() {
         float ringRest = mat_sig_ring.w;
         // The ring needs a face to run under, not a chamfer: a flat slab
         // with bevel 0 carries the beam. Only the spill needs the chamfer.
-        bool hasLine = g_face_half.x > gap && g_face_half.y > gap;
+        bool hasLine = f.faceHalf.x > gap && f.faceHalf.y > gap;
         if ((showAccent || showFocus) && hasLine) {
             float depth = mat_thickness * 0.2;
             float ior = 1.0 + (mat_ior - 1.0) * mat_light_ior;
             float ca = mat_chromatic_aberration * 0.1;
-            vec2 shift0 = lightShift(n, ior, depth);
+            vec2 shift0 = lightShift(f, ior, depth);
             float len0 = length(shift0);
             float cap = 0.5 * gap;
             vec2 base = len0 > cap ? shift0 * (cap / len0) : shift0;
-            vec2 q0 = p + base;
+            vec2 q0 = f.p + base;
             vec3 band = vec3(
-                filamentBand(q0, gap, width, mat_scatter),
-                filamentBand(q0 + lightShift(n, ior * (1.0 + ca), depth) - shift0,
+                filamentBand(f, q0, gap, width, mat_scatter),
+                filamentBand(f, q0 + lightShift(f, ior * (1.0 + ca), depth) - shift0,
                              gap, width, mat_scatter),
-                filamentBand(q0 + lightShift(n, ior * (1.0 + 2.0 * ca), depth) - shift0,
+                filamentBand(f, q0 + lightShift(f, ior * (1.0 + 2.0 * ca), depth) - shift0,
                              gap, width, mat_scatter));
             float presence = mat_sig_accent.w;
             float pulse = mat_sig_response.y == 2 ? mat_sig_breath : 0.0;
@@ -242,7 +164,7 @@ void main() {
             float spill = 0.0;
             if (showFocus) {
                 float P;
-                float s = arcPosition(q0, gap, P);
+                float s = arcPosition(f, q0, gap, P);
                 float head = mat_sig_focus.y;
                 // Head amplitude: the fade envelope times the brightness
                 // wander ring.rs folded into it. Exactly 0 once the head
@@ -266,12 +188,12 @@ void main() {
                 // Light inside the glass leaks at its edge: on the chamfer,
                 // the beam's brightness at the nearest point of the line,
                 // falling off toward the silhouette along u.
-                if (slabChamfer > 0.0 && innerDist > 0.0) {
-                    spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - bevelAcross);
+                if (f.chamfer > 0.0 && f.innerDist > 0.0) {
+                    spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * (1.0 - f.across);
                 }
 #ifdef MATERIAL_VIEW
                 // Guided light leaves the slab at the wall at the face-edge strength.
-                if (g_wall)
+                if (f.wall)
                     spill = mat_sig_focus.x * BEAM_BASE * ringGlow * BEAM_SPILL * moving * mat_view.w;
 #endif
             }
@@ -279,12 +201,12 @@ void main() {
             vec3 color = showAccent
                 ? mix(mat_sig_ring_color, mat_sig_accent.rgb, presence)
                 : mat_sig_ring_color;
-            within += color * glow * band * pow(att, vec3(0.2));
-            within += color * spill * pow(att, vec3(0.2));
+            within += color * glow * band * pow(f.att, vec3(0.2));
+            within += color * spill * pow(f.att, vec3(0.2));
         }
 
         // Within hooks, in OPTICS order (render-pipeline.md within stage).
-        within += aurora_within(p, n, att, innerDist);
+        within += aurora_within(f);
 
         // Fresnel edge glint, on the Schlick term computed with the
         // attenuation. Replaces the legacy
@@ -292,26 +214,21 @@ void main() {
         // slab terms. The strength constants are art-directed against the
         // legacy look and validated visually, not physically derived.
         float facing = 0.0;
-        if (length(surfaceNormal.xy) > 0.001)
-            facing = max(dot(normalize(surfaceNormal.xy),
+        if (length(f.structural.xy) > 0.001)
+            facing = max(dot(normalize(f.structural.xy),
                              normalize(mat_sig_light.xy)), 0.0);
-        vec3 specular = vec3(fresnel * (0.15 + 0.85 * facing));
-#ifdef MATERIAL_VIEW
-        Surface surf = Surface(p, v, surfaceNormal, n, surfaceCosine, fresnel, bevelAcross, acrossDir, slabDist, g_view);
-#else
-        Surface surf = Surface(p, v, surfaceNormal, n, surfaceCosine, fresnel, bevelAcross, acrossDir, slabDist);
-#endif
+        vec3 specular = vec3(f.fresnel * (0.15 + 0.85 * facing));
         // Specular hooks, in OPTICS order (render-pipeline.md stage 6).
-        specular = reflection_specular(specular, surf);
-        specular = edge_highlight_specular(specular, surf);
-        specular = iridescence_specular(specular, surf);
+        specular = reflection_specular(specular, f);
+        specular = edge_highlight_specular(specular, f);
+        specular = iridescence_specular(specular, f);
         if (mat_sig_accent.w > 0.0 && mat_sig_light.z > 0.0)
             specular = mix(specular, specular * mat_sig_accent.rgb * 2.0,
                            mat_sig_light.z * mat_sig_accent.w);
 
         vec3 emissive = vec3(0.0);
 
-        float diag = (p.x + p.y) / (mat_area_size.x + mat_area_size.y);
+        float diag = (f.p.x + f.p.y) / (mat_area_size.x + mat_area_size.y);
         for (int k = 0; k < 4; ++k) {
             int sel = k == 0 ? mat_sig_impulse_resp.x : k == 1 ? mat_sig_impulse_resp.y
                     : k == 2 ? mat_sig_impulse_resp.z : mat_sig_impulse_resp.w;
@@ -330,11 +247,7 @@ void main() {
         vec3 glassColor = linearToSrgb(transmitted + within + specular + emissive);
         // Post hooks, in OPTICS order (render-pipeline.md stage 9): film grain
         // over the finished, encoded glass.
-#ifdef MATERIAL_VIEW
-        glassColor = noise_post(glassColor, seed);
-#else
-        glassColor = noise_post(glassColor, gl_FragCoord.xy);
-#endif
+        glassColor = noise_post(glassColor, f);
         glassed = vec4(glassColor, 1.0) * coverage;
     }
 

@@ -9,22 +9,22 @@ float ggxPeakRatio(float x, float alpha) {
     return a2 * a2 / (t * t);
 }
 
-// A key-light lobe where the bevel's normal bisects the view and the light
+// A key-light lobe where the bevel'f normal bisects the view and the light
 // (docs/materials/glass-optics.md#edge-highlight): the light sits at 45
-// degrees' elevation in the signal light's direction, so H is 22.5 degrees off
+// degrees' elevation in the signal light'f direction, so H is 22.5 degrees off
 // vertical. `tilt` fades it in from a flat surface, which keeps a rounded face
 // join dark at every roughness. Not multiplied by F: it stands for a bright
 // source. bevel.rs mirrors it.
-vec3 edge_highlight_specular(vec3 specular, Surface s) {
+vec3 edge_highlight_specular(vec3 specular, Frag f) {
     if (mat_edge_highlight <= 0.0)
         return specular;
     vec3 l = normalize(vec3(normalize(mat_sig_light.xy), 1.0));
     vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));
 #ifdef MATERIAL_VIEW
-    if (g_view_on)
-        h = normalize(l + s.view);
+    if (f.viewOn)
+        h = normalize(l + f.view);
 #endif
-    float tilt = smoothstep(0.0, 1.0, (1.0 - s.structural.z) / (1.0 - h.z));
-    float lobe = ggxPeakRatio(max(dot(s.perturbed, h), 0.0), mat_edge_highlight_alpha);
+    float tilt = smoothstep(0.0, 1.0, (1.0 - f.structural.z) / (1.0 - h.z));
+    float lobe = ggxPeakRatio(max(dot(f.perturbed, h), 0.0), mat_edge_highlight_alpha);
     return specular + vec3(mat_edge_highlight * tilt * lobe);
 }

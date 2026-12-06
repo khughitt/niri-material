@@ -5,11 +5,11 @@ uniform vec4 mat_noise_type;
 uniform vec4 mat_noise_site;
 uniform vec4 mat_noise_scale;
 
-float materialNoiseValue(vec2 fragCoord, float type, float scale, vec2 offset) {
+float materialNoiseValue(Frag f, float type, float scale, vec2 offset) {
 #ifdef MATERIAL_VIEW
-    return noiseValue(fragCoord, fragCoord + g_seed_glide, type, scale, offset);
+    return noiseValue(f.seed, f.seed + f.seedGlide, type, scale, offset);
 #else
-    return noiseValue(fragCoord, fragCoord, type, scale, offset);
+    return noiseValue(f.seed, f.seed, type, scale, offset);
 #endif
 }
 
@@ -23,7 +23,7 @@ bool noiseAt(float site) {
 // One glass layer on the running value: encoded unless isLinear, in which
 // case it holds a lightness layer's clamped linear result, re-encoded here
 // only because another glass layer follows.
-void noiseBehindLayer(inout vec3 v, inout bool isLinear, vec2 fragCoord,
+void noiseBehindLayer(inout vec3 v, inout bool isLinear, Frag f,
                       float amount, float type, float site, float scale, vec2 offset) {
     if (amount <= 0.0 || site != 0.0)
         return;
@@ -31,7 +31,7 @@ void noiseBehindLayer(inout vec3 v, inout bool isLinear, vec2 fragCoord,
         v = linearToSrgb(v);
         isLinear = false;
     }
-    float grain = materialNoiseValue(fragCoord, type, scale, offset) * amount;
+    float grain = materialNoiseValue(f, type, scale, offset) * amount;
     if (type < 1.5) {
         v = v + vec3(grain);
         return;
@@ -48,13 +48,13 @@ void noiseBehindLayer(inout vec3 v, inout bool isLinear, vec2 fragCoord,
 // pre-layer body verbatim: the layered path computes the same values, but
 // the driver compiles its lightness arithmetic differently, which moved one
 // pixel by one code against the 4a8b2072 baseline.
-vec3 noise_behind(vec3 color, vec2 fragCoord) {
+vec3 noise_behind(vec3 color, Frag f) {
     if (!noiseAt(0.0))
         return color;
     if (mat_noise_site.x == 0.0 && mat_noise_scale.x <= 1.0
         && mat_noise.y <= 0.0 && mat_noise.z <= 0.0 && mat_noise.w <= 0.0) {
         vec3 encoded = linearToSrgb(color);
-        vec2 noiseSeed = fragCoord + NOISE_SEED_0;
+        vec2 noiseSeed = f.seed + NOISE_SEED_0;
         if (mat_noise_type.x < 0.5)
             return srgbToLinear(encoded + (hash12(noiseSeed) - 0.5) * mat_noise.x);
         float grain = fineGrain(noiseSeed) * mat_noise.x;
@@ -66,26 +66,26 @@ vec3 noise_behind(vec3 color, vec2 fragCoord) {
     }
     vec3 v = linearToSrgb(color);
     bool isLinear = false;
-    noiseBehindLayer(v, isLinear, fragCoord, mat_noise.x, mat_noise_type.x, mat_noise_site.x, mat_noise_scale.x, NOISE_SEED_0);
-    noiseBehindLayer(v, isLinear, fragCoord, mat_noise.y, mat_noise_type.y, mat_noise_site.y, mat_noise_scale.y, NOISE_SEED_1);
-    noiseBehindLayer(v, isLinear, fragCoord, mat_noise.z, mat_noise_type.z, mat_noise_site.z, mat_noise_scale.z, NOISE_SEED_2);
-    noiseBehindLayer(v, isLinear, fragCoord, mat_noise.w, mat_noise_type.w, mat_noise_site.w, mat_noise_scale.w, NOISE_SEED_3);
+    noiseBehindLayer(v, isLinear, f, mat_noise.x, mat_noise_type.x, mat_noise_site.x, mat_noise_scale.x, NOISE_SEED_0);
+    noiseBehindLayer(v, isLinear, f, mat_noise.y, mat_noise_type.y, mat_noise_site.y, mat_noise_scale.y, NOISE_SEED_1);
+    noiseBehindLayer(v, isLinear, f, mat_noise.z, mat_noise_type.z, mat_noise_site.z, mat_noise_scale.z, NOISE_SEED_2);
+    noiseBehindLayer(v, isLinear, f, mat_noise.w, mat_noise_type.w, mat_noise_site.w, mat_noise_scale.w, NOISE_SEED_3);
     return isLinear ? v : srgbToLinear(v);
 }
 
-vec3 noisePostLayer(vec3 encoded, vec2 fragCoord, float amount, float type, float site,
+vec3 noisePostLayer(vec3 encoded, Frag f, float amount, float type, float site,
                     float scale, vec2 offset) {
     if (amount <= 0.0 || site != 2.0)
         return encoded;
-    return noiseApply(encoded, materialNoiseValue(fragCoord, type, scale, offset) * amount, type);
+    return noiseApply(encoded, materialNoiseValue(f, type, scale, offset) * amount, type);
 }
 
 // Film: the encoded glass after ring, aurora, glint and sweeps, before the
 // coverage multiply.
-vec3 noise_post(vec3 encoded, vec2 fragCoord) {
-    encoded = noisePostLayer(encoded, fragCoord, mat_noise.x, mat_noise_type.x, mat_noise_site.x, mat_noise_scale.x, NOISE_SEED_0);
-    encoded = noisePostLayer(encoded, fragCoord, mat_noise.y, mat_noise_type.y, mat_noise_site.y, mat_noise_scale.y, NOISE_SEED_1);
-    encoded = noisePostLayer(encoded, fragCoord, mat_noise.z, mat_noise_type.z, mat_noise_site.z, mat_noise_scale.z, NOISE_SEED_2);
-    encoded = noisePostLayer(encoded, fragCoord, mat_noise.w, mat_noise_type.w, mat_noise_site.w, mat_noise_scale.w, NOISE_SEED_3);
+vec3 noise_post(vec3 encoded, Frag f) {
+    encoded = noisePostLayer(encoded, f, mat_noise.x, mat_noise_type.x, mat_noise_site.x, mat_noise_scale.x, NOISE_SEED_0);
+    encoded = noisePostLayer(encoded, f, mat_noise.y, mat_noise_type.y, mat_noise_site.y, mat_noise_scale.y, NOISE_SEED_1);
+    encoded = noisePostLayer(encoded, f, mat_noise.z, mat_noise_type.z, mat_noise_site.z, mat_noise_scale.z, NOISE_SEED_2);
+    encoded = noisePostLayer(encoded, f, mat_noise.w, mat_noise_type.w, mat_noise_site.w, mat_noise_scale.w, NOISE_SEED_3);
     return encoded;
 }
