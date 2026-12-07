@@ -506,7 +506,7 @@ capture_bg() {
         [ "$ready" = 1 ] || fail "GPU clock sampler produced no samples; see $OUT/$1.gpu-clocks.log"
     fi
     : > "$OUT/$1.capture.log"
-    timeout 90 "$TOOLS/tracy-capture" -o "$OUT/$1.tracy" -a 127.0.0.1 -p "$TRACY_PORT" -s 30 \
+    timeout 90 "$TOOLS/tracy-capture" -o "$OUT/$1.tracy" -a 127.0.0.1 -p "$TRACY_PORT" -s "${CAPTURE_SECONDS:-30}" \
         > "$OUT/$1.capture.log" 2>&1 & CAP_PID=$!
 }
 capture_ready() {

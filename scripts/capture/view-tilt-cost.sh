@@ -54,6 +54,9 @@ reserve_tracy_port
 tools_ready
 DAMAGE_STEPS=20; GAINS=6
 [ "$PILOT" = 0 ] || { DAMAGE_STEPS=3; GAINS=2; }
+# Launch stalls of up to ~8 s before the first marker were seen on the reference host: keep the last
+# rest marker inside the trace, never shorter than the lane default of 30 s.
+CAPTURE_SECONDS=$((DAMAGE_STEPS + 25 > 30 ? DAMAGE_STEPS + 25 : 30))
 LIVE=$'ior 1.28\nthickness 31.2\nattenuation-color "#0D1D1E"\nattenuation-distance 11\nchromatic-aberration 0.36\nroughness 0.24\nbevel 12\nbevel-profile 2\noffset-x -6\noffset-y -5'
 declare -A GLASS=([tilt0]="$LIVE" [tilt10]="$LIVE" [fine]="$LIVE"$'\nnoise 0.3 type="fine"')
 declare -A VIEW=([tilt0]='view-tilt 0' [tilt10]=$'view-tilt 10\n        view-distance 6' [fine]='view-tilt 0')

@@ -45,6 +45,44 @@ class ViewTiltCostInputsTest(unittest.TestCase):
             self.assertIn(f'Missing {control / "fine.kdl"}', result.stderr)
 
 
+class CaptureLengthTest(unittest.TestCase):
+    """A launch stall before the first marker must not push the last one past the trace."""
+
+    def capture_seconds(self, prelude):
+        lib = (Path(__file__).resolve().parents[2] /
+               'scripts/capture/glass-optic-smoke-lib.sh').read_text()
+        capture_bg = re.search(r'^capture_bg\(\) \{.*?^}', lib, re.S | re.M).group()
+        with tempfile.TemporaryDirectory() as out:
+            tools = Path(out) / 'tools'
+            tools.mkdir()
+            stub = tools / 'tracy-capture'
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$(dirname "$0")/args"\n')
+            stub.chmod(0o755)
+            result = subprocess.run(
+                ['bash', '-eu', '-c',
+                 'no_timing_on_pixels() { :; }\nfail() { echo "$*" >&2; exit 1; }\n'
+                 + capture_bg + '\nOUT=$1; TOOLS=$2; TRACY_PORT=1; CAPTURE_GPU_CLOCKS=0\n'
+                 + prelude + '\ncapture_bg case; wait "$CAP_PID"; cat "$TOOLS/args"',
+                 'test', out, str(tools)],
+                text=True, capture_output=True, env=process_env(out))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = result.stdout.split()
+            return int(args[args.index('-s') + 1])
+
+    def test_default_trace_stays_thirty_seconds(self):
+        self.assertEqual(self.capture_seconds(''), 30)
+
+    def test_a_lane_can_lengthen_its_trace(self):
+        self.assertEqual(self.capture_seconds('CAPTURE_SECONDS=45'), 45)
+
+    def test_full_view_tilt_cost_run_leaves_room_for_a_launch_stall(self):
+        # 20 damage steps start about 4 s in; launch stalls of 8 s were observed on the reference host.
+        script = (Path(__file__).resolve().parents[2] /
+                  'scripts/capture/view-tilt-cost.sh').read_text()
+        self.assertIn('CAPTURE_SECONDS=$((DAMAGE_STEPS + 25 > 30 ? DAMAGE_STEPS + 25 : 30))',
+                      script)
+
+
 class TraceCoverageTest(unittest.TestCase):
     def count(self, rows):
         lib = (Path(__file__).resolve().parents[2] /
