@@ -1,5 +1,5 @@
 pkgname=niri-material
-pkgver=26.04.r1949.gb018c718
+pkgver=26.04.r1972.gdd557501
 pkgrel=1
 pkgdesc="A scrollable-tiling Wayland compositor with native materials"
 arch=(x86_64)
@@ -44,7 +44,7 @@ optdepends=(
 provides=("niri=$pkgver" wayland-compositor)
 conflicts=(niri niri-git niri-bin)
 options=(!debug)
-source=("niri::git+https://github.com/khughitt/niri-material.git#commit=b018c7184b818b458fe74428e89c2ff72c8e567e")
+source=("niri::git+https://github.com/khughitt/niri-material.git#commit=dd55750174da2a0cbfcc6d51b5c6765449db2594")
 sha256sums=('SKIP')
 export CARGO_TARGET_DIR=target
 
@@ -55,7 +55,7 @@ prepare() {
 
 build() {
   cd "$srcdir/niri"
-  export NIRI_BUILD_COMMIT=b018c718
+  export NIRI_BUILD_COMMIT=dd557501
   CFLAGS+=" -ffat-lto-objects"
   cargo build --frozen --release --features default
 
