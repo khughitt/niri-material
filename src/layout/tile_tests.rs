@@ -854,8 +854,9 @@ fn the_beam_ends_only_when_a_rendered_frame_sees_the_tail_clear() {
     let view = Rectangle::from_size(Size::from((1280., 720.)));
     tile.update_render_elements(true, true, Some(view), view);
     let (_, p, l) = geometry_of(&tile, 400., 300.);
-    // slab 412 × 312, chamfer 12, gap 8: a 372 × 272 line
-    assert_eq!((p, l), (1288., 322.));
+    // slab 422 × 322 (default bevel 12, offset 6/6 -> inflate 11), chamfer 12, gap 8: a 382 × 282
+    // line
+    assert_eq!((p, l), (1328., 332.));
     let run = (p + l) / 300.;
 
     let first = render_dynamics(&tile, 400., 300.);

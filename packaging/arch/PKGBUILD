@@ -70,7 +70,9 @@ check() {
   export XDG_RUNTIME_DIR="$srcdir/xdg-runtime"
   install -dm 700 "$XDG_RUNTIME_DIR"
   export RAYON_NUM_THREADS=1
-  cargo test --workspace --all-targets --locked
+  # Run single-threaded: concurrent in-process headless EGL/GLES tests can
+  # crash inside NVIDIA's libnvidia-eglcore.so.
+  cargo test --workspace --all-targets --locked -- --test-threads=1
 }
 
 package() {
