@@ -68,6 +68,20 @@ class RenderOrderMetricsTest(unittest.TestCase):
         report = metrics.reach_report(on, off, (40, 40, 100, 100), 12, 20, 5, 2.6)
         self.assertEqual(report['outside_bound_pixels'], 1)
 
+    def test_shifted_slab_covers_window_corners(self):
+        metrics = self.metrics()
+        win = (100, 80, 200, 120)
+        # Live prism.kdl shift: bevel 14, offset -4/-8, radius 20.
+        slab, chamfer, outer_r = metrics.slab_geometry(win, 14, -4, -8, 20)
+        self.assertEqual(chamfer, 14)
+        self.assertEqual(outer_r, 34)
+        self.assertEqual(slab, (84, 60, 224, 144))
+        # Bottom-right window corner pixel (299, 199) clipped to radius 20:
+        # at 45 deg on the corner arc, pixel (293, 193) lies inside the window
+        # and must also lie inside the slab with full AA margin (d <= -1).
+        d = metrics.rounded_slab_distance(293, 193, win, 14, -4, -8, 20)
+        self.assertLessEqual(d, -1.0)
+
     def test_reach_rejects_invalid_or_uncovered_slab_even_without_a_delta(self):
         metrics = self.metrics()
         frame = [[(0, 0, 0)] * 4 for _ in range(4)]

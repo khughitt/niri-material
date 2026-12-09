@@ -825,11 +825,15 @@ fn ring_cap_keeps_one_core() {
             dump(&format!("{}-{tag}-on", glass.name), &on);
             dump(&format!("{}-{tag}-off", glass.name), &off);
             let map = light_map(&on, &off);
-            for (side, samples) in edge_samples(&map, window_rect(&mut f)) {
-                let face_inset = if matches!(side, "left" | "top") {
-                    2. * OFFSET
-                } else {
-                    0.
+            let rect = window_rect(&mut f);
+            let (slab, chamfer, _) = slab_geometry(rect, glass.bevel, OFFSET, OFFSET, 0.0);
+            for (side, samples) in edge_samples(&map, rect) {
+                let face_inset = match side {
+                    "left" => (slab.loc.x + chamfer) - rect.loc.x,
+                    "top" => (slab.loc.y + chamfer) - rect.loc.y,
+                    "right" => (rect.loc.x + rect.size.w) - (slab.loc.x + slab.size.w - chamfer),
+                    "bottom" => (rect.loc.y + rect.size.h) - (slab.loc.y + slab.size.h - chamfer),
+                    _ => unreachable!(),
                 };
                 if let Err(e) = one_core(&samples, face_inset, glass.gap) {
                     failures.push(format!("{} light-ior {light_ior} {side}: {e}", glass.name));
@@ -995,10 +999,9 @@ fn emissive_lum(e: [f64; 3]) -> f64 {
 
 /// Top-edge mid-span filament core point for `rect` under the measurable glass.
 fn filament_sample_point(rect: Rectangle<f64, Logical>) -> (usize, usize) {
-    let inflate = MEAS_BEVEL - MEAS_OFFSET.abs();
-    let slab_top = rect.loc.y - inflate + MEAS_OFFSET;
+    let (slab, chamfer, _) = slab_geometry(rect, MEAS_BEVEL, MEAS_OFFSET, MEAS_OFFSET, 0.0);
     let x = (rect.loc.x + rect.size.w / 2.0).floor() as usize;
-    let y = (slab_top + MEAS_BEVEL + MEAS_GAP).floor() as usize;
+    let y = (slab.loc.y + chamfer + MEAS_GAP).floor() as usize;
     (x, y)
 }
 
@@ -1021,17 +1024,19 @@ fn slab_geometry(
     offset_y: f64,
     corner_radius: f64,
 ) -> (Rectangle<f64, Logical>, f64, f64) {
-    let inflate = bevel - offset_x.abs().max(offset_y.abs());
-    assert!(inflate >= 0.0, "offset must not exceed bevel");
-    let slab = Rectangle::new(
-        (
-            rect.loc.x - inflate + offset_x,
-            rect.loc.y - inflate + offset_y,
-        )
-            .into(),
-        (rect.size.w + 2.0 * inflate, rect.size.h + 2.0 * inflate).into(),
+    assert!(
+        offset_x.abs().max(offset_y.abs()) <= bevel,
+        "offset must not exceed bevel"
     );
-    let chamfer = bevel.min((slab.size.w.min(slab.size.h) / 2.0 - 1.0).max(0.0));
+    let glass = niri_config::ResolvedGlass {
+        bevel,
+        offset_x,
+        offset_y,
+        ..Default::default()
+    };
+    let frame = crate::render_helpers::material::material_frame(rect, rect, &glass, 1.0);
+    let slab = frame.slab;
+    let chamfer = f64::from(frame.chamfer);
     let radius = corner_radius.min(rect.size.w / 2.0).min(rect.size.h / 2.0);
     let inner_radius = radius
         .min((slab.size.w - 2.0 * chamfer).max(0.0) / 2.0)

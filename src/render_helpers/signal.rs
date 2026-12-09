@@ -315,17 +315,18 @@ pub fn next_boundary_on(period: Duration, hz: f64, now: Duration) -> Option<Dura
 }
 
 /// Whether a tile's slab band is in view. The band is the tile rect inflated
-/// by `bevel` on every side: a superset of the exact slab, so a visible
-/// band never freezes when the tile rect alone leaves view.
+/// by `reach` (from `material::slab_reach`) on every side: a superset of the
+/// exact slab, so a visible band never freezes when the tile rect alone leaves
+/// view.
 pub fn slab_in_view(
     location: Point<f64, Logical>,
     size: Size<f64, Logical>,
-    bevel: f64,
+    reach: f64,
     view: Rectangle<f64, Logical>,
 ) -> bool {
     let slab = Rectangle::new(
-        location - Point::from((bevel, bevel)),
-        Size::from((size.w + 2. * bevel, size.h + 2. * bevel)),
+        location - Point::from((reach, reach)),
+        Size::from((size.w + 2. * reach, size.h + 2. * reach)),
     );
     slab.overlaps(view)
 }

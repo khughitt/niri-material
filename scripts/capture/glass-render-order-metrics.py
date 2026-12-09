@@ -123,16 +123,32 @@ def ring_bound(thickness, gap, width, scatter=0.0):
     return math.ceil(max(core, halo) + shift)
 
 
-def slab_geometry(window, bevel, offset_x=0.0, offset_y=0.0, corner_radius=0.0):
+def _coverage_inflate(bevel, ox, oy, eps):
+    if bevel <= 0:
+        return 0.0
+    delta = max(bevel - eps, 0.0)
+    diff = abs(ox - oy)
+    if diff >= delta:
+        return max(ox, oy) + eps
+    half_diff = 0.5 * diff
+    return bevel + 0.5 * (ox + oy) - math.sqrt(0.5 * delta * delta - half_diff * half_diff)
+
+
+def slab_geometry(window, bevel, offset_x=0.0, offset_y=0.0, corner_radius=0.0, scale=1.0):
     """The slab rect (x, y, w, h), its chamfer and its outer corner radius."""
     wx, wy, ww, wh = window
-    if ww <= 0 or wh <= 0 or bevel < 0 or corner_radius < 0:
+    if ww <= 0 or wh <= 0 or bevel < 0 or corner_radius < 0 or scale <= 0:
         raise ValueError('invalid slab geometry')
-    inflate = bevel - max(abs(offset_x), abs(offset_y))
-    if inflate < 0:
+    base_inflate = bevel - max(abs(offset_x), abs(offset_y))
+    if base_inflate < 0:
         raise ValueError('offset must not exceed bevel')
-    sx = wx - inflate + offset_x
-    sy = wy - inflate + offset_y
+    rx = round(offset_x * scale) / scale
+    ry = round(offset_y * scale) / scale
+    aa = 1.0 / scale if bevel > 0 else 0.0
+    cover = _coverage_inflate(bevel, abs(rx), abs(ry), aa)
+    inflate = math.ceil(max(base_inflate, cover) * scale) / scale
+    sx = wx - inflate + rx
+    sy = wy - inflate + ry
     sw = ww + 2 * inflate
     sh = wh + 2 * inflate
     chamfer = min(bevel, max(min(sw, sh) / 2 - 1, 0))

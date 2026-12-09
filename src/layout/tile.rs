@@ -35,9 +35,9 @@ use crate::render_helpers::material::ring::{self, BeamFrame};
 use crate::render_helpers::material::view::{self, SwingFrom, ViewPose};
 use crate::render_helpers::material::{
     apply_resolved, background_mapping, bevel_depth, drawn_area, glass_signal_inputs, jelly_state,
-    material_frame, ElementView, GlassSignalFingerprint, GlassSignalInputs, InputFingerprint,
-    JellyFingerprint, JellyUniforms, MaterialFrame, MaterialRenderConfig, MaterialRenderElement,
-    MaterialState, SignalUniforms,
+    material_frame, slab_reach, ElementView, GlassSignalFingerprint, GlassSignalInputs,
+    InputFingerprint, JellyFingerprint, JellyUniforms, MaterialFrame, MaterialRenderConfig,
+    MaterialRenderElement, MaterialState, SignalUniforms,
 };
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
@@ -1313,7 +1313,7 @@ impl<W: LayoutElement> Tile<W> {
                 crate::render_helpers::signal::slab_in_view(
                     Point::default(),
                     self.tile_size(),
-                    material.material().glass.bevel,
+                    slab_reach(&material.material().glass, self.scale),
                     screen_view,
                 )
             })
@@ -2616,7 +2616,12 @@ impl<W: LayoutElement> Tile<W> {
 
         let material = self.material.as_ref()?;
         let glass = &material.material().glass;
-        if !slab_in_view(location, self.tile_size(), glass.bevel, view) {
+        if !slab_in_view(
+            location,
+            self.tile_size(),
+            slab_reach(glass, self.scale),
+            view,
+        ) {
             return None;
         }
         let time = self.clock.optic_time(now);
@@ -2663,13 +2668,13 @@ impl<W: LayoutElement> Tile<W> {
         {
             return !drawn.overlaps(view);
         }
-        let bevel = material.material().glass.bevel;
+        let reach = slab_reach(&material.material().glass, self.scale);
         let size = self.tile_size();
         let bobbed = location + self.bob_offset();
         let bbox = self.window.buf_bbox().to_f64();
         let buffers = Rectangle::new(bobbed + self.window_loc() + bbox.loc, bbox.size);
-        !(slab_in_view(location, size, bevel, view)
-            || slab_in_view(bobbed, size, bevel, view)
+        !(slab_in_view(location, size, reach, view)
+            || slab_in_view(bobbed, size, reach, view)
             || buffers.overlaps(view))
     }
 

@@ -17,16 +17,19 @@ Coordinates are element-local logical px, y down, +z toward the viewer.
 ## Slab and ray model
 
 The glass is a slab behind the window. `material_frame` inflates the window
-rect by `bevel` less the larger of `|offset-x|` and `|offset-y|` on every side
-(rounded up to physical pixels) and slides it by the offset: that is the
-silhouette, which stays fixed. The face is the silhouette narrowed by the
-chamfer on every side; it trails the jelly, moved by `mat_jelly_move` and
-resized by `mat_jelly_resize`. The chamfer is `bevel`, limited to half the
-slab's smaller side less 1 px, so a window too small for the band renders as
-all face. The window's corner radii are refitted to the face box by one
-proportional reduction (`fitRadii`), and the silhouette's radii are the face's
-plus the chamfer. Coverage falls from 1 to 0 over one physical pixel inside
-the silhouette.
+rect uniformly on every side by the larger of `bevel - max(|offset-x|,
+|offset-y|)` and the corner-and-AA coverage minimum (`coverage_inflate` in
+`frame.rs`, which keeps every point of the window geometry at signed distance
+`<= -1/scale` inside the silhouette for `bevel > 0`, corners included, and is 0
+when `bevel` is 0), rounded up to physical pixels, then slides it by the
+rounded `(offset-x, offset-y)`: that is the silhouette, which stays fixed. The
+face is the silhouette narrowed by the chamfer on every side; it trails the
+jelly, moved by `mat_jelly_move` and resized by `mat_jelly_resize`. The chamfer
+is `bevel`, limited to half the slab's smaller side less 1 px, so a window too
+small for the band renders as all face. The window's corner radii are refitted
+to the face box by one proportional reduction (`fitRadii`), and the
+silhouette's radii are the face's plus the chamfer. Coverage falls from 1 to 0
+over one physical pixel inside the silhouette.
 
 The glass is a height field over the backdrop plane. The orthographic view
 ray, refracted at a normal `n` with `1 / ior`, is `t`; it meets the backdrop

@@ -850,10 +850,10 @@ impl Material {
 
     /// Checks the cross-parameter rule and each optic's validation rules.
     ///
-    /// `material_frame` derives the uniform inflation as
-    /// `bevel - max(|offset-x|, |offset-y|)`. A negative inflation would put
-    /// the slab inside the window on one side, which has no meaning, so the
-    /// offsets are bounded by the bevel rather than clamped silently.
+    /// `offset-x` and `offset-y` are bounded by `bevel` so a pane shift never
+    /// exceeds the bevel width; `material_frame` inflates the slab uniformly by
+    /// `max(bevel - max(|offset-x|, |offset-y|), coverage_inflate)` so the slab
+    /// still covers the whole window geometry and corners.
     pub(crate) fn validate(&self) -> Result<(), String> {
         // Optic rules run before resolution: `resolve` relies on them.
         if let Some(aurora) = &self.glass.aurora {

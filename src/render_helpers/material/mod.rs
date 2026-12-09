@@ -29,7 +29,7 @@ mod frame;
 
 pub(crate) use self::frame::bevel_depth;
 pub use self::frame::{
-    background_mapping, drawn_area, glass_signal_inputs, jelly_state, material_frame,
+    background_mapping, drawn_area, glass_signal_inputs, jelly_state, material_frame, slab_reach,
     BackgroundMapping, ElementView, GlassSignalFingerprint, GlassSignalInputs, InputFingerprint,
     JellyFingerprint, JellyState, JellyUniforms, MaterialFrame, SignalUniforms,
 };

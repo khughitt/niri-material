@@ -351,17 +351,18 @@ void slabFrame(out float chamfer) {
     vec2 inner_center = center + mat_jelly_move;
 
     // `mat_corner_radius` is fitted to the *window*, but neither SDF box is
-    // the window: the inner face is the window narrowed on both axes by
-    // 2 * max(|offset-x|, |offset-y|), then translated by the offset
-    // (defaults, 100 px window: slab 112, inner face 88). Refit to the box
+    // the window: `material_frame` inflates the slab uniformly by at least
+    // `bevel - max(|offset-x|, |offset-y|)` and at least the corner+AA
+    // coverage minimum, then translates it by the offset; the inner face is
+    // that slab narrowed by `chamfer` on every side (which can still be
+    // narrower than the window). Refit to the box
     // actually being drawn. The reduction is proportional across all four
     // corners, never per-corner clamping, which would shrink a large radius
     // whose neighbour is small.
     // Fit against whichever box binds harder. Jelly scales `inner_half`
     // while `half_ext` stays fixed, so a positive resize can leave the inner
-    // face wider than (outer - 2 * chamfer): at the 112/88 geometry a
-    // full-flex resize reaches an inner edge near 90.4, and 90.4 + 2 * 12
-    // overflows the 112 px outer edge. Constraining the *inner* radius by
+    // face wider than (outer - 2 * chamfer): a full-flex resize can push the
+    // inner face past `half_ext - chamfer`. Constraining the *inner* radius by
     // both keeps `outer = inner + chamfer` exactly true, which the bevel
     // normal below depends on — it takes its slope from the height field
     // between the inner and outer boundaries, so a separately fitted outer
@@ -417,17 +418,18 @@ void slabSurface(vec2 p, out float coverage, out vec3 normal, out float outerDis
     vec2 inner_center = center + mat_jelly_move;
 
     // `mat_corner_radius` is fitted to the *window*, but neither SDF box is
-    // the window: the inner face is the window narrowed on both axes by
-    // 2 * max(|offset-x|, |offset-y|), then translated by the offset
-    // (defaults, 100 px window: slab 112, inner face 88). Refit to the box
+    // the window: `material_frame` inflates the slab uniformly by at least
+    // `bevel - max(|offset-x|, |offset-y|)` and at least the corner+AA
+    // coverage minimum, then translates it by the offset; the inner face is
+    // that slab narrowed by `chamfer` on every side (which can still be
+    // narrower than the window). Refit to the box
     // actually being drawn. The reduction is proportional across all four
     // corners, never per-corner clamping, which would shrink a large radius
     // whose neighbour is small.
     // Fit against whichever box binds harder. Jelly scales `inner_half`
     // while `half_ext` stays fixed, so a positive resize can leave the inner
-    // face wider than (outer - 2 * chamfer): at the 112/88 geometry a
-    // full-flex resize reaches an inner edge near 90.4, and 90.4 + 2 * 12
-    // overflows the 112 px outer edge. Constraining the *inner* radius by
+    // face wider than (outer - 2 * chamfer): a full-flex resize can push the
+    // inner face past `half_ext - chamfer`. Constraining the *inner* radius by
     // both keeps `outer = inner + chamfer` exactly true, which the bevel
     // normal below depends on — it takes its slope from the height field
     // between the inner and outer boundaries, so a separately fitted outer

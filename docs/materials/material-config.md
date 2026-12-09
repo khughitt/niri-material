@@ -204,9 +204,17 @@ pyramid for the selected per-target source and reuses it until that source
 changes.
 
 The slab uses `thickness` as its depth. Its frame is the window rectangle
-inflated by `bevel - max(abs(offset-x), abs(offset-y))`, then translated by
-the offsets. Its inner corners follow the window's effective
-`geometry-corner-radius`; the outer corners add the drawn chamfer.
+inflated uniformly by `max(bevel - max(abs(offset-x), abs(offset-y)),
+coverage_inflate)` (rounded up to physical pixels), then translated by the
+rounded `offset-x` and `offset-y`. `coverage_inflate` is the exact minimum
+inflation that keeps the whole window geometry (all four corners and the 1-px
+anti-aliasing margin when `bevel > 0`) inside the silhouette: for `bevel > 0`
+with `delta = max(bevel - 1/scale, 0)`, it is `max(|ox|, |oy|) + 1/scale` when
+`||ox| - |oy|| >= delta`, and
+`bevel + (|ox| + |oy|)/2 - sqrt(delta^2/2 - ((|ox| - |oy|)/2)^2)` otherwise.
+Zero offset keeps `inflate = bevel`, and `bevel 0` keeps `inflate = 0`. Its
+inner corners follow the window's effective `geometry-corner-radius`; the outer
+corners add the drawn chamfer.
 
 ## Optics
 

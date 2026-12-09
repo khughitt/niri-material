@@ -444,26 +444,69 @@ fn uv_rect(inner: Rectangle<f64, Logical>, area: Rectangle<f64, Logical>) -> [f3
     ]
 }
 
+/// Minimum uniform inflation so the slab silhouette covers every point of the
+/// window geometry (corners included) with full anti-aliased coverage
+/// (`d <= -eps`) whenever `bevel > 0`.
+///
+/// For far-side slab margins `m_x = inflate - ox`, `m_y = inflate - oy` and
+/// outer corner radius `r_inner + chamfer` (with `r_inner <= r_win` and
+/// `chamfer <= bevel`), containing the window's rounded rectangle inside
+/// `{p : sd_slab(p) <= -eps}` reduces — independently of all four corner
+/// radii — to `m_x >= eps`, `m_y >= eps`, and
+/// `max(delta - (m_x - eps), 0)^2 + max(delta - (m_y - eps), 0)^2 <= delta^2`,
+/// where `delta = (bevel - eps).max(0)`.
+fn coverage_inflate(bevel: f64, ox: f64, oy: f64, eps: f64) -> f64 {
+    if bevel <= 0. {
+        return 0.;
+    }
+    let delta = (bevel - eps).max(0.);
+    let diff = (ox - oy).abs();
+    if diff >= delta {
+        ox.max(oy) + eps
+    } else {
+        let half_diff = 0.5 * diff;
+        bevel + 0.5 * (ox + oy) - (0.5 * delta * delta - half_diff * half_diff).sqrt()
+    }
+}
+
+/// Physical-pixel-aligned uniform inflation and translation for `glass`.
+fn slab_inflate_and_offset(glass: &ResolvedGlass, scale: f64) -> (f64, Point<f64, Logical>) {
+    let ceil = |v: f64| (v * scale).ceil() / scale;
+    let round = |v: f64| (v * scale).round() / scale;
+
+    let offset = Point::<f64, Logical>::from((round(glass.offset_x), round(glass.offset_y)));
+    let base_inflate = glass.bevel - glass.offset_x.abs().max(glass.offset_y.abs());
+    let aa = if glass.bevel > 0. { 1. / scale } else { 0. };
+    let cover = coverage_inflate(glass.bevel, offset.x.abs(), offset.y.abs(), aa);
+    let inflate = ceil(base_inflate.max(cover));
+    (inflate, offset)
+}
+
+/// Maximum distance the resting slab extends past the window geometry on any
+/// side, in logical px. Used by visibility/culling checks (`slab_in_view`) as a
+/// superset of the drawn slab.
+pub fn slab_reach(glass: &ResolvedGlass, scale: f64) -> f64 {
+    let (inflate, offset) = slab_inflate_and_offset(glass, scale);
+    inflate + offset.x.abs().max(offset.y.abs())
+}
+
 /// Computes the element frame for a window at `win_geo` whose rendered
 /// texture covers `tex_geo` (both absolute logical rects).
 ///
-/// The slab is the window rect inflated by `bevel - max(|offset-x|,
-/// |offset-y|)` on every side, then slid by (`offset-x`, `offset-y`), so the
-/// chamfer spans the whole widest visible band. The inflation is aligned to
-/// physical pixels the way Shadow's is, so the element geometry and damage
-/// stay exact.
+/// The slab is the window rect inflated uniformly by at least
+/// `bevel - max(|offset-x|, |offset-y|)` and at least the corner-and-AA
+/// coverage minimum (`coverage_inflate`), rounded up to physical pixels, then
+/// slid by the rounded (`offset-x`, `offset-y`). That preserves the pane shift
+/// while guaranteeing the whole window geometry (corners included) sits inside
+/// full slab coverage. The inflation is aligned to physical pixels the way
+/// Shadow's is, so the element geometry and damage stay exact.
 pub fn material_frame(
     win_geo: Rectangle<f64, Logical>,
     tex_geo: Rectangle<f64, Logical>,
     glass: &ResolvedGlass,
     scale: f64,
 ) -> MaterialFrame {
-    let ceil = |v: f64| (v * scale).ceil() / scale;
-    let round = |v: f64| (v * scale).round() / scale;
-
-    let offset_max = glass.offset_x.abs().max(glass.offset_y.abs());
-    let inflate = ceil(glass.bevel - offset_max);
-    let offset = Point::<f64, Logical>::from((round(glass.offset_x), round(glass.offset_y)));
+    let (inflate, offset) = slab_inflate_and_offset(glass, scale);
     let slab = Rectangle::new(
         win_geo.loc - Point::from((inflate, inflate)) + offset,
         win_geo.size + Size::from((inflate * 2., inflate * 2.)),
@@ -848,19 +891,19 @@ mod tests {
 
         let frame = material_frame(win, win, &glass, 1.);
 
-        // inflate = 12 - 6 = 6, then slid by 6: the slab's top-left lands on
-        // the window's top-left and the band is entirely right/bottom.
+        // Coverage minimum at bevel 12, offset (6, 6), scale 1 (aa = 1):
+        // 12 + 6 - sqrt(11^2 / 2) = 10.222 -> ceil = 11, then slid by (6, 6),
+        // leaving +5 margin on top/left (clearing the outer corner arc + AA)
+        // and +17 on right/bottom while keeping the exact (6, 6) center shift.
         assert_eq!(
             frame.area,
-            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+            Rectangle::new(Point::new(95., 45.), Size::new(222., 122.))
         );
         assert_eq!(frame.chamfer, 12.);
     }
 
     #[test]
-    fn material_frame_defaults_match_the_pre_change_geometry() {
-        // Pins the re-parameterization: the shipped defaults
-        // produce exactly the frame the old lip 6 / shift 6 constants did.
+    fn material_frame_defaults_cover_window_with_shipped_shift() {
         let glass = ResolvedGlass::default();
         let win = Rectangle::new(Point::new(100., 50.), Size::new(200., 100.));
 
@@ -868,28 +911,196 @@ mod tests {
 
         assert_eq!(
             frame.area,
-            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+            Rectangle::new(Point::new(95., 45.), Size::new(222., 122.))
         );
         assert_eq!(frame.chamfer, 12.);
+        assert_eq!(slab_reach(&glass, 1.), 17.);
     }
 
     #[test]
     fn material_frame_clamps_the_chamfer_on_a_tiny_window() {
-        let tiny = Rectangle::new(Point::new(0., 0.), Size::new(8., 8.));
+        let tiny = Rectangle::new(Point::new(0., 0.), Size::new(4., 4.));
         let mut glass = ResolvedGlass::default();
         glass.bevel = 12.;
 
         // Zero offset inflates by the whole bevel, so the slab always grows
-        // faster than the band: 8x8 becomes 32x32, half 16, cap 15. The clamp
-        // is unreachable this way no matter how large the bevel gets.
+        // faster than the band: 4x4 becomes 28x28, half 14, cap 13 >= 12.
         glass.offset_x = 0.;
         glass.offset_y = 0.;
         assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 12.);
 
-        // Offsetting by the full bevel drops the inflation to zero, so the
-        // slab stays 8x8: half is 4 and the band the shader draws is 3.
-        glass.offset_x = 12.;
-        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 3.);
+        // A moderate offset (3, 3) still uses base inflate = 9 (exceeding the
+        // coverage minimum 7.22), so 4x4 becomes 22x22: half is 11 and the
+        // band the shader draws clamps to 10.
+        glass.offset_x = 3.;
+        glass.offset_y = 3.;
+        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 10.);
+    }
+
+    /// Mirrors `fitRadii` in `prelude.frag` (CSS corner-overlap fitting).
+    fn fit_radii(r: [f64; 4], half_ext: DVec2) -> [f64; 4] {
+        let edge = 2. * half_ext;
+        let k = (edge.x / (r[0] + r[1]).max(1e-6))
+            .min(edge.x / (r[3] + r[2]).max(1e-6))
+            .min(edge.y / (r[0] + r[3]).max(1e-6))
+            .min(edge.y / (r[1] + r[2]).max(1e-6))
+            .min(1.);
+        r.map(|v| v * k)
+    }
+
+    #[test]
+    fn slab_always_covers_the_whole_window_geometry() {
+        use super::super::bevel::sd_rounded_box;
+
+        let check_case = |win: Rectangle<f64, Logical>,
+                          glass: &ResolvedGlass,
+                          radii: [f64; 4],
+                          scale: f64| {
+            let frame = material_frame(win, win, glass, scale);
+            let slab_half = DVec2::new(frame.slab.size.w / 2., frame.slab.size.h / 2.);
+            let slab_center = DVec2::new(
+                frame.slab.loc.x + slab_half.x,
+                frame.slab.loc.y + slab_half.y,
+            );
+            let win_half = DVec2::new(win.size.w / 2., win.size.h / 2.);
+            let win_center = DVec2::new(win.loc.x + win_half.x, win.loc.y + win_half.y);
+
+            // Pane shift is preserved: the slab center still translates by the rounded offset.
+            let expected_shift = DVec2::new(
+                (glass.offset_x * scale).round() / scale,
+                (glass.offset_y * scale).round() / scale,
+            );
+            let got_shift = slab_center - win_center;
+            assert!(
+                    (got_shift - expected_shift).length() < 1e-9,
+                    "shift lost for bevel={} off=({}, {}) scale={scale}: got {got_shift}, want {expected_shift}",
+                    glass.bevel,
+                    glass.offset_x,
+                    glass.offset_y
+                );
+
+            // Fit window corner radii to the window (as the tile passes `mat_corner_radius`),
+            // then to the slab face box (as `slabSurface` does).
+            let win_r = fit_radii(radii, win_half);
+            let chamfer = f64::from(frame.chamfer);
+            let inner_r = fit_radii(win_r, slab_half - DVec2::splat(chamfer));
+            let outer_r = inner_r.map(|r| r + chamfer);
+
+            // For bevel > 0, require full coverage (`d <= -1/scale`, i.e. `coverage == 1`)
+            // across the entire window rounded box; for bevel == 0, `d <= 0`.
+            let max_d = if glass.bevel > 0. { -1. / scale } else { 0. };
+
+            // Check straight-edge midpoints and dense samples along all four corner arcs.
+            let mut worst = f64::NEG_INFINITY;
+            let mut worst_pt = DVec2::ZERO;
+            let mut sample = |p: DVec2| {
+                let d = sd_rounded_box(p - slab_center, slab_half, outer_r);
+                if d > worst {
+                    worst = d;
+                    worst_pt = p;
+                }
+            };
+
+            // Midpoints of the four window edges.
+            sample(win_center + DVec2::new(-win_half.x, 0.));
+            sample(win_center + DVec2::new(win_half.x, 0.));
+            sample(win_center + DVec2::new(0., -win_half.y));
+            sample(win_center + DVec2::new(0., win_half.y));
+
+            // All four corners: TL (r[0]), TR (r[1]), BR (r[2]), BL (r[3]).
+            let corners = [
+                (DVec2::new(-1., -1.), win_r[0]),
+                (DVec2::new(1., -1.), win_r[1]),
+                (DVec2::new(1., 1.), win_r[2]),
+                (DVec2::new(-1., 1.), win_r[3]),
+            ];
+            for (sign, r) in corners {
+                let arc_center = win_center + sign * (win_half - DVec2::splat(r));
+                for i in 0..=32 {
+                    let a = std::f64::consts::FRAC_PI_2 * f64::from(i) / 32.;
+                    let p = arc_center + sign * DVec2::new(a.cos() * r, a.sin() * r);
+                    sample(p);
+                }
+            }
+
+            // Also verify physical pixel centers inside the window's rounded box
+            // along a band near each edge.
+            let px = 1. / scale;
+            let x0 = (win.loc.x * scale).floor() as i64;
+            let x1 = ((win.loc.x + win.size.w) * scale).ceil() as i64;
+            let y0 = (win.loc.y * scale).floor() as i64;
+            let y1 = ((win.loc.y + win.size.h) * scale).ceil() as i64;
+            let margin_px = 40i64;
+            for iy in y0..y1 {
+                let near_y = iy < y0 + margin_px || iy >= y1 - margin_px;
+                for ix in x0..x1 {
+                    if !near_y && ix >= x0 + margin_px && ix < x1 - margin_px {
+                        continue;
+                    }
+                    let p = DVec2::new((ix as f64 + 0.5) * px, (iy as f64 + 0.5) * px);
+                    if sd_rounded_box(p - win_center, win_half, win_r) <= 0. {
+                        sample(p);
+                    }
+                }
+            }
+
+            assert!(
+                worst <= max_d + 1e-9,
+                "window point {worst_pt} outside slab coverage (d={worst:.4} > {max_d:.4}) \
+                     for bevel={} off=({}, {}) radii={radii:?} scale={scale} slab={:?}",
+                glass.bevel,
+                glass.offset_x,
+                glass.offset_y,
+                frame.slab
+            );
+        };
+
+        let win = Rectangle::new(Point::new(100., 80.), Size::new(200., 120.));
+
+        // 1. Live prism.kdl case from material-b8f1a9 (bevel 14, offset -4/-8, radius 20).
+        let live = ResolvedGlass {
+            bevel: 14.,
+            offset_x: -4.,
+            offset_y: -8.,
+            ..ResolvedGlass::default()
+        };
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            check_case(win, &live, [20.; 4], scale);
+        }
+
+        // 2. Sweep of bevels, offsets up to bevel (both signs, both axes), corner radii (sharp,
+        //    uniform, stadium, asymmetric), and integer + fractional scales.
+        let radii_cases: [[f64; 4]; 6] = [
+            [0.; 4],
+            [8.; 4],
+            [20.; 4],
+            [60.; 4],
+            [0., 20., 0., 20.],
+            [20., 0., 12., 4.],
+        ];
+        let win_frac = Rectangle::new(Point::new(100.4, 80.8), Size::new(180., 110.));
+        for bevel in [0., 0.5, 6., 12., 14.] {
+            let fracs: &[f64] = if bevel == 0. {
+                &[0.]
+            } else {
+                &[-1., -0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75, 1.]
+            };
+            for &fx in fracs {
+                for &fy in fracs {
+                    let glass = ResolvedGlass {
+                        bevel,
+                        offset_x: bevel * fx,
+                        offset_y: bevel * fy,
+                        ..ResolvedGlass::default()
+                    };
+                    for &radii in &radii_cases {
+                        check_case(win, &glass, radii, 1.);
+                    }
+                    check_case(win_frac, &glass, [20., 0., 12., 4.], 1.25);
+                    check_case(win_frac, &glass, [20.; 4], 1.5);
+                }
+            }
+        }
     }
 
     #[test]

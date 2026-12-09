@@ -241,7 +241,8 @@ Only sustained motion and moving optics put a window on a clock.
 boundary (`next_boundary`: every 125 ms for `Breathe`, 37.5 ms for `Pulse`,
 four samples on each 50 ms `Flash` edge) and the optics' next change (an
 Aurora with `drift-hz` above 0), and only while the slab band, the tile
-inflated by `bevel`, is in the output's view (`slab_in_view`). Tiles report
+inflated by `slab_reach` (`inflate + max(|offset-x|, |offset-y|)`), is in the
+output's view (`slab_in_view`). Tiles report
 during rendering, so a hidden workspace or an output that is off reports
 nothing. Each output keeps the earliest report (`SignalTicks`) and
 `arm_signal_timer` arms one timer for it after each render. Finite motion,
