@@ -263,12 +263,26 @@ pub struct JellyUniforms {
     pub time: f32,
 }
 
+/// The direction toward the key light for `azimuth` degrees clockwise from
+/// up, element-local with y down, scaled so its larger component is 1; the
+/// shader normalizes it. At the neutral 315 that is the diagonal `[-1, -1]`
+/// exactly, so neutral glass renders bit for bit as it did before the
+/// parameter existed (docs/materials/glass-optics.md#key-light).
+pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
+    let (sin, cos) = azimuth.to_radians().sin_cos();
+    let (x, y) = (sin as f32, -cos as f32);
+    let scale = x.abs().max(y.abs());
+    [x / scale, y / scale]
+}
+
 /// Uniform values for the signal responses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalUniforms {
     pub accent: [f32; 4],
     pub level: f32,
     pub breath: f32,
+    /// Direction toward the key light, swayed under `attention "rim-orbit"`,
+    /// and the level that tints the glint with the accent.
     pub light: [f32; 3],
     pub impulse_env: [f32; 4],
     pub impulse_prog: [f32; 4],
@@ -287,12 +301,13 @@ pub struct SignalUniforms {
 
 impl SignalUniforms {
     /// A window with no signal: bit-identical to today's output.
-    pub fn quiet(response: &niri_config::ResolvedResponse) -> Self {
+    pub fn quiet(glass: &ResolvedGlass, response: &niri_config::ResolvedResponse) -> Self {
+        let direction = key_light_direction(glass.key_light_azimuth);
         Self {
             accent: [0.; 4],
             level: 0.,
             breath: 0.,
-            light: [-1., -1., 0.],
+            light: [direction[0], direction[1], 0.],
             impulse_env: [0.; 4],
             impulse_prog: [0.; 4],
             impulse_rgb: [[0.; 3]; 4],
@@ -318,15 +333,17 @@ impl SignalUniforms {
     pub fn from_frame(
         frame: &SignalFrame,
         glass_signal: &GlassSignalInputs,
+        glass: &ResolvedGlass,
         response: &niri_config::ResolvedResponse,
     ) -> Self {
+        let direction = key_light_direction(glass.key_light_azimuth);
         let light = if response.attention == niri_config::AttentionResponse::RimOrbit {
-            let base = -3. * std::f32::consts::FRAC_PI_4;
+            let base = direction[1].atan2(direction[0]);
             let sway = frame.level * std::f32::consts::FRAC_PI_2 * (2. * frame.breath - 1.) / 2.;
             let angle = base + sway;
             [angle.cos(), angle.sin(), frame.level]
         } else {
-            [-1., -1., 0.]
+            [direction[0], direction[1], 0.]
         };
         let mut impulse_rgb = [[0.; 3]; 4];
         let mut impulse_env = [0.; 4];
@@ -1220,8 +1237,8 @@ mod tests {
             (AttentionResponse::None, false),
         ] {
             r.attention = attention;
-            let u = SignalUniforms::from_frame(&frame, &g, &r);
-            let quiet = SignalUniforms::quiet(&r).light;
+            let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
+            let quiet = SignalUniforms::quiet(&ResolvedGlass::default(), &r).light;
             assert_eq!(u.light != quiet, moves, "{attention:?}");
         }
     }
@@ -1314,7 +1331,7 @@ mod tests {
         use crate::render_helpers::signal::{color_linear, SignalFrame};
 
         let mut r = ResolvedResponse::default();
-        let quiet = SignalUniforms::quiet(&r);
+        let quiet = SignalUniforms::quiet(&ResolvedGlass::default(), &r);
         assert_eq!(quiet.focus, [0., 0., 0., 0.]);
         assert_eq!(quiet.ring, [8., 2.6, 1., 1.], "gap, width, glow, rest");
         assert_eq!(quiet.ring_accent, 1.);
@@ -1341,7 +1358,7 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.accent,
             [1., 0.5, 0., 0.25],
@@ -1350,12 +1367,21 @@ mod tests {
         assert_eq!(u.focus, [1., 1234.5, 0.5, 1.], "focus, head, env, decay");
         assert_eq!(u.ring, [8., 2.6, 1., 1.]);
         r.ring_rest = 0.;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring[3], 0.);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).ring[3],
+            0.
+        );
         r.ring_accent = 0.;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring_accent, 0.);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).ring_accent,
+            0.
+        );
 
         r.focus = FocusResponse::None;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).response[2], 0);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).response[2],
+            0
+        );
 
         // All four accent/focus selector combinations reach the shader independently.
         use niri_config::AccentResponse;
@@ -1367,7 +1393,7 @@ mod tests {
         ] {
             r.accent = accent;
             r.focus = focus;
-            let u = SignalUniforms::from_frame(&frame, &g, &r);
+            let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
             assert_eq!([u.response[0], u.response[2]], want, "{accent:?} {focus:?}");
         }
     }
@@ -1406,7 +1432,7 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.impulse_rgb[0],
             [0.5, 0.25, 0.],
@@ -1425,11 +1451,102 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.impulse_rgb[0],
             [1., 1., 1.],
             "no accent falls back to white"
+        );
+    }
+
+    #[test]
+    fn the_key_light_direction_points_at_its_azimuth() {
+        assert_eq!(
+            key_light_direction(315.),
+            [-1., -1.],
+            "the neutral azimuth is the exact diagonal the shader normalized before the parameter"
+        );
+        for (azimuth, want) in [
+            (0., [0., -1.]),
+            (90., [1., 0.]),
+            (180., [0., 1.]),
+            (270., [-1., 0.]),
+            (360., [0., -1.]),
+            (135., [1., 1.]),
+        ] {
+            let [x, y] = key_light_direction(azimuth);
+            assert!(
+                (x - want[0]).abs() < 1e-6 && (y - want[1]).abs() < 1e-6,
+                "{azimuth}: ({x}, {y})"
+            );
+        }
+    }
+
+    #[test]
+    fn the_resting_light_is_the_key_light() {
+        let r = niri_config::ResolvedResponse::default();
+        assert_eq!(
+            SignalUniforms::quiet(&ResolvedGlass::default(), &r).light,
+            [-1., -1., 0.]
+        );
+        let side = ResolvedGlass {
+            key_light_azimuth: 90.,
+            ..ResolvedGlass::default()
+        };
+        let [x, y, level] = SignalUniforms::quiet(&side, &r).light;
+        assert!((x - 1.).abs() < 1e-6 && y.abs() < 1e-6 && level == 0.);
+    }
+
+    #[test]
+    fn rim_orbit_sways_about_the_key_light() {
+        let frame = |breath| SignalFrame {
+            accent: None,
+            level: 1.,
+            breath,
+            impulses: Default::default(),
+            presence: 0.,
+            tint_chroma: None,
+            focus: 0.,
+            beam: BeamFrame::REST,
+        };
+        let r = niri_config::ResolvedResponse::default();
+        let light = |glass: &ResolvedGlass, breath| {
+            let frame = frame(breath);
+            let g = glass_signal_inputs(&frame, glass, &r);
+            SignalUniforms::from_frame(&frame, &g, glass, &r).light
+        };
+        // The neutral azimuth sways about the top left exactly as before the parameter.
+        let top_left = -3. * std::f32::consts::FRAC_PI_4;
+        for breath in [0., 0.5, 1.] {
+            let angle = top_left + std::f32::consts::FRAC_PI_2 * (2. * breath - 1.) / 2.;
+            assert_eq!(
+                light(&ResolvedGlass::default(), breath),
+                [angle.cos(), angle.sin(), 1.],
+                "breath {breath}"
+            );
+        }
+        // A light from the right sways between the lower and upper right.
+        let side = ResolvedGlass {
+            key_light_azimuth: 90.,
+            ..ResolvedGlass::default()
+        };
+        let [x, y, _] = light(&side, 1.);
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((x - d).abs() < 1e-6 && (y - d).abs() < 1e-6, "({x}, {y})");
+        let [x, y, _] = light(&side, 0.5);
+        assert!((x - 1.).abs() < 1e-6 && y.abs() < 1e-6, "({x}, {y})");
+    }
+
+    #[test]
+    fn the_glint_and_the_highlight_take_the_key_light_colour() {
+        let main = include_str!("../shaders/material/main.frag");
+        let line = "vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));";
+        assert!(main.contains(line), "main.frag lacks `{line}`");
+        let highlight = include_str!("../shaders/material/edge_highlight.frag");
+        let line = "return specular + mat_key_light_color * (mat_edge_highlight * tilt * lobe);";
+        assert!(
+            highlight.contains(line),
+            "edge_highlight.frag lacks `{line}`"
         );
     }
 
@@ -1457,7 +1574,8 @@ mod tests {
                         beam: BeamFrame::REST,
                     };
                     let g = glass_signal_inputs(&frame, &ResolvedGlass::default(), &r);
-                    let [x, y, _] = SignalUniforms::from_frame(&frame, &g, &r).light;
+                    let [x, y, _] =
+                        SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).light;
                     assert!(
                         x.hypot(y) >= 0.99,
                         "{attention:?} {level} {breath}: ({x}, {y})"

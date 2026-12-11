@@ -234,6 +234,37 @@ fn focus_response_fields_parse_and_default() {
 }
 
 #[test]
+fn key_light_resolves_and_defaults_to_white_from_the_top_left() {
+    let written = do_parse(
+        r##"material "sun" { glass { key-light-color "#ffb060"; key-light-azimuth 270; }; }"##,
+    );
+    let glass = written.materials[0].resolve().glass;
+    assert_eq!(
+        glass.key_light_color,
+        Color::from_rgba8_unpremul(0xff, 0xb0, 0x60, 0xff)
+    );
+    assert_eq!(glass.key_light_azimuth, 270.);
+
+    let omitted = do_parse(r#"material "plain" { glass {}; }"#);
+    let glass = omitted.materials[0].resolve().glass;
+    assert_eq!(
+        glass.key_light_color,
+        Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff)
+    );
+    assert_eq!(glass.key_light_azimuth, 315.);
+}
+
+#[test]
+fn key_light_azimuth_rejects_values_outside_a_turn() {
+    for value in ["-1", "361"] {
+        let err = do_parse_err(&format!(
+            "material \"sun\" {{ glass {{ key-light-azimuth {value}; }}; }}\n"
+        ));
+        assert!(err.contains("value must be between 0 and 360"), "{err}");
+    }
+}
+
+#[test]
 fn ring_width_must_be_positive_but_may_be_fractional() {
     let err = parse_files_err(&[(
         "config.kdl",
@@ -986,6 +1017,8 @@ fn material_parses_full_glass_block() {
             noise: ResolvedNoise::default(),
             saturation: ResolvedSaturation::default(),
             light_ior: 6.,
+            key_light_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
+            key_light_azimuth: 315.,
         }
     );
 }

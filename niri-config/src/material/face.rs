@@ -4,15 +4,15 @@
 //!
 //! The terms mirror `main.frag`'s flat face: reflection and the facing term
 //! vanish there, so the face is the transmitted backdrop plus the specular
-//! floor. A test in `src/render_helpers/surface_remap.rs` checks the shader
-//! still carries these constants.
+//! floor in the key light's colour. A test in `src/render_helpers/surface_remap.rs` checks the
+//! shader still carries these constants.
 
 use super::ResolvedGlass;
-use crate::oklab::linear_to_srgb;
+use crate::oklab::{linear_to_srgb, srgb_to_linear};
 
 /// Neutral reference backdrop, linear.
 pub const B_REF: f64 = 0.2;
-/// `main.frag`: `vec3 specular = vec3(fresnel * (0.15 + 0.85 * facing));`.
+/// `main.frag`: `vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));`.
 pub const SPECULAR_FLOOR: f64 = 0.15;
 /// The shader's floor on the attenuation coefficient.
 pub const COEFF_FLOOR: f64 = 0.001;
@@ -41,7 +41,9 @@ pub fn transmission(glass: &ResolvedGlass) -> f64 {
 pub fn face_linear(glass: &ResolvedGlass, backdrop: [f64; 3]) -> [f64; 3] {
     let t = transmittance(glass);
     let f0 = fresnel_f0(glass.ior);
-    [0, 1, 2].map(|i| backdrop[i] * t[i] * (1. - f0) + SPECULAR_FLOOR * f0)
+    let [r, g, b, _] = glass.key_light_color.to_array_unpremul();
+    let key = [r, g, b].map(|c| srgb_to_linear(f64::from(c)));
+    [0, 1, 2].map(|i| backdrop[i] * t[i] * (1. - f0) + key[i] * (SPECULAR_FLOOR * f0))
 }
 
 /// The reference swatch: the face over `B_REF`, sRGB-encoded in 0..1.
@@ -132,6 +134,23 @@ mod tests {
         assert_levels(levels(face_linear(&d20, [0.; 3])), [7, 7, 7], 1);
         assert_levels(levels(face_linear(&d20, [B_REF; 3])), [13, 24, 24], 1);
         assert_levels(levels(face_linear(&d20, [1.; 3])), [28, 53, 54], 1);
+    }
+
+    #[test]
+    fn the_specular_floor_takes_the_key_light_colour() {
+        let warm = ResolvedGlass {
+            key_light_color: "#ff8000".parse().unwrap(),
+            ..live()
+        };
+        let floor = SPECULAR_FLOOR * fresnel_f0(1.28);
+        let (white, tinted) = (face_linear(&live(), [0.; 3]), face_linear(&warm, [0.; 3]));
+        assert_eq!(
+            white, [floor; 3],
+            "a white key light leaves the floor neutral"
+        );
+        assert_eq!(tinted[0], floor);
+        assert!((tinted[1] - floor * srgb_to_linear(128. / 255.)).abs() < 1e-9);
+        assert_eq!(tinted[2], 0.);
     }
 
     #[test]
