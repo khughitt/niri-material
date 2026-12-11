@@ -787,6 +787,7 @@ impl<W: LayoutElement> Tile<W> {
                 accent: None,
                 level: niri_ipc::SignalLevel::Quiet,
                 motion: niri_ipc::SignalMotion::Static,
+                sway_rate: None,
                 impulses: vec![],
             });
         let target = (level_value(eff.level), eff.accent.map(color_linear));
@@ -958,7 +959,7 @@ impl<W: LayoutElement> Tile<W> {
             None => (
                 SignalFingerprint::default(),
                 GlassSignalInputs::quiet(glass),
-                SignalUniforms::quiet(glass, &response),
+                SignalUniforms::quiet(&response),
             ),
         };
         jelly.activity = (jelly.activity + glass_signal.activity_add).min(0.999);

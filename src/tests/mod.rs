@@ -7,6 +7,7 @@ mod server;
 mod accent_tint;
 mod animations;
 mod attention_idle;
+mod attention_light;
 mod floating;
 mod focus_swap;
 mod frost_drag;

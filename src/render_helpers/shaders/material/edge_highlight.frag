@@ -18,7 +18,7 @@ float ggxPeakRatio(float x, float alpha) {
 vec3 edge_highlight_specular(vec3 specular, Surface s) {
     if (mat_edge_highlight <= 0.0)
         return specular;
-    vec3 l = normalize(vec3(normalize(mat_sig_light.xy), 1.0));
+    vec3 l = normalize(vec3(normalize(mat_key_light_dir), 1.0));
     vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));
 #ifdef MATERIAL_VIEW
     if (g_view_on)

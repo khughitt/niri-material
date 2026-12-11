@@ -68,7 +68,7 @@ PILOT_CASES=(
 case_prereq() {
     case $1 in
         focus-none-toggle) echo toggle-control ;;
-        idle-resume|reduced-flash|slowdown) echo demand-pulse ;;
+        idle-resume|slowdown) echo demand-pulse ;;
         ten-breathe) echo demand-breathe ;;
         ten-flash) echo demand-flash ;;
         *) echo "" ;;
@@ -468,9 +468,14 @@ dispatch_case() {
         toggle-control)       toggle_control_case toggle-control "$OUT/no-material.kdl"; TOGGLE_N=$STEADY_N ;;
         focus-none-toggle)    focus_toggle_case focus-none-toggle "$OUT/focus-none.kdl" "$TOGGLE_N" ;;
         beam-run)             beam_run_case beam-run "$OUT/beam.kdl" 3 ;;
-        demand-pulse)         steady_about demand-pulse         "$OUT/base.kdl"           "setup_demand pulse"   540; PULSE_N=$STEADY_N ;;
+        # The default response's attention light travels under pulse and breathe
+        # (docs/materials/signals.md#attention-light): 96 steps per swing, so 80/s
+        # under pulse, capped by the nested output's 60 Hz, and 24/s under breathe.
+        # Both counts are derived from the code and not yet measured (material-ca017e);
+        # flash blinks in place on the bucket clock, measured.
+        demand-pulse)         steady_about demand-pulse         "$OUT/base.kdl"           "setup_demand pulse"   1200; PULSE_N=$STEADY_N ;;
         demand-pulse-focused) steady_zero  demand-pulse-focused "$OUT/base.kdl"           setup_demand_focused ;;
-        demand-breathe)       steady_about demand-breathe       "$OUT/base.kdl"           "setup_demand breathe" 160; BREATHE_N=$STEADY_N ;;
+        demand-breathe)       steady_about demand-breathe       "$OUT/base.kdl"           "setup_demand breathe" 480; BREATHE_N=$STEADY_N ;;
         demand-flash)         steady_about demand-flash         "$OUT/base.kdl"           "setup_demand flash"   320; FLASH_N=$STEADY_N ;;
         idle-pulse)           steady_zero  idle-pulse           "$OUT/idle-5s.kdl"        "setup_demand pulse" ;;
         idle-resume)          idle_case    idle-resume          "$OUT/idle-5s.kdl"        "setup_demand pulse"   "$PULSE_N" ;;
@@ -481,7 +486,10 @@ dispatch_case() {
         hidden-tab)           steady_zero  hidden-tab           "$OUT/base.kdl"           setup_hidden_tab ;;
         offscreen-column)     steady_zero  offscreen-column     "$OUT/base.kdl"           setup_offscreen_column ;;
         motion-off)           impulse_none_case motion-off      "$OUT/motion-off.kdl"     setup_motion_off ;;
-        reduced-flash)        steady_about reduced-flash        "$OUT/reduced.kdl"        "setup_demand flash"   "$PULSE_N"; assert_about "reduced-flash vs pulse" "$STEADY_N" "$PULSE_N" 0.15 ;;
+        # Reduced motion rests the default response's attention light, so no
+        # motion is left to redraw: derived from the code, not yet measured
+        # (material-ca017e).
+        reduced-flash)        steady_zero  reduced-flash        "$OUT/reduced.kdl"        "setup_demand flash" ;;
         attention-none)       steady_zero  attention-none       "$OUT/attention-none.kdl" "setup_demand pulse" ;;
         impulse-none)         impulse_none_case impulse-none    "$OUT/impulse-none.kdl"   setup_quiet_ring ;;
         done-pulse)           done_pulse_case done-pulse        "$OUT/base.kdl" ;;

@@ -296,7 +296,7 @@ void main() {
         float facing = 0.0;
         if (length(surfaceNormal.xy) > 0.001)
             facing = max(dot(normalize(surfaceNormal.xy),
-                             normalize(mat_sig_light.xy)), 0.0);
+                             normalize(mat_key_light_dir)), 0.0);
         vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));
 #ifdef MATERIAL_VIEW
         Surface surf = Surface(p, v, surfaceNormal, n, surfaceCosine, fresnel, bevelAcross, acrossDir, slabDist, g_view);
@@ -307,9 +307,6 @@ void main() {
         specular = reflection_specular(specular, surf);
         specular = edge_highlight_specular(specular, surf);
         specular = iridescence_specular(specular, surf);
-        if (mat_sig_accent.w > 0.0 && mat_sig_light.z > 0.0)
-            specular = mix(specular, specular * mat_sig_accent.rgb * 2.0,
-                           mat_sig_light.z * mat_sig_accent.w);
 
         vec3 emissive = vec3(0.0);
 
@@ -327,6 +324,30 @@ void main() {
                      : k == 2 ? mat_sig_impulse_rgb2 : mat_sig_impulse_rgb3;
             float d = (diag - prog) / 0.06;
             emissive += rgb * env * 0.5 * exp(-d * d);
+        }
+
+        // Attention light (docs/materials/signals.md#attention-light): a soft
+        // light on the rim, resting where the key light strikes it and
+        // travelling the face edge. One Gaussian of the distance from its
+        // centre on that edge, so it fades along the rim and into the face
+        // alike and turns a corner without a seam. Across the rim it is full,
+        // or under `attention-width` a second Gaussian about the rim's middle
+        // line, never wider than a sixth of the rim, so the light touches
+        // neither the silhouette nor the face.
+        if (mat_sig_attention_light != vec3(0.0) && g_face_half.x > 0.0 && g_face_half.y > 0.0) {
+            float P;
+            float rest = arcPosition(g_face_center + mat_key_light_dir * g_face_half, 0.0, P);
+            vec2 centre = g_face_center + arcPoint(rest + mat_sig_attention.x * P, 0.0);
+            vec2 onFace = p - max(innerDist, 0.0) * sdRoundedBoxGrad(p - g_face_center, g_face_half, g_face_r);
+            vec2 d = onFace - centre;
+            float sigma = mat_sig_attention.y;
+            float band = 1.0;
+            if (mat_sig_attention.z > 0.0) {
+                float width = min(mat_sig_attention.z, max(innerDist - slabDist, 0.0) / 6.0);
+                float off = 0.5 * (innerDist + slabDist);
+                band = width > 0.0 ? exp(-off * off / (2.0 * width * width)) : 0.0;
+            }
+            emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;
         }
 
         vec3 glassColor = linearToSrgb(transmitted + within + specular + emissive);

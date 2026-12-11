@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-use niri_config::{Color, ResolvedResponse, SignalMotionPolicy};
+use niri_config::{AttentionResponse, Color, ResolvedResponse, SignalMotionPolicy};
 use niri_ipc::{SignalLevel, SignalMotion};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -17,6 +17,10 @@ pub const FLASH_PERIOD: Duration = Duration::from_millis(500);
 pub const FLASH_EDGE: Duration = Duration::from_millis(50);
 const BUCKETS_PER_PERIOD: u32 = 32;
 const FLASH_EDGE_SAMPLES: u32 = 4;
+/// Steps of the travelling attention light per swing. Finer than the breath's
+/// buckets because a position shows a step that a brightness hides: at 96 the
+/// light never moves more than 3.3 % of its travel at once.
+const SWAY_STEPS: u32 = 96;
 const ATTACK: Duration = Duration::from_millis(80);
 const DECAY_TAU_SECS: f32 = 0.35;
 
@@ -32,6 +36,9 @@ pub struct EffectiveSignal {
     pub accent: Option<Color>,
     pub level: SignalLevel,
     pub motion: SignalMotion,
+    /// Swings of the attention light per period of `motion`, while it travels
+    /// (docs/materials/signals.md#attention-light); `None` when it does not.
+    pub sway_rate: Option<f64>,
     pub impulses: Vec<EffectiveImpulse>,
 }
 
@@ -70,6 +77,28 @@ pub fn effective(
     } else {
         SignalMotion::Static
     };
+    // Under rim-orbit a sustained motion only moves or blinks the attention
+    // light: it travels on the cosine motions and blinks in place on a flash.
+    // A light with no brightness has nothing to animate, and neither has a
+    // swing with no rate or no reach. Only the full policy lets it travel:
+    // reduced has already turned every flash into a cosine motion, so there
+    // the light rests.
+    let (motion, sway_rate) = if response.attention == AttentionResponse::RimOrbit {
+        let lit = response.attention_intensity > 0. && folded.level != SignalLevel::Quiet;
+        let swings = policy == SignalMotionPolicy::Full
+            && response.attention_rate > 0.
+            && response.attention_travel > 0.;
+        match motion {
+            _ if !lit => (SignalMotion::Static, None),
+            SignalMotion::Breathe | SignalMotion::Pulse if swings => {
+                (motion, Some(response.attention_rate))
+            }
+            SignalMotion::Breathe | SignalMotion::Pulse => (SignalMotion::Static, None),
+            m => (m, None),
+        }
+    } else {
+        (motion, None)
+    };
     let impulses = folded
         .impulses
         .iter()
@@ -86,6 +115,7 @@ pub fn effective(
         accent: folded.accent,
         level: folded.level,
         motion,
+        sway_rate,
         impulses,
     }
 }
@@ -104,6 +134,12 @@ pub struct SignalFrame {
     pub accent: Option<[f32; 3]>,
     pub level: f32,
     pub breath: f32,
+    /// Where the travelling attention light is in its swing, -1 to 1; 0 while
+    /// it rests.
+    pub sway: f32,
+    /// The attention light's flash gate: the `Flash` square while the motion
+    /// is a flash, 1 otherwise.
+    pub blink: f32,
     pub impulses: [ImpulseFrame; 4],
     /// Crossfaded accent presence, 0 to 1.
     pub presence: f32,
@@ -314,6 +350,37 @@ pub fn next_boundary_on(period: Duration, hz: f64, now: Duration) -> Option<Dura
     ))
 }
 
+/// The period of one swing of the attention light: the motion's own period
+/// over `rate`. Only the cosine motions travel.
+fn sway_period(motion: SignalMotion, rate: f64) -> Option<Duration> {
+    if rate <= 0. || !matches!(motion, SignalMotion::Breathe | SignalMotion::Pulse) {
+        return None;
+    }
+    Some(period(motion)?.div_f64(rate))
+}
+
+/// Buckets per second that give `SWAY_STEPS` buckets over `period`.
+fn sway_hz(period: Duration) -> f64 {
+    f64::from(SWAY_STEPS) / period.as_secs_f64()
+}
+
+/// Where the travelling attention light is in its swing, in [-1, 1]: a sine
+/// of the bucketed clock, so the light starts from its rest point and the
+/// value is constant between `next_sway_boundary` instants. 0 when the light
+/// does not travel.
+pub fn sway(motion: SignalMotion, rate: f64, now: Duration, seed: f32) -> f32 {
+    let Some(period) = sway_period(motion, rate) else {
+        return 0.;
+    };
+    phase_on(period, sway_hz(period), now, seed).sin()
+}
+
+/// Next absolute-clock instant at which `sway` changes.
+pub fn next_sway_boundary(motion: SignalMotion, rate: f64, now: Duration) -> Option<Duration> {
+    let period = sway_period(motion, rate)?;
+    next_boundary_on(period, sway_hz(period), now)
+}
+
 /// Whether a tile's slab band is in view. The band is the tile rect inflated
 /// by `reach` (from `material::slab_reach`) on every side: a superset of the
 /// exact slab, so a visible band never freezes when the tile rect alone leaves
@@ -338,7 +405,12 @@ pub fn tick_deadline(eff: &EffectiveSignal, in_view: bool, now: Duration) -> Opt
     if !in_view || !eff.is_sustained() {
         return None;
     }
-    next_boundary(eff.motion, now)
+    // A travelling light redraws on its own finer steps; nothing reads the
+    // breath while it does.
+    match eff.sway_rate {
+        Some(rate) => next_sway_boundary(eff.motion, rate, now),
+        None => next_boundary(eff.motion, now),
+    }
 }
 
 /// Stage 2: pure solve. `inputs` are the crossfaded values the
@@ -355,10 +427,19 @@ pub fn solve(e: &EffectiveSignal, now: Duration, seed: f32, inputs: FrameInputs)
             accent: i.accent.map(color_linear),
         };
     }
+    let breath = breath(e.motion, now, seed);
     SignalFrame {
         accent: inputs.accent,
         level: inputs.level,
-        breath: breath(e.motion, now, seed),
+        breath,
+        sway: e
+            .sway_rate
+            .map_or(0., |rate| sway(e.motion, rate, now, seed)),
+        blink: if e.motion == SignalMotion::Flash {
+            breath
+        } else {
+            1.
+        },
         impulses,
         presence: inputs.presence,
         tint_chroma: inputs.tint_chroma,
@@ -373,6 +454,7 @@ pub struct SignalFingerprint {
     level_q: i32,
     accent_q: [i32; 3],
     breath_q: i32,
+    sway_q: i32,
     impulses_q: [(u8, i32, i32, [i32; 3]); 4],
     presence_q: i32,
     focus_q: i32,
@@ -388,6 +470,7 @@ impl Default for SignalFingerprint {
             level_q: 0,
             accent_q: [-1; 3],
             breath_q: 0,
+            sway_q: 0,
             impulses_q: [(0, 0, 0, [-1; 3]); 4],
             presence_q: 0,
             focus_q: 0,
@@ -420,6 +503,7 @@ impl SignalFingerprint {
             level_q: q256(f.level),
             accent_q: color(f.accent),
             breath_q: (f.breath * 32.).round() as i32,
+            sway_q: (f.sway * 4096.).round() as i32,
             impulses_q,
             presence_q: q256(f.presence),
             focus_q: q256(f.focus),
@@ -504,7 +588,11 @@ mod tests {
 
     #[test]
     fn reduced_maps_flash_to_pulse_and_pulse_to_breathe() {
-        let r = ResolvedResponse::default();
+        // On the ring's pulse; under rim-orbit the light rests instead.
+        let r = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            ..ResolvedResponse::default()
+        };
         assert_eq!(
             effective(&folded(M::Flash, vec![]), P::Reduced, &r, true).motion,
             M::Pulse
@@ -647,12 +735,14 @@ mod tests {
             accent: None,
             level: L::Demand,
             motion: M::Pulse,
+            sway_rate: None,
             impulses: vec![],
         };
         assert!(tick_deadline(&sustained, true, ms(100)).is_some());
         assert!(tick_deadline(&sustained, false, ms(100)).is_none());
         let quiet = EffectiveSignal {
             motion: M::Static,
+            sway_rate: None,
             ..sustained
         };
         assert!(tick_deadline(&quiet, true, ms(100)).is_none());
@@ -678,6 +768,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![],
         };
         let f = solve(&e, ms(5000), 0.1, FrameInputs::quiet());
@@ -709,6 +800,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![EffectiveImpulse {
                 selector: 1,
                 accent: None,
@@ -740,6 +832,7 @@ mod tests {
             accent: None,
             level: L::Demand,
             motion: M::Static,
+            sway_rate: None,
             impulses: (1..=5)
                 .map(|selector| EffectiveImpulse {
                     selector,
@@ -772,6 +865,8 @@ mod tests {
             accent: Some([1. / 512., 1. / 256., 0.]),
             level: 1. / 512.,
             breath: 1. / 64.,
+            sway: 0.,
+            blink: 1.,
             impulses: [
                 ImpulseFrame {
                     selector: 3,
@@ -798,6 +893,7 @@ mod tests {
                 level_q: 1,
                 accent_q: [1, 1, 0],
                 breath_q: 1,
+                sway_q: 0,
                 impulses_q: [
                     (3, 1, 2, [1, 0, 256]),
                     (0, 0, 0, [-1; 3]),
@@ -860,6 +956,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![],
         };
         let quiet = solve(&e, ms(5000), 0.1, FrameInputs::quiet());
@@ -920,11 +1017,13 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![],
         };
         assert_eq!(tick_deadline(&quiet, true, ms(123)), None);
         let breathing = EffectiveSignal {
             motion: M::Breathe,
+            sway_rate: None,
             ..quiet
         };
         assert!(tick_deadline(&breathing, true, ms(123)).is_some());
@@ -937,6 +1036,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![],
         };
         let inputs = FrameInputs {
@@ -965,6 +1065,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
+            sway_rate: None,
             impulses: vec![],
         };
         let mut f = solve(&quiet, ms(1000), 0.3, FrameInputs::quiet());
@@ -1022,5 +1123,206 @@ mod tests {
         assert!(live.impulses[0].envelope > 0.);
         let rest = solve(&effective, ms(1600), 0., FrameInputs::quiet());
         assert_eq!(rest.impulses[0].envelope, 0.);
+    }
+
+    #[test]
+    fn sway_is_zero_unless_the_light_travels() {
+        for t in [ms(0), ms(333), ms(1900)] {
+            assert_eq!(sway(M::Static, 1., t, 0.3), 0.);
+            assert_eq!(sway(M::Flash, 1., t, 0.3), 0.);
+            assert_eq!(sway(M::Breathe, 0., t, 0.3), 0.);
+        }
+        assert_eq!(next_sway_boundary(M::Static, 1., ms(10)), None);
+        assert_eq!(next_sway_boundary(M::Flash, 1., ms(10)), None);
+        assert_eq!(next_sway_boundary(M::Breathe, 0., ms(10)), None);
+    }
+
+    #[test]
+    fn sway_swings_both_ways_once_per_period_over_the_rate() {
+        // One swing per Breathe period: out to +1 at a quarter, -1 at three.
+        assert_eq!(sway(M::Breathe, 1., ms(0), 0.), 0.);
+        assert!((sway(M::Breathe, 1., ms(1000), 0.) - 1.).abs() < 1e-5);
+        assert!((sway(M::Breathe, 1., ms(3000), 0.) + 1.).abs() < 1e-5);
+        for t in (0..4000).step_by(7) {
+            let v = sway(M::Breathe, 1., ms(t), 0.3);
+            assert!((-1. ..=1.).contains(&v), "{t}: {v}");
+        }
+        // Rate 2 halves the period; rate 0.5 doubles it.
+        assert!((sway(M::Breathe, 2., ms(500), 0.) - 1.).abs() < 1e-5);
+        assert!((sway(M::Breathe, 0.5, ms(2000), 0.) - 1.).abs() < 1e-5);
+        assert!((sway(M::Pulse, 1., ms(300), 0.) - 1.).abs() < 1e-5);
+        // The seed offsets the phase, so two windows do not swing together.
+        assert_ne!(
+            sway(M::Breathe, 1., ms(500), 0.),
+            sway(M::Breathe, 1., ms(500), 0.7)
+        );
+    }
+
+    #[test]
+    fn sway_steps_ninety_six_times_a_swing_on_the_absolute_clock() {
+        // Pulse: 1200 ms / 96 = 12.5 ms; Breathe at rate 2: 2000 ms / 96.
+        assert_eq!(
+            next_sway_boundary(M::Pulse, 1., ms(0)),
+            Some(Duration::from_micros(12_500))
+        );
+        assert_eq!(
+            next_sway_boundary(M::Pulse, 1., ms(13)),
+            Some(Duration::from_millis(25))
+        );
+        let step = next_sway_boundary(M::Breathe, 2., ms(0)).unwrap();
+        assert!((step.as_secs_f64() - 2. / 96.).abs() < 1e-8, "{step:?}");
+        // Constant between boundaries, changed at each one.
+        let mut now = ms(5000);
+        for _ in 0..200 {
+            let next = next_sway_boundary(M::Breathe, 1., now).unwrap();
+            assert!(next > now);
+            let mid = now + (next - now) / 2;
+            assert_eq!(
+                sway(M::Breathe, 1., now, 0.3),
+                sway(M::Breathe, 1., mid, 0.3)
+            );
+            assert_ne!(
+                sway(M::Breathe, 1., mid, 0.3),
+                sway(M::Breathe, 1., next, 0.3),
+                "{now:?}"
+            );
+            now = next;
+        }
+        // Exact after days of uptime, like the breath.
+        let days = Duration::from_secs(9 * 86_400);
+        for t in [ms(0), ms(37), ms(613), ms(1199)] {
+            let a = sway(M::Pulse, 1., t, 0.3);
+            let b = sway(M::Pulse, 1., days + t, 0.3);
+            assert!((a - b).abs() < 1e-6, "{t:?}: {a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn the_light_travels_only_under_rim_orbit_with_a_cosine_motion() {
+        use niri_config::AttentionResponse as A;
+        let rate = |attention, rate, motion| {
+            let r = ResolvedResponse {
+                attention,
+                attention_rate: rate,
+                ..ResolvedResponse::default()
+            };
+            let e = effective(&folded(motion, vec![]), P::Full, &r, true);
+            (e.motion, e.sway_rate)
+        };
+        assert_eq!(rate(A::RimOrbit, 1., M::Breathe), (M::Breathe, Some(1.)));
+        assert_eq!(rate(A::RimOrbit, 2.5, M::Pulse), (M::Pulse, Some(2.5)));
+        // A flash blinks the light where it rests.
+        assert_eq!(rate(A::RimOrbit, 2.5, M::Flash), (M::Flash, None));
+        assert_eq!(rate(A::RingPulse, 2.5, M::Pulse), (M::Pulse, None));
+        // Rate 0 holds the light still, so nothing is left to animate.
+        assert_eq!(rate(A::RimOrbit, 0., M::Breathe), (M::Static, None));
+        assert_eq!(rate(A::RimOrbit, 0., M::Flash), (M::Flash, None));
+        assert_eq!(rate(A::RingPulse, 0., M::Breathe), (M::Breathe, None));
+        // Idle input stops the travel with the motion.
+        let r = ResolvedResponse::default();
+        let idle = effective(&folded(M::Pulse, vec![]), P::Full, &r, false);
+        assert_eq!((idle.motion, idle.sway_rate), (M::Static, None));
+    }
+
+    #[test]
+    fn the_light_rests_under_reduced_motion() {
+        // The policy that drops the focus beam holds this light still too: a
+        // flash must not turn from a blink in place into a swing.
+        let r = ResolvedResponse::default();
+        for motion in [M::Breathe, M::Pulse, M::Flash] {
+            let e = effective(&folded(motion, vec![]), P::Reduced, &r, true);
+            assert_eq!((e.motion, e.sway_rate), (M::Static, None), "{motion:?}");
+            assert_eq!(tick_deadline(&e, true, ms(100)), None, "{motion:?}");
+        }
+        // The ring's pulse keeps the policy's slower motion.
+        let ring = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            ..ResolvedResponse::default()
+        };
+        let e = effective(&folded(M::Flash, vec![]), P::Reduced, &ring, true);
+        assert_eq!((e.motion, e.sway_rate), (M::Pulse, None));
+    }
+
+    #[test]
+    fn a_light_with_nothing_to_show_does_not_tick() {
+        // No reach, no brightness or a Quiet level: a swing or a blink would
+        // redraw a frame that never changes.
+        let d = ResolvedResponse::default;
+        let run = |r: ResolvedResponse, level, motion| {
+            let mut f = folded(motion, vec![]);
+            f.level = level;
+            let e = effective(&f, P::Full, &r, true);
+            (e.motion, e.sway_rate)
+        };
+        assert_eq!(run(d(), L::Active, M::Breathe), (M::Breathe, Some(1.)));
+        let no_travel = ResolvedResponse {
+            attention_travel: 0.,
+            ..d()
+        };
+        assert_eq!(
+            run(no_travel.clone(), L::Demand, M::Pulse),
+            (M::Static, None)
+        );
+        // A light that does not travel still blinks.
+        assert_eq!(run(no_travel, L::Demand, M::Flash), (M::Flash, None));
+        let dark = ResolvedResponse {
+            attention_intensity: 0.,
+            ..d()
+        };
+        for motion in [M::Breathe, M::Pulse, M::Flash] {
+            assert_eq!(run(dark.clone(), L::Demand, motion), (M::Static, None));
+            assert_eq!(run(d(), L::Quiet, motion), (M::Static, None));
+        }
+        // The ring's pulse reads the breath whatever the light's keys say.
+        let ring = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            attention_intensity: 0.,
+            attention_travel: 0.,
+            ..d()
+        };
+        assert_eq!(run(ring, L::Demand, M::Breathe), (M::Breathe, None));
+    }
+
+    #[test]
+    fn a_travelling_light_ticks_on_its_own_steps_and_reaches_the_frame() {
+        let travelling = EffectiveSignal {
+            accent: None,
+            level: L::Demand,
+            motion: M::Breathe,
+            sway_rate: Some(2.),
+            impulses: vec![],
+        };
+        assert_eq!(
+            tick_deadline(&travelling, true, ms(100)),
+            next_sway_boundary(M::Breathe, 2., ms(100))
+        );
+        assert_eq!(tick_deadline(&travelling, false, ms(100)), None);
+        let breathing = EffectiveSignal {
+            sway_rate: None,
+            ..travelling.clone()
+        };
+        assert_eq!(
+            tick_deadline(&breathing, true, ms(100)),
+            next_boundary(M::Breathe, ms(100))
+        );
+
+        let at = |e: &EffectiveSignal, t| solve(e, ms(t), 0., FrameInputs::quiet());
+        assert!((at(&travelling, 500).sway - 1.).abs() < 1e-5);
+        assert_eq!(at(&breathing, 500).sway, 0.);
+        // Only a flash gates the light: 120 ms is on its lit half, 400 ms its dark one.
+        assert_eq!(at(&travelling, 400).blink, 1.);
+        let flashing = EffectiveSignal {
+            motion: M::Flash,
+            sway_rate: None,
+            ..travelling.clone()
+        };
+        assert_eq!(
+            (at(&flashing, 120).blink, at(&flashing, 400).blink),
+            (1., 0.)
+        );
+        // Each step moves the light, so each step is a new fingerprint.
+        let a = SignalFingerprint::quantize(&at(&travelling, 100));
+        let b = SignalFingerprint::quantize(&at(&travelling, 125));
+        assert_ne!(a, b);
     }
 }

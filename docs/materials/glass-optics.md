@@ -113,7 +113,7 @@ is `key-light-color`, uploaded in linear light as `mat_key_light_color`, and
 both terms are multiplied by it. Its direction is `key-light-azimuth`, the
 side the light comes from in degrees clockwise from up: 0 is above, 90 the
 right, 315 the top left. `key_light_direction` in `frame.rs` turns the
-azimuth into the vector `mat_sig_light.xy` carries, scaled so its larger
+azimuth into the vector `mat_key_light_dir` carries, scaled so its larger
 component is 1; the shader normalizes it. The elevation is fixed: the glint
 uses only the direction in the glass plane, and the highlight places the
 light 45 degrees up.
@@ -124,8 +124,11 @@ parameters existed, so neutral glass renders bit for bit as before
 (`the_key_light_direction_points_at_its_azimuth` and
 `the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two
 values; `a_written_neutral_key_light_renders_as_an_omitted_one` in
-`src/tests/key_light.rs` renders a written neutral against an omitted one). `attention "rim-orbit"` sways the direction up to
-45 degrees either side of the configured azimuth. The 0.15 floor of the
+`src/tests/key_light.rs` renders a written neutral against an omitted one).
+No signal moves or tints the key light: `attention "rim-orbit"` adds a light
+of its own on the rim, which rests where this vector, scaled by the face's
+half extents, meets the face edge
+([signals.md](signals.md#attention-light)). The 0.15 floor of the
 glint is the same light, so the flat face's faint reflection takes the
 colour too, and the shell match follows it
 ([shell-remap.md](shell-remap.md#face-effects)).
@@ -170,7 +173,7 @@ added linear brightness. A `tilt` factor, `smoothstep` of the structural
 normal's tilt against `H`'s, fades it in from a flat surface: a rounded face
 join stays dark, while a planar facet lights uniformly and flashes when its
 slope matches `H` (`R / bevel = 0.414`). It is not multiplied by `F`.
-`attention "rim-orbit"` sways it with the glint. Neutral at 0.
+Neutral at 0.
 `highlight_weight` in `bevel.rs` mirrors it, and
 `the_highlight_shader_names_the_same_formulas` pins the shared lines.
 
@@ -180,8 +183,8 @@ A specular optic defines `vec3 <name>_specular(vec3 specular, Surface s)`.
 It receives the specular light accumulated so far (the glint, then each
 earlier specular optic's result) and returns the new total, so the site is a
 sequence: `reflection` and `edge-highlight` add to it, and `iridescence` hues
-everything before it. `main.frag` calls the hooks in `OPTICS` order, then
-mixes in the signal accent. `Surface` (declared in `prelude.frag`) is the
+everything before it. `main.frag` calls the hooks in `OPTICS` order.
+`Surface` (declared in `prelude.frag`) is the
 fragment's surface:
 
 | Field | Meaning |

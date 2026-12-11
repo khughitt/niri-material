@@ -2120,3 +2120,93 @@ fn material_signals_retained_case_fixtures_validate() {
     );
     assert_eq!(parsed["idle-5s"].signal.motion, SignalMotionPolicy::Full);
 }
+
+#[test]
+fn attention_rate_is_zero_or_a_rate_a_clock_can_hold() {
+    // A rate just above 0 gives a swing of years, past what a deadline can carry.
+    for rate in ["0.001", "1e-19"] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{}}; response "slow" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )]);
+        assert!(
+            err.contains("attention-rate must be 0 or at least 0.01"),
+            "{rate}: {err}"
+        );
+    }
+    for rate in ["0", "0.01", "4"] {
+        parse_files(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )])
+        .unwrap();
+    }
+}
+
+#[test]
+fn attention_light_keys_default_bound_and_inherit() {
+    let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
+    let d = parsed.materials[0].resolve().response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness,
+            d.attention_width
+        ),
+        (1., 0.25, 1., 24., 3.)
+    );
+
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-rate 0.5; attention-travel 0.1; attention-intensity 2; attention-softness 96; }; response "still" { attention-rate 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    let d = m.response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness
+        ),
+        (0.5, 0.1, 2., 96.)
+    );
+    let still = m.response(Some("still"));
+    assert_eq!(still.attention_rate, 0.);
+    assert_eq!(still.attention_softness, 96., "inherits from default");
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-width 3; }; response "wide" { attention-width 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    assert_eq!(m.response(None).attention_width, 3.);
+    assert_eq!(m.response(Some("wide")).attention_width, 0.);
+
+    for (line, range) in [
+        ("attention-rate 4.5;", "0 and 4"),
+        ("attention-rate -1;", "0 and 4"),
+        ("attention-travel 1.5;", "0 and 1"),
+        ("attention-intensity 3.5;", "0 and 3"),
+        ("attention-softness 0;", "1 and 512"),
+        ("attention-softness 513;", "1 and 512"),
+        ("attention-width -1;", "0 and 64"),
+        ("attention-width 65;", "0 and 64"),
+    ] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+        )]);
+        assert!(
+            err.contains(&format!("value must be between {range}")),
+            "{line}: {err}"
+        );
+    }
+}

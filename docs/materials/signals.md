@@ -36,8 +36,13 @@ One timer per window at its next expiry (`next_deadline`) runs `advance`.
 `effective` in `src/render_helpers/signal.rs` then applies, in order: the
 `signal { motion }` policy (`off` makes motion `Static`; `reduced` turns
 `Flash` into `Pulse` and `Pulse` into `Breathe`), `attention "none"` (motion
-`Static`), and the input gate (motion `Static` while input is idle; see
-[Redraw and idle budget](#redraw-and-idle-budget)). Each impulse maps to its
+`Static`), the input gate (motion `Static` while input is idle; see
+[Redraw and idle budget](#redraw-and-idle-budget)), and, under
+`attention "rim-orbit"`, a light with nothing to animate: any motion becomes
+`Static` when `attention-intensity` is 0 or the level is `Quiet`, and a
+`Breathe` or `Pulse` also when `attention-rate` or `attention-travel` is 0
+or the policy is `reduced` (the light it would move is held still). Each
+impulse maps to its
 `ping`, `done` or `error` response; `none` drops it, policy `off` drops all
 of them, and `reduced` turns `flash` into `sweep`. Level and accent pass
 through unchanged, so an idle or motion-off window keeps its static
@@ -50,7 +55,9 @@ presence while holding its color. Sustained motion is an oscillator on the
 absolute monotonic clock: `Breathe` has a 4 s period and `Pulse` 1.2 s, both
 a raised cosine stepped in 32 buckets per period and offset by a per-window
 seed; `Flash` is a 500 ms square wave with 50 ms edges and one phase for
-every window. An impulse rises linearly over 80 ms and then decays
+every window. Under `attention "rim-orbit"` a `Breathe` or `Pulse` also
+drives the [attention light](#attention-light)'s travel, a sine of the same
+clock and seed stepped 96 times per swing. An impulse rises linearly over 80 ms and then decays
 exponentially (time constant 0.35 s) until its lifetime ends. A `ripple`
 adds that envelope to the jelly's activity, and a `flash` raises
 `chromatic-aberration` by half and `distortion` by a quarter of it (each
@@ -67,6 +74,11 @@ blocks. A material with no response blocks gets this built-in `default`:
 | `accent-tint` | 0–1 | 0 (off) |
 | `focus` | `ring-light`, `none` | `ring-light` |
 | `attention` | `rim-orbit`, `ring-pulse`, `none` | `rim-orbit` |
+| `attention-rate` | 0, or 0.01–4 swings per motion period | 1 |
+| `attention-travel` | 0–1 of the face's perimeter | 0.25 |
+| `attention-intensity` | 0–3 | 1.0 |
+| `attention-softness` | 1–512 logical px | 24 logical px |
+| `attention-width` | 0–64 logical px | 3 logical px, held to a sixth of the rim (0: full across the rim) |
 | `ping` | `ripple`, `flash`, `sweep`, `none` | `ripple` |
 | `done` | `ripple`, `flash`, `sweep`, `none` | `sweep` |
 | `error` | `ripple`, `flash`, `sweep`, `none` | `flash` |
@@ -149,8 +161,8 @@ shape, its fades and when its run ends are in
 window; with focus too, the filament shows in the accent color.
 `ring-accent` scales only the accent's own light on the band: at `0` a
 signal no longer outlines its window, but the accent still colors the focus
-light. The edge glint that `attention "rim-orbit"` tints with the accent is
-separate; `attention "none"` turns it off. The band sits `ring-gap` px
+light. The [attention light](#attention-light) of `attention "rim-orbit"`
+is separate; `attention "none"` turns it off. The band sits `ring-gap` px
 inward from the edge of the flat face, always under the face, and shows
 through translucent window pixels; `ring-width` must be positive. So an
 opaque window shows no ring, and a face narrower than `2 * ring-gap` on
@@ -180,6 +192,73 @@ stays `0`; any other value becomes Prism's default for that key). The
 filament is on by default, so a material window with no `response` block
 shows the ring on focus; `focus "none"` in the `default` response leaves a
 focused window unlit.
+
+### Attention light
+
+`attention "rim-orbit"` (the default) marks a window that carries a signal
+with a soft light on its rim. `attention "ring-pulse"` breathes the accent's
+light on the band instead, and `attention "none"` shows neither and holds
+the motion static.
+
+The light rests where the key light strikes the rim: `key-light-azimuth`
+picks the point, the face corner the light comes from for a diagonal azimuth
+and the middle of that edge for a square one (the default 315 is the
+top-left corner). Along the rim it is one Gaussian of the distance from
+that point, so it fades with no line and no hard end. Across the rim
+`attention-width` holds it to a band on the rim's middle, a thin streak by
+default; at width `0` it is full across the rim, cut at the window's outer
+edge, and fades into the glass as it does along the rim. It takes the signal's accent, or the
+`key-light-color` when the signal has none, crossfading with the accent's
+presence; its brightness follows the signal's level: full for `Demand`, two
+thirds for `Notice`, a third for `Active`, and none for `Quiet`. On a glass
+with a bevel every signal above `Quiet` shows it, and one that holds still keeps it at rest for
+as long as the signal lasts. The glow is part of the glass, under the
+window's content: at width `0` translucent content shows it reaching into
+the face, and an opaque client leaves it on the bevel alone.
+
+Under a `Breathe` or `Pulse` signal the light travels the rim: it swings
+both ways from its rest point and back once per period. A `Flash` blinks it
+where it rests, and a `Static` signal leaves it resting. Under
+`signal { motion "reduced" }` it rests whatever the signal's motion, as that
+policy also skips the focus beam: a light that holds still costs no redraws.
+The fields:
+
+- `attention-rate`: swings per period of the signal's motion, so `1` is one
+  swing every 4 s under `Breathe` and every 1.2 s under `Pulse`; `0.5` halves
+  the pace. `0` holds the light at rest and makes the motion `Static`, so it
+  costs no redraws. A positive rate below `0.01` is refused: its swing would
+  outlast what a deadline can carry.
+- `attention-travel`: the whole swing as a share of the face's perimeter,
+  half to each side of the rest point. `0.25` reaches about half an edge
+  each way on a typical pane; `1` sends it half the perimeter each way; `0`
+  keeps it in place, and like rate `0` makes a `Breathe` or `Pulse`
+  `Static`.
+- `attention-intensity`: scales the light. At `1` a `Demand` signal adds half
+  of full white at the light's centre, in its colour; `0` is no light, and
+  with nothing to show every motion is `Static`.
+- `attention-softness`: the Gaussian's radius in logical px, the distance at
+  which the light has fallen to 0.61 of its centre; it is 0.14 at twice
+  that.
+- `attention-width`: a second Gaussian across the rim, its radius in logical
+  px, centred on the rim's middle line. The radius is never more than a
+  sixth of the rim's width at that point, so the light has faded to about a
+  hundredth at the slab's outer edge and at the face, and a small
+  `attention-softness` gives a soft bead rather than a block. The default 3
+  is therefore 2 px on the default 12 px bevel and reaches 3 px from an
+  18 px one; a larger value changes nothing. Nothing of the light is cut
+  while the rim lies outside the window; `offset-x` and `offset-y` slide the
+  slab, and an opaque client hides the part of the rim it then covers. A
+  rim under about 3 px leaves a dim hairline, and a glass with `bevel 0` has
+  no rim and shows no light at all, while a `Breathe` or `Pulse` still
+  redraws: set `attention-width 0` there. `0` leaves the light full across
+  the rim and reaching into the glass.
+
+The key light's glint and edge highlight no longer answer a signal: they
+keep the configured direction and colour. `src/tests/attention_light.rs`
+renders the rest point for every side, the walk round a rounded corner, the
+fade, the seam-free corner, the band a width keeps and the travel; `sheet_frames` there and
+`scripts/capture/attention_light_sheet.py` produce the owner's comparison
+sheet, the strip of levels and the clips ([captures.md](captures.md#attention-light-sheet)).
 
 ### Focus tilt
 
@@ -217,8 +296,9 @@ animations {
 ```
 
 `reduced` and `off` map motion and impulses as
-[Effective signal](#effective-signal) lists; `off` keeps the static accent
-and the level crossfade. `material-signal` is the signal and focus
+[Effective signal](#effective-signal) lists; `reduced` also holds the
+attention light at rest, and `off` keeps the static accent and the level
+crossfade. `material-signal` is the signal and focus
 crossfade, 400 ms `ease-out-cubic` by default, following the normal
 animation configuration including `animations { off }`; `reduced`, `off`
 and `animations { off }` also skip the focus-gain beam.
@@ -239,7 +319,11 @@ jelly have no deadline.
 Only sustained motion and moving optics put a window on a clock.
 `Tile::tick_deadline` reports the earlier of the signal's next bucket
 boundary (`next_boundary`: every 125 ms for `Breathe`, 37.5 ms for `Pulse`,
-four samples on each 50 ms `Flash` edge) and the optics' next change (an
+four samples on each 50 ms `Flash` edge; while the
+[attention light](#attention-light) travels, its own finer steps instead,
+`next_sway_boundary`: 96 per swing, so every 41.7 ms for `Breathe` and
+12.5 ms for `Pulse` at `attention-rate 1`, the latter capped by the output's
+refresh) and the optics' next change (an
 Aurora with `drift-hz` above 0), and only while the slab band, the tile
 inflated by `slab_reach` (`inflate + max(|offset-x|, |offset-y|)`), is in the
 output's view (`slab_in_view`). Tiles report

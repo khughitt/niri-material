@@ -494,7 +494,8 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_accent", self.signal.accent),
             Uniform::new("mat_sig_level", self.signal.level),
             Uniform::new("mat_sig_breath", self.signal.breath),
-            Uniform::new("mat_sig_light", self.signal.light),
+            Uniform::new("mat_sig_attention", self.signal.attention),
+            Uniform::new("mat_sig_attention_light", self.signal.attention_light),
             Uniform::new("mat_sig_impulse_env", self.signal.impulse_env),
             Uniform::new("mat_sig_impulse_prog", self.signal.impulse_prog),
             Uniform::new("mat_sig_impulse_rgb0", self.signal.impulse_rgb[0]),
@@ -519,6 +520,10 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_ring_accent", self.signal.ring_accent),
             Uniform::new("mat_light_ior", g.light_ior as f32),
             Uniform::new("mat_key_light_color", frame::key_light_rgb(g)),
+            Uniform::new(
+                "mat_key_light_dir",
+                frame::key_light_direction(g.key_light_azimuth),
+            ),
             Uniform::new("mat_bevel_profile", g.bevel_profile as f32),
         ];
         uniforms.extend(self.optics.iter().cloned());
@@ -1145,6 +1150,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            sway: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,

@@ -247,6 +247,27 @@ The three clip fixtures make their own run directory under the evidence root.
 | `headless` or `dedicated` | `optic-settling-smoke.sh prepare\|pilot\|matrix [--lane headless\|dedicated]`; a `matrix` needs `PILOT_DIR`, and `CASES` limits a development run, which never passes as a pilot |
 | no `capture.json` | `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
 
+### Attention light sheet
+
+The attention light's sheet and clips use no lane: the frames are rendered on
+a frozen clock by the `#[ignore]`d test `sheet_frames` in
+`src/tests/attention_light.rs`, so a row steps exactly as the compositor
+would redraw it. `ATTENTION_LIGHT_DUMP=<dir>` names the frame directory;
+`ATTENTION_LIGHT_ROWS=control` writes only the control rows, for a checkout
+of the revision the sheet compares against (the test file is copied into it),
+and a comma-separated list of row names writes those rows alone.
+`scripts/capture/attention_light_sheet.py <dump> <out> [--control <dump>]`
+then writes the labelled stills (each row at rest and at the end of its
+swing, at real size and 3x; without a control the `default` row is the
+marked baseline), the strip of levels (the light at rest at each signal
+level and over an opaque window) and the clips; it needs Pillow, numpy and
+ffmpeg.
+
+```sh
+ATTENTION_LIGHT_DUMP=<dir> just test-one -p niri --run-ignored only \
+    -E 'test(/tests::attention_light::sheet_frames/)'
+```
+
 Support files: `vt-lib.sh` (verified `chvt` switching), `clip-lib.sh` (the
 side-effect-free helpers the three clip fixtures source: launch-local log
 slicing, renderer verification and the post-build load wait; each fixture
