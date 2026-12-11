@@ -84,7 +84,7 @@ def describe_level(case):
     if case['level'] is None:
         return 'no signal, the reference'
     if case['opaque']:
-        return f"{case['level']}, opaque window: the bevel only"
+        return f"{case['level']}, opaque window: what the window leaves"
     share = {'Active': 'a third of the brightness', 'Notice': 'two thirds', 'Demand': 'full'}
     return f"{case['level']}: {share[case['level']]}"
 
@@ -207,7 +207,7 @@ def stills(rows, pane, size, out):
             draw.text((left + 6, top + ch - 6), f'{row.id}{r + 1}', font=font(13, True), fill=TEXT,
                       anchor='ls', stroke_width=2, stroke_fill='#000000')
     legend = ('Softness is the light\'s radius along the rim. Width is its radius across the rim, centred on the rim\'s middle and never more than '
-              'a sixth of the rim, so the light touches neither the window\'s outer edge nor the glass face; "no width" is full across the rim and is '
+              'a sixth of the rim (2.33 px on this sheet\'s 14 px rim, whatever a label asks beyond that), so the light touches neither the outer edge nor the glass face; "no width" is full across the rim and is '
               'cut at the outer edge. Look at whether the light reads as soft at real size, and whether any edge of it is cut. The gold column is '
               'the baseline; every other column sets only what its label names. A Demand signal with an amber accent on Prism\'s unfocused '
               'terminal glass; rows 1 and 3 are 1:1. How it moves: attention-light-variants.mp4.')
@@ -238,7 +238,7 @@ def levels(dump, cases, centre, size, out):
             strip.paste(frame.convert('RGB').crop(corner), (left, title_h + col_h))
     legend = ('A window whose signal holds still (a static motion, or any motion once input has been idle) keeps this '
               'light where the key light strikes the rim, for as long as the signal lasts. Look at whether Active and '
-              'Notice are welcome as a standing mark, and whether the bevel alone is enough over an opaque window. '
+              'Notice are welcome as a standing mark, and at how much of the light an opaque window leaves where it covers the rim. '
               '1:1, the defaults, an amber accent, the sheet\'s terminal glass; the window is translucent in every cell but the last.')
     draw.multiline_text((strip_w // 2, strip.height - legend_h // 2), wrap(legend, strip_w // 8), font=font(13),
                         fill=DIM, anchor='mm', align='center')

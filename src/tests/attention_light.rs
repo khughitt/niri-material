@@ -419,6 +419,98 @@ fn a_width_keeps_the_light_inside_the_rim() {
 }
 
 #[test]
+fn a_width_is_held_to_a_sixth_of_the_rim() {
+    // This bevel is 12 px, so the band's radius stops at 2 px: asking for 3
+    // draws the same light, and 1 px a thinner one. The cap is what keeps a
+    // wide ask from being cut at the silhouette.
+    let (three, slab) = light_of("key-light-azimuth 90", "attention-width 3", None);
+    let (two, _) = light_of("key-light-azimuth 90", "attention-width 2", None);
+    let (one, _) = light_of("key-light-azimuth 90", "attention-width 1", None);
+    assert!(three == two, "3 px draws as the 2 px this rim allows");
+    // 3 px off the rim's middle line.
+    let mid = slab.loc.y + slab.size.h / 2.;
+    let off_centre = |light: &[[f64; 3]]| at(light, slab.loc.x + slab.size.w - 3., mid);
+    assert!(
+        off_centre(&two) > 20. && off_centre(&one) < 0.5 * off_centre(&two),
+        "1 px is thinner than 2: {} and {}",
+        off_centre(&one),
+        off_centre(&two)
+    );
+}
+
+#[test]
+fn a_streak_turns_a_corner_on_the_rims_middle() {
+    // The default rests on a corner (azimuth 315) and the owner's on the
+    // opposite one. `a` px along one edge and `b` along the other, from the
+    // slab's outer corner: the streak is brightest on the rim's middle line,
+    // the same on both arms, whole where they meet, and absent from the
+    // silhouette, the outer corner and the face.
+    for (azimuth, inward) in [(315, 1.), (135, -1.)] {
+        let (light, slab) = light_of(
+            &format!("key-light-azimuth {azimuth}"),
+            "attention-width 3",
+            None,
+        );
+        let corner = if inward > 0. {
+            [slab.loc.x, slab.loc.y]
+        } else {
+            // The last pixel inside the slab, so both corners sample alike.
+            [slab.loc.x + slab.size.w - 1., slab.loc.y + slab.size.h - 1.]
+        };
+        let px = |a: f64, b: f64| at(&light, corner[0] + inward * a, corner[1] + inward * b);
+        let half = BEVEL / 2.;
+        let peak = px(BEVEL, half);
+        assert!(
+            peak > 60.,
+            "azimuth {azimuth}: lit beside the corner: {peak}"
+        );
+        let mut last = [peak, px(half, BEVEL)];
+        for t in 0..=60 {
+            let along = BEVEL + f64::from(t);
+            let arms = [px(along, half), px(half, along)];
+            assert!(
+                (arms[0] - arms[1]).abs() < 0.1 * peak,
+                "azimuth {azimuth}: the arms differ {t} px along: {arms:?}"
+            );
+            for (v, was) in arms.iter().zip(last) {
+                assert!(
+                    (was - v).abs() < 0.12 * peak,
+                    "azimuth {azimuth}: a step {t} px along: {was} to {v}"
+                );
+            }
+            for across in [1., BEVEL - 2.] {
+                assert!(
+                    px(along, across) < 0.5 * peak.max(arms[0]),
+                    "azimuth {azimuth}: {} at {across} px across, {t} px along",
+                    px(along, across)
+                );
+            }
+            last = arms;
+        }
+        assert!(
+            last[0] < 0.2 * peak,
+            "azimuth {azimuth}: faded 60 px along: {last:?}"
+        );
+        // Where the arms meet: on the diagonal the middle line is 7 px in.
+        assert!(
+            px(7., 7.) > 0.7 * peak,
+            "azimuth {azimuth}: whole at the turn: {} of {peak}",
+            px(7., 7.)
+        );
+        assert!(
+            px(1., 1.) < 0.5 * peak,
+            "azimuth {azimuth}: the outer corner: {}",
+            px(1., 1.)
+        );
+        assert!(
+            px(BEVEL + 5., BEVEL + 5.) < 0.02 * peak,
+            "azimuth {azimuth}: the face: {}",
+            px(BEVEL + 5., BEVEL + 5.)
+        );
+    }
+}
+
+#[test]
 fn softness_widens_the_light_and_intensity_brightens_it() {
     let (base, slab) = light_of("key-light-azimuth 90", "", None);
     let (soft, _) = light_of("key-light-azimuth 90", "attention-softness 60", None);

@@ -118,6 +118,14 @@ class MaterialSignalsCasesTest(unittest.TestCase):
         referenced_configs = set(re.findall(r'\$OUT/([a-z0-9-]+\.kdl)', dispatch))
         self.assertEqual(referenced_configs, EXPECTED_13_CONFIGS)
 
+    def test_reduced_flash_stands_alone_and_expects_no_redraws(self):
+        # Reduced motion rests the default response's attention light, so the
+        # case compares against nothing and asserts zero steady redraws.
+        self.assertNotIn('reduced-flash', extract_function(self.TEXT, 'case_prereq'))
+        arm = re.search(r'^\s+reduced-flash\)\s+(.*?)\s*;;', extract_function(self.TEXT, 'dispatch_case'), re.M)
+        self.assertIsNotNone(arm)
+        self.assertEqual(arm.group(1).split(), ['steady_zero', 'reduced-flash', '"$OUT/reduced.kdl"', '"setup_demand', 'flash"'])
+
     def test_rejects_bad_modes_cases_and_missing_prerequisites_before_setup(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Sentinel readlink/git that fails loudly if setup runs past argument validation.

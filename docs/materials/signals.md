@@ -78,7 +78,7 @@ blocks. A material with no response blocks gets this built-in `default`:
 | `attention-travel` | 0–1 of the face's perimeter | 0.25 |
 | `attention-intensity` | 0–3 | 1.0 |
 | `attention-softness` | 1–512 logical px | 24 logical px |
-| `attention-width` | 0–64 logical px | 3 logical px (0: full across the rim) |
+| `attention-width` | 0–64 logical px | 3 logical px, held to a sixth of the rim (0: full across the rim) |
 | `ping` | `ripple`, `flash`, `sweep`, `none` | `ripple` |
 | `done` | `ripple`, `flash`, `sweep`, `none` | `sweep` |
 | `error` | `ripple`, `flash`, `sweep`, `none` | `flash` |
@@ -210,8 +210,8 @@ default; at width `0` it is full across the rim, cut at the window's outer
 edge, and fades into the glass as it does along the rim. It takes the signal's accent, or the
 `key-light-color` when the signal has none, crossfading with the accent's
 presence; its brightness follows the signal's level: full for `Demand`, two
-thirds for `Notice`, a third for `Active`, and none for `Quiet`. Every
-signal above `Quiet` shows it, and one that holds still keeps it at rest for
+thirds for `Notice`, a third for `Active`, and none for `Quiet`. On a glass
+with a bevel every signal above `Quiet` shows it, and one that holds still keeps it at rest for
 as long as the signal lasts. The glow is part of the glass, under the
 window's content: at width `0` translucent content shows it reaching into
 the face, and an opaque client leaves it on the bevel alone.
@@ -242,10 +242,16 @@ The fields:
 - `attention-width`: a second Gaussian across the rim, its radius in logical
   px, centred on the rim's middle line. The radius is never more than a
   sixth of the rim's width at that point, so the light has faded to about a
-  hundredth at the window's outer edge and at the face: nothing of it is cut,
-  an opaque client hides none of it, and a small `attention-softness` gives
-  a soft bead rather than a block. `0` leaves the light full across the rim
-  and reaching into the glass.
+  hundredth at the slab's outer edge and at the face, and a small
+  `attention-softness` gives a soft bead rather than a block. The default 3
+  is therefore 2 px on the default 12 px bevel and reaches 3 px from an
+  18 px one; a larger value changes nothing. Nothing of the light is cut
+  while the rim lies outside the window; `offset-x` and `offset-y` slide the
+  slab, and an opaque client hides the part of the rim it then covers. A
+  rim under about 3 px leaves a dim hairline, and a glass with `bevel 0` has
+  no rim and shows no light at all, while a `Breathe` or `Pulse` still
+  redraws: set `attention-width 0` there. `0` leaves the light full across
+  the rim and reaching into the glass.
 
 The key light's glint and edge highlight no longer answer a signal: they
 keep the configured direction and colour. `src/tests/attention_light.rs`

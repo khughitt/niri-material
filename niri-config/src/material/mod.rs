@@ -379,7 +379,8 @@ pub struct ResolvedResponse {
     pub attention_travel: f64,
     /// Brightness scale of the attention light, 0–3; zero is no light.
     pub attention_intensity: f64,
-    /// The light's Gaussian radius along the rim and into the face, px.
+    /// The light's Gaussian radius along the rim, px, and into the face too
+    /// while `attention_width` is zero.
     pub attention_softness: f64,
     /// The light's Gaussian radius across the rim, px, centred on the rim's
     /// middle; zero leaves it unconfined, full across the rim.

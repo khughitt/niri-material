@@ -296,7 +296,8 @@ pub struct SignalUniforms {
     pub breath: f32,
     /// The attention light (docs/materials/signals.md#attention-light): its
     /// centre's offset from where the key light strikes the rim, as a signed
-    /// fraction of the face's perimeter, and its Gaussian radius, px.
+    /// fraction of the face's perimeter, its Gaussian radius along the rim
+    /// and its radius across it, px; a zero radius across is unconfined.
     pub attention: [f32; 3],
     /// The attention light's colour times its gain, linear RGB; zero is no light.
     pub attention_light: [f32; 3],

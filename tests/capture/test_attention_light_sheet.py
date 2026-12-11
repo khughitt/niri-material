@@ -128,7 +128,7 @@ class AttentionLightSheetTest(unittest.TestCase):
         self.assertEqual(describe_level({'level': 'Notice', 'opaque': False}), 'Notice: two thirds')
         self.assertEqual(describe_level({'level': 'Demand', 'opaque': False}), 'Demand: full')
         self.assertEqual(describe_level({'level': 'Demand', 'opaque': True}),
-                         'Demand, opaque window: the bevel only')
+                         'Demand, opaque window: what the window leaves')
         cases = [{'name': 'level-none', 'level': None, 'opaque': False},
                  {'name': 'level-demand', 'level': 'Demand', 'opaque': False}]
         for case in cases:
