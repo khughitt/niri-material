@@ -304,6 +304,7 @@ const ATTENTION_RESPONSES: &[&str] = &[
     "attention-travel",
     "attention-intensity",
     "attention-softness",
+    "attention-width",
     "accent",
 ];
 
@@ -883,6 +884,7 @@ mod tests {
             attention_travel: _,
             attention_intensity: _,
             attention_softness: _,
+            attention_width: _,
             ping: _,
             done: _,
             error: _,
@@ -915,6 +917,7 @@ mod tests {
             ("attention-travel", "attention-travel 0.2"),
             ("attention-intensity", "attention-intensity 2"),
             ("attention-softness", "attention-softness 64"),
+            ("attention-width", "attention-width 3"),
             ("ping", "ping \"none\""),
             ("done", "done \"none\""),
             ("error", "error \"none\""),
@@ -965,6 +968,7 @@ mod tests {
                 "attention-travel",
                 "attention-intensity",
                 "attention-softness",
+                "attention-width",
                 "accent"
             ]
         );

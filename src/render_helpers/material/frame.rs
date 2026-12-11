@@ -297,7 +297,7 @@ pub struct SignalUniforms {
     /// The attention light (docs/materials/signals.md#attention-light): its
     /// centre's offset from where the key light strikes the rim, as a signed
     /// fraction of the face's perimeter, and its Gaussian radius, px.
-    pub attention: [f32; 2],
+    pub attention: [f32; 3],
     /// The attention light's colour times its gain, linear RGB; zero is no light.
     pub attention_light: [f32; 3],
     pub impulse_env: [f32; 4],
@@ -322,7 +322,11 @@ impl SignalUniforms {
             accent: [0.; 4],
             level: 0.,
             breath: 0.,
-            attention: [0., response.attention_softness as f32],
+            attention: [
+                0.,
+                response.attention_softness as f32,
+                response.attention_width as f32,
+            ],
             attention_light: [0.; 3],
             impulse_env: [0.; 4],
             impulse_prog: [0.; 4],
@@ -386,6 +390,7 @@ impl SignalUniforms {
             attention: [
                 frame.sway * response.attention_travel as f32 / 2.,
                 response.attention_softness as f32,
+                response.attention_width as f32,
             ],
             attention_light,
             impulse_env,
@@ -1621,14 +1626,15 @@ mod tests {
         let r = niri_config::ResolvedResponse {
             attention_travel: 0.3,
             attention_softness: 64.,
+            attention_width: 3.,
             ..Default::default()
         };
         for (sway, offset) in [(-1., -0.15), (0., 0.), (0.5, 0.075), (1., 0.15)] {
             let u = attention_uniforms(&attention_frame(1., sway), &glass, &r);
             assert!((u.attention[0] - offset).abs() < 1e-6, "{sway}: {u:?}");
-            assert_eq!(u.attention[1], 64.);
+            assert_eq!(u.attention[1..], [64., 3.]);
         }
-        assert_eq!(SignalUniforms::quiet(&r).attention, [0., 64.]);
+        assert_eq!(SignalUniforms::quiet(&r).attention, [0., 64., 3.]);
     }
 
     #[test]
@@ -1638,7 +1644,9 @@ mod tests {
             "float rest = arcPosition(g_face_center + mat_key_light_dir * g_face_half, 0.0, P);",
             "vec2 centre = g_face_center + arcPoint(rest + mat_sig_attention.x * P, 0.0);",
             "float sigma = mat_sig_attention.y;",
-            "emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma));",
+            "float width = min(mat_sig_attention.z, max(innerDist - slabDist, 0.0) / 6.0);",
+            "float off = 0.5 * (innerDist + slabDist);",
+            "emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;",
         ] {
             assert!(main.contains(line), "main.frag lacks `{line}`");
         }

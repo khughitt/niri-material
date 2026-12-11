@@ -2156,9 +2156,10 @@ fn attention_light_keys_default_bound_and_inherit() {
             d.attention_rate,
             d.attention_travel,
             d.attention_intensity,
-            d.attention_softness
+            d.attention_softness,
+            d.attention_width
         ),
-        (1., 0.25, 1., 48.)
+        (1., 0.25, 1., 48., 0.)
     );
 
     let parsed = parse_files(&[(
@@ -2180,6 +2181,14 @@ fn attention_light_keys_default_bound_and_inherit() {
     let still = m.response(Some("still"));
     assert_eq!(still.attention_rate, 0.);
     assert_eq!(still.attention_softness, 96., "inherits from default");
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-width 3; }; response "wide" { attention-width 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    assert_eq!(m.response(None).attention_width, 3.);
+    assert_eq!(m.response(Some("wide")).attention_width, 0.);
 
     for (line, range) in [
         ("attention-rate 4.5;", "0 and 4"),
@@ -2188,6 +2197,8 @@ fn attention_light_keys_default_bound_and_inherit() {
         ("attention-intensity 3.5;", "0 and 3"),
         ("attention-softness 0;", "1 and 512"),
         ("attention-softness 513;", "1 and 512"),
+        ("attention-width -1;", "0 and 64"),
+        ("attention-width 65;", "0 and 64"),
     ] {
         let err = parse_files_err(&[(
             "config.kdl",

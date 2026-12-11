@@ -364,6 +364,54 @@ fn the_light_has_no_seam_where_two_edges_meet() {
 }
 
 #[test]
+fn a_width_keeps_the_light_inside_the_rim() {
+    // A light on the middle of the right edge, asked 3 px across and held to
+    // 2 px, a sixth of this 12 px bevel: brightest on the bevel's centre line,
+    // a fraction of that near the bevel's two edges, and gone a few px into
+    // the face.
+    let (light, slab) = light_of("key-light-azimuth 90", "attention-width 3", None);
+    let mid = slab.loc.y + slab.size.h / 2.;
+    let outer = slab.loc.x + slab.size.w;
+    let across = |d: f64| at(&light, outer - d, mid);
+    let peak = across(BEVEL / 2.);
+    assert!(peak > 60., "the light is visible mid-bevel: {peak}");
+    // The encoded fall is gentler than the linear Gaussian, and the same on
+    // both sides of the centre line.
+    for d in [1.5, BEVEL - 1.5] {
+        assert!(
+            across(d) < 0.5 * peak,
+            "{d} px from the silhouette: {} of a peak of {peak}",
+            across(d)
+        );
+    }
+    assert!(
+        (across(2.5) - across(BEVEL - 2.5)).abs() < 0.1 * peak,
+        "centred on the bevel: {} and {}",
+        across(2.5),
+        across(BEVEL - 2.5)
+    );
+    assert!(
+        across(BEVEL + 4.5) < 0.02 * peak,
+        "gone 5 px into the face: {}",
+        across(BEVEL + 4.5)
+    );
+    // Along the rim the light keeps its softness.
+    let along = at(&light, outer - BEVEL / 2., mid + 24.);
+    assert!(
+        along > 0.3 * peak && along < 0.9 * peak,
+        "one radius along the rim: {along} of {peak}"
+    );
+    // Width 0 is the round light: full at the silhouette, and well into the face.
+    let (round, _) = light_of("key-light-azimuth 90", "", None);
+    let edge = at(&round, outer - 1.5, mid);
+    assert!(
+        edge > 0.6 * at(&round, outer - BEVEL / 2., mid),
+        "unconfined at the silhouette: {edge}"
+    );
+    assert!(at(&round, outer - BEVEL - 12., mid) > 20.);
+}
+
+#[test]
 fn softness_widens_the_light_and_intensity_brightens_it() {
     let (base, slab) = light_of("key-light-azimuth 90", "", None);
     let (soft, _) = light_of("key-light-azimuth 90", "attention-softness 60", None);
@@ -482,7 +530,9 @@ fn a_flash_blinks_the_light_where_it_rests() {
 }
 
 /// The glass and resting response of Prism's unfocused terminal material as
-/// pinned on 2026-12-11: the window an attention signal usually lands on.
+/// pinned on 2026-12-11, the window an attention signal usually lands on,
+/// under the key light the owner chose that day: warm sun from 135 degrees,
+/// so the light rests on the bottom-right corner.
 const SHEET_GLASS: &str = r##"
                 ior 1
                 thickness 59.7
@@ -498,7 +548,9 @@ const SHEET_GLASS: &str = r##"
                 bevel 14
                 bevel-profile 1.4
                 offset-x -4
-                offset-y -8"##;
+                offset-y -8
+                key-light-color "#ffd9a0"
+                key-light-azimuth 135"##;
 const SHEET_RESPONSE: &str = r##"
                 accent "ring"
                 accent-tint 0.24
@@ -573,6 +625,62 @@ const SHEET_CASES: &[SheetCase] = &[
     SheetCase {
         name: "default",
         response: "",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "soft-3",
+        response: "attention-softness 3",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "bead-2",
+        response: "attention-width 2; attention-softness 2",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "bead-3",
+        response: "attention-width 3; attention-softness 3",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "bead-4",
+        response: "attention-width 4; attention-softness 4",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "streak-12",
+        response: "attention-width 3; attention-softness 12",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "streak-24",
+        response: "attention-width 3; attention-softness 24",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "streak-48",
+        response: "attention-width 3; attention-softness 48",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,
@@ -700,30 +808,40 @@ fn write_frame(f: &mut Fixture, at: Duration, path: &std::path::Path) {
     crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &frame).unwrap();
 }
 
-/// Writes one swing of every sheet row as PNG frames, and one frame of every
-/// level still, with `manifest.json`, under `ATTENTION_LIGHT_DUMP`.
+/// Writes one swing of every sheet row as PNG frames after `rest.png`, the
+/// same window holding still, and one frame of every level still, with
+/// `manifest.json`, under `ATTENTION_LIGHT_DUMP`.
 /// `ATTENTION_LIGHT_ROWS=control` selects the control rows alone, for a
-/// checkout of the revision before the attention light; otherwise every other
-/// row and the stills are written.
+/// checkout of the revision before the attention light; a comma-separated
+/// list names the rows and stills to write; unset, every row but the control
+/// ones and every still is written.
 #[test]
 #[ignore = "the owner's sheet: run with ATTENTION_LIGHT_DUMP set, then scripts/capture/attention_light_sheet.py"]
 fn sheet_frames() {
     let dir = std::env::var_os("ATTENTION_LIGHT_DUMP").expect("set ATTENTION_LIGHT_DUMP");
     let dir = std::path::Path::new(&dir);
-    let control = std::env::var("ATTENTION_LIGHT_ROWS").is_ok_and(|v| v == "control");
+    let only = std::env::var("ATTENTION_LIGHT_ROWS").unwrap_or_default();
+    let control = only == "control";
+    // Any other value names the rows and stills to write, separated by commas.
+    let wanted = |name: &str| only.is_empty() || control || only.split(',').any(|n| n == name);
     let mut rows = Vec::new();
     let mut pane = None;
     for case in SHEET_CASES {
-        if case.name.starts_with("control") != control {
+        if case.name.starts_with("control") != control || !wanted(case.name) {
             continue;
         }
+        // The same window holding still first: where the light rests.
         let mut f = sheet_scene(
             case.response,
             TRANSLUCENT,
-            Some((SignalLevel::Demand, case.motion, case.accent)),
+            Some((SignalLevel::Demand, SignalMotion::Static, case.accent)),
         );
         let out = dir.join(case.name);
         std::fs::create_dir_all(&out).unwrap();
+        write_frame(&mut f, REST, &out.join("rest.png"));
+        signal(&mut f, SignalLevel::Demand, case.motion, case.accent);
+        f.niri_complete_animations();
+        let _ = render_at(&mut f, Duration::ZERO);
         for i in 0..case.frames {
             // The middle of each step: a sample on a boundary, rounded down
             // to the nanosecond, falls back into the step before it.
@@ -747,7 +865,7 @@ fn sheet_frames() {
         ));
     }
     let mut levels = Vec::new();
-    for case in LEVEL_CASES.iter().filter(|_| !control) {
+    for case in LEVEL_CASES.iter().filter(|c| !control && wanted(c.name)) {
         let signal_of = case.level.map(|level| (level, SignalMotion::Static, AMBER));
         let mut f = sheet_scene("", case.content, signal_of);
         let out = dir.join(case.name);

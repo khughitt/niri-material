@@ -47,7 +47,7 @@ uniform float mat_jelly_ripple;
 uniform vec4 mat_sig_accent;
 uniform float mat_sig_level;
 uniform float mat_sig_breath;
-uniform vec2 mat_sig_attention;
+uniform vec3 mat_sig_attention;
 uniform vec3 mat_sig_attention_light;
 uniform vec4 mat_sig_impulse_env;
 uniform vec4 mat_sig_impulse_prog;

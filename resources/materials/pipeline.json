@@ -522,6 +522,7 @@
         "attention-travel",
         "attention-intensity",
         "attention-softness",
+        "attention-width",
         "accent"
       ],
       "animated": true

@@ -77,6 +77,7 @@ blocks. A material with no response blocks gets this built-in `default`:
 | `attention-travel` | 0–1 of the face's perimeter | 0.25 |
 | `attention-intensity` | 0–3 | 1.0 |
 | `attention-softness` | 1–512 logical px | 48 logical px |
+| `attention-width` | 0–64 logical px | 0 (full across the rim) |
 | `ping` | `ripple`, `flash`, `sweep`, `none` | `ripple` |
 | `done` | `ripple`, `flash`, `sweep`, `none` | `sweep` |
 | `error` | `ripple`, `flash`, `sweep`, `none` | `flash` |
@@ -202,8 +203,9 @@ The light rests where the key light strikes the rim: `key-light-azimuth`
 picks the point, the face corner the light comes from for a diagonal azimuth
 and the middle of that edge for a square one (the default 315 is the
 top-left corner). It is one Gaussian of the distance from that point, so it
-fades along the rim and into the glass alike with no line and no hard end,
-and it is full across the bevel. It takes the signal's accent, or the
+fades along the rim and into the glass alike with no line and no hard end.
+Across the rim it is full, cut at the window's outer edge, unless
+`attention-width` narrows it to a band on the rim's middle. It takes the signal's accent, or the
 `key-light-color` when the signal has none, crossfading with the accent's
 presence; its brightness follows the signal's level: full for `Demand`, two
 thirds for `Notice`, a third for `Active`, and none for `Quiet`. Every
@@ -232,11 +234,18 @@ where it rests, and a `Static` signal leaves it resting. The fields:
 - `attention-softness`: the Gaussian's radius in logical px, the distance at
   which the light has fallen to 0.61 of its centre; it is 0.14 at twice
   that.
+- `attention-width`: a second Gaussian across the rim, its radius in logical
+  px, centred on the rim's middle line. The radius is never more than a
+  sixth of the rim's width at that point, so the light has faded to about a
+  hundredth at the window's outer edge and at the face: nothing of it is cut,
+  an opaque client hides none of it, and a small `attention-softness` gives
+  a soft bead rather than a block. `0` leaves the light full across the rim
+  and reaching into the glass.
 
 The key light's glint and edge highlight no longer answer a signal: they
 keep the configured direction and colour. `src/tests/attention_light.rs`
 renders the rest point for every side, the walk round a rounded corner, the
-fade, the seam-free corner and the travel; `sheet_frames` there and
+fade, the seam-free corner, the band a width keeps and the travel; `sheet_frames` there and
 `scripts/capture/attention_light_sheet.py` produce the owner's comparison
 sheet, the strip of levels and the clips ([captures.md](captures.md#attention-light-sheet)).
 

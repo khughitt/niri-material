@@ -330,7 +330,10 @@ void main() {
         // light on the rim, resting where the key light strikes it and
         // travelling the face edge. One Gaussian of the distance from its
         // centre on that edge, so it fades along the rim and into the face
-        // alike and turns a corner without a seam; full across the bevel.
+        // alike and turns a corner without a seam. Across the rim it is full,
+        // or under `attention-width` a second Gaussian about the rim's middle
+        // line, never wider than a sixth of the rim, so the light touches
+        // neither the silhouette nor the face.
         if (mat_sig_attention_light != vec3(0.0) && g_face_half.x > 0.0 && g_face_half.y > 0.0) {
             float P;
             float rest = arcPosition(g_face_center + mat_key_light_dir * g_face_half, 0.0, P);
@@ -338,7 +341,13 @@ void main() {
             vec2 onFace = p - max(innerDist, 0.0) * sdRoundedBoxGrad(p - g_face_center, g_face_half, g_face_r);
             vec2 d = onFace - centre;
             float sigma = mat_sig_attention.y;
-            emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma));
+            float band = 1.0;
+            if (mat_sig_attention.z > 0.0) {
+                float width = min(mat_sig_attention.z, max(innerDist - slabDist, 0.0) / 6.0);
+                float off = 0.5 * (innerDist + slabDist);
+                band = width > 0.0 ? exp(-off * off / (2.0 * width * width)) : 0.0;
+            }
+            emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;
         }
 
         vec3 glassColor = linearToSrgb(transmitted + within + specular + emissive);

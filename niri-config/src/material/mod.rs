@@ -282,6 +282,8 @@ pub struct Response {
     pub attention_intensity: Option<FloatOrInt<0, 3>>,
     #[knuffel(child, unwrap(argument))]
     pub attention_softness: Option<FloatOrInt<1, 512>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_width: Option<FloatOrInt<0, 64>>,
     #[knuffel(child, unwrap(argument, str))]
     pub ping: Option<ImpulseResponse>,
     #[knuffel(child, unwrap(argument, str))]
@@ -342,6 +344,7 @@ pub fn response_fields() -> &'static [&'static str] {
         "attention-travel",
         "attention-intensity",
         "attention-softness",
+        "attention-width",
         "ping",
         "done",
         "error",
@@ -378,6 +381,9 @@ pub struct ResolvedResponse {
     pub attention_intensity: f64,
     /// The light's Gaussian radius along the rim and into the face, px.
     pub attention_softness: f64,
+    /// The light's Gaussian radius across the rim, px, centred on the rim's
+    /// middle; zero leaves it unconfined, full across the rim.
+    pub attention_width: f64,
     pub ping: ImpulseResponse,
     pub done: ImpulseResponse,
     pub error: ImpulseResponse,
@@ -428,6 +434,7 @@ impl Default for ResolvedResponse {
             attention_travel: 0.25,
             attention_intensity: 1.,
             attention_softness: 48.,
+            attention_width: 0.,
             ping: ImpulseResponse::Ripple,
             done: ImpulseResponse::Sweep,
             error: ImpulseResponse::Flash,
@@ -465,6 +472,9 @@ impl ResolvedResponse {
             attention_softness: response
                 .attention_softness
                 .map_or(base.attention_softness, |x| x.0),
+            attention_width: response
+                .attention_width
+                .map_or(base.attention_width, |x| x.0),
             ping: response.ping.unwrap_or(base.ping),
             done: response.done.unwrap_or(base.done),
             error: response.error.unwrap_or(base.error),

@@ -97,7 +97,7 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_sig_accent", UniformType::_4f),
         UniformName::new("mat_sig_level", UniformType::_1f),
         UniformName::new("mat_sig_breath", UniformType::_1f),
-        UniformName::new("mat_sig_attention", UniformType::_2f),
+        UniformName::new("mat_sig_attention", UniformType::_3f),
         UniformName::new("mat_sig_attention_light", UniformType::_3f),
         UniformName::new("mat_sig_impulse_env", UniformType::_4f),
         UniformName::new("mat_sig_impulse_prog", UniformType::_4f),
