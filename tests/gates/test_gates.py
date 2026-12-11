@@ -17,7 +17,7 @@ isolate(os.environ)
 ROOT = Path(__file__).resolve().parents[2]
 
 BROAD_TARGETS = [
-    "check-code",
+    "check-code-fast",
     "check-code-full",
     "ci-test",
     "ci-test-release",
@@ -300,7 +300,8 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
             'hygiene_cmd': f'"{marker} hygiene"',
             'target_dir_cmd': f'"{marker} target-dir"',
             'check_after_cmd': f'"{marker} after"',
-            'check_code_base_cmd': f'"{marker} lint"',
+            'check_code_cmd': f'"{marker} fmt"',
+            'clippy_cmd': f'"{marker} lint"',
             'stage_report_cmd': f'"{marker} stage"',
             'setup_cmd': f'"{marker} setup"',
             'fast_cmd': f'"{marker} affected"',
@@ -335,25 +336,27 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
     def test_recipe_composition_modes_counts_and_route_hook_targets(self):
         self.recipe_fixture()
         hygiene_events = ['hygiene', 'target-dir', 'paths', 'after']
-        code_fast_events = ['lint', 'fast']
-        code_full_events = ['lint', 'full']
+        fmt_events = ['fmt']
+        code_fast_events = fmt_events + ['lint', 'fast']
+        code_full_events = fmt_events + ['lint', 'full']
         cases = [
             ('check-hygiene', hygiene_events, [('check-hygiene', None)]),
-            ('check-code', code_fast_events, [('check-code', 2)]),
-            ('check-code-full', code_full_events, [('check-code-full', 3)]),
-            ('check', hygiene_events + code_fast_events, [('check-hygiene', None), ('check-code', 2)]),
-            ('check-full', hygiene_events + code_full_events, [('check-hygiene', None), ('check-code-full', 3)]),
+            ('check-code', fmt_events, [('check-code', None)]),
+            ('check-code-fast', ['lint', 'fast'], [('check-code-fast', 2)]),
+            ('check-code-full', ['lint', 'full'], [('check-code-full', 3)]),
+            ('check', hygiene_events + code_fast_events, [('check-hygiene', None), ('check-code', None), ('check-code-fast', 2)]),
+            ('check-full', hygiene_events + code_full_events, [('check-hygiene', None), ('check-code', None), ('check-code-full', 3)]),
             ('gate', hygiene_events + code_full_events + ['rust'],
-             [('check-hygiene', None), ('check-code-full', 3), ('test', 5)]),
+             [('check-hygiene', None), ('check-code', None), ('check-code-full', 3), ('test', 5)]),
             ('hook-pre-commit', ['stage'] + hygiene_events + code_fast_events,
-             [('hook-pre-commit-fast', None), ('check-code', 2)]),
+             [('hook-pre-commit-fast', None), ('check-code', None), ('check-code-fast', 2)]),
             ('hook-pre-commit-full', ['stage'] + hygiene_events + code_full_events,
-             [('hook-pre-commit', None), ('check-code-full', 3)]),
+             [('hook-pre-commit', None), ('check-code', None), ('check-code-full', 3)]),
             ('hook-pre-commit-docs', ['stage'] + hygiene_events, [('hook-pre-commit-docs', None)]),
             ('hook-pre-push-fast', hygiene_events + code_fast_events + ['push'],
-             [('hook-pre-push-fast', None), ('check-code', 2), ('test-push-fast', 5)]),
+             [('hook-pre-push-fast', None), ('check-code', None), ('check-code-fast', 2), ('test-push-fast', 5)]),
             ('hook-pre-push', hygiene_events + code_full_events + ['rust'],
-             [('hook-pre-push', None), ('check-code-full', 3), ('test', 5)]),
+             [('hook-pre-push', None), ('check-code', None), ('check-code-full', 3), ('test', 5)]),
             ('test-fast', ['affected'], [('test-fast', 4)]),
             ('test-push-fast', ['push'], [('test-push-fast', 5)]),
             ('test', ['rust'], [('test', 5)]),
@@ -401,10 +404,10 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
                 self.assertEqual([(r['target'], r['exit']) for r in records], [(expected_target, 7)])
 
         for recipe, expected_events, expected_rows in (
-            ('hook-pre-commit-full', ['stage', 'hygiene', 'target-dir', 'paths', 'after', 'lint', 'full'],
-             [('hook-pre-commit', 0, None), ('check-code-full', 7, 3)]),
-            ('hook-pre-push', ['hygiene', 'target-dir', 'paths', 'after', 'lint', 'full'],
-             [('hook-pre-push', 0, None), ('check-code-full', 7, 3)]),
+            ('hook-pre-commit-full', ['stage', 'hygiene', 'target-dir', 'paths', 'after', 'fmt', 'lint', 'full'],
+             [('hook-pre-commit', 0, None), ('check-code', 0, None), ('check-code-full', 7, 3)]),
+            ('hook-pre-push', ['hygiene', 'target-dir', 'paths', 'after', 'fmt', 'lint', 'full'],
+             [('hook-pre-push', 0, None), ('check-code', 0, None), ('check-code-full', 7, 3)]),
         ):
             with self.subTest(stage='broad', recipe=recipe):
                 self.reset_gate_logs()
@@ -434,13 +437,13 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
 
         hygiene_events = ['hygiene', 'target-dir', 'paths', 'after']
         composite_cases = [
-            ('hook-pre-commit', ['stage'] + hygiene_events, 'hook-pre-commit-fast', ['check-code']),
+            ('hook-pre-commit', ['stage'] + hygiene_events, 'hook-pre-commit-fast', ['check-code-fast']),
             ('hook-pre-commit-full', ['stage'] + hygiene_events, 'hook-pre-commit', ['check-code-full']),
             ('hook-pre-commit-docs', ['stage'] + hygiene_events, 'hook-pre-commit-docs', []),
-            ('check', hygiene_events, 'check-hygiene', ['check-code']),
+            ('check', hygiene_events, 'check-hygiene', ['check-code-fast']),
             ('check-full', hygiene_events, 'check-hygiene', ['check-code-full']),
             ('gate', hygiene_events, 'check-hygiene', ['check-code-full', 'test']),
-            ('hook-pre-push-fast', hygiene_events, 'hook-pre-push-fast', ['check-code', 'test-push-fast']),
+            ('hook-pre-push-fast', hygiene_events, 'hook-pre-push-fast', ['check-code-fast', 'test-push-fast']),
             ('hook-pre-push', hygiene_events, 'hook-pre-push', ['check-code-full', 'test']),
         ]
         for recipe, expected_events, mandatory_target, skipped_children in composite_cases:
@@ -448,11 +451,15 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
                 self.reset_gate_logs()
                 run = self.run_recipe(recipe)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertEqual([e['kind'] for e in self.recipe_events()], expected_events)
+                # rustfmt is not a broad target: it runs by default even with policy off.
+                runs_fmt = recipe != 'hook-pre-commit-docs'
+                self.assertEqual([e['kind'] for e in self.recipe_events()],
+                                 expected_events + (['fmt'] if runs_fmt else []))
                 records = self.timings()
                 self.assertEqual(
                     [(r['target'], r['execution'], r['execution_reason']) for r in records],
                     [(mandatory_target, 'ran', 'default')]
+                    + ([('check-code', 'ran', 'default')] if runs_fmt else [])
                     + [(child, 'skipped', 'policy-disabled') for child in skipped_children],
                 )
                 self.reset_gate_logs()
@@ -500,7 +507,8 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
         self.assertEqual(rollback_check.returncode, 0, rollback_check.stderr)
         self.assertEqual(
             [(r['target'], r['execution'], r['execution_reason']) for r in self.timings()],
-            [('check-hygiene', 'ran', 'default'), ('check-code', 'ran', 'policy-enabled')],
+            [('check-hygiene', 'ran', 'default'), ('check-code', 'ran', 'default'),
+             ('check-code-fast', 'ran', 'policy-enabled')],
         )
 
     def test_hosted_env_refuses_broad_skips_without_tt_force_but_allows_docs_and_hygiene_only(self):
@@ -649,12 +657,13 @@ if [ "${FAIL_EVENT-}" = "$kind" ]; then exit 7; fi''')
         self.assertEqual(check_run.returncode, 0, check_run.stderr)
         self.assertEqual(
             [event['kind'] for event in self.recipe_events()],
-            ['hygiene', 'target-dir', 'paths', 'after'],
+            ['hygiene', 'target-dir', 'paths', 'after', 'fmt'],
         )
         check_rows = self.timings()
         self.assertEqual(
             [(r['target'], r['execution'], r['execution_reason']) for r in check_rows],
-            [('check-hygiene', 'ran', 'default'), ('check-code', 'skipped', 'policy-disabled')],
+            [('check-hygiene', 'ran', 'default'), ('check-code', 'ran', 'default'),
+             ('check-code-fast', 'skipped', 'policy-disabled')],
         )
 
         self.reset_gate_logs()

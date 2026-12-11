@@ -1,8 +1,8 @@
 # Front door: `just test-one <nextest args>` while editing; `just check-hygiene` for
 # fast static hygiene and consistency checks; `just test-full` to force the full Rust
 # suite regardless of `.tt.toml`. Docs-only commits take the mandatory hygiene route.
-# CI-covered pushes pair mandatory hygiene with `check-code` + `test-push-fast`;
-# other pushes pair mandatory hygiene with `check-code-full` + `test`.
+# `check-code` (rustfmt only) runs by default on every non-docs route. CI-covered pushes
+# add `check-code-fast` + `test-push-fast`; other pushes add `check-code-full` + `test`.
 # The git hooks time mandatory staging/hygiene on their `hook-*` targets and chain
 # skippable broad targets as subsequent dependencies (`&&`) so `tools/tt` prices and
 # governs each stage cleanly.
@@ -20,7 +20,8 @@ tt := "python3 tools/tt"
 # fast_cmd selects affected Rust packages; test_cmd stays Rust-only for CI.
 # check_hygiene_cmd runs mandatory hygiene (ops-check, ops-docs check), target
 # isolation, static lifecycle path coverage, and repository consistency checks.
-# check_code_cmd and check_code_full_cmd run rustfmt, clippy and tooling tests. A commit
+# check_code_cmd runs rustfmt only and is not a broad target, so it runs by default.
+# check_code_fast_cmd and check_code_full_cmd add clippy and tooling tests. A commit
 # identity leaked into .git/config is refused by the global identity-check git hook.
 nextest_cmd := "cargo nextest run --status-level fail --final-status-level fail"
 fast_cmd := "python3 scripts/gates/test-affected --status-level fail --final-status-level fail"
@@ -35,9 +36,10 @@ target_dir_cmd := "python3 scripts/gates/target-dir-check"
 check_after_cmd := "tasks check && python3 scripts/gates/upstream-report --check && python3 scripts/gates/package-pin --check"
 check_hygiene_cmd := hygiene_cmd + " && " + target_dir_cmd + " && " + tooling_paths_cmd + " && " + check_after_cmd
 docs_check_cmd := check_hygiene_cmd
-check_code_base_cmd := "rustup run nightly cargo fmt --all -- --check && cargo clippy --all --all-targets"
-check_code_cmd := check_code_base_cmd + " && " + tooling_fast_cmd
-check_code_full_cmd := check_code_base_cmd + " && " + tooling_full_cmd
+check_code_cmd := "rustup run nightly cargo fmt --all -- --check"
+clippy_cmd := "cargo clippy --all --all-targets"
+check_code_fast_cmd := clippy_cmd + " && " + tooling_fast_cmd
+check_code_full_cmd := clippy_cmd + " && " + tooling_full_cmd
 
 # docs_paths holds root guides only: material docs and wiki contain Rust test
 # inputs, so they take a code route. Both routes keep the consistency checks.
@@ -92,40 +94,44 @@ test-push-fast:
 check-hygiene:
     {{tt}} check-hygiene -- host-budget run -- sh -c '{{check_hygiene_cmd}}'
 
-# Broad Rust lint + fast parallel tooling + post-test identity check.
+# Rustfmt check only: runs by default, compiles no crates.
 check-code:
     {{tt}} check-code -- host-budget run -- sh -c '{{check_code_cmd}}'
 
-# Broad Rust lint + full parallel tooling + post-test identity check.
+# Broad clippy + fast parallel tooling + post-test identity check.
+check-code-fast:
+    {{tt}} check-code-fast -- host-budget run -- sh -c '{{check_code_fast_cmd}}'
+
+# Broad clippy + full parallel tooling + post-test identity check.
 check-code-full:
     {{tt}} check-code-full -- host-budget run -- sh -c '{{check_code_full_cmd}}'
 
 # Mandatory hygiene followed by skippable fast code checks.
-check: check-hygiene check-code
+check: check-hygiene check-code check-code-fast
 
 # Mandatory hygiene followed by skippable full code checks.
-check-full: check-hygiene check-code-full
+check-full: check-hygiene check-code check-code-full
 
 gate: check-full test
 
-# Ordinary code commits: mandatory report staging + hygiene, then `check-code`.
-hook-pre-commit: && check-code
+# Ordinary code commits: mandatory report staging + hygiene, then `check-code` (rustfmt) and `check-code-fast`.
+hook-pre-commit: && check-code check-code-fast
     {{tt}} hook-pre-commit-fast -- host-budget run -- sh -c '{{stage_report_cmd}} && {{check_hygiene_cmd}}'
 
-# Lifecycle subjects and gate wiring: mandatory report staging + hygiene, then `check-code-full`.
-hook-pre-commit-full: && check-code-full
+# Lifecycle subjects and gate wiring: mandatory report staging + hygiene, then `check-code` and `check-code-full`.
+hook-pre-commit-full: && check-code check-code-full
     {{tt}} hook-pre-commit -- host-budget run -- sh -c '{{stage_report_cmd}} && {{check_hygiene_cmd}}'
 
 # Docs/task-only commits retain mandatory staging + hygiene without compiling Rust.
 hook-pre-commit-docs:
     {{tt}} hook-pre-commit-docs -- host-budget run -- sh -c '{{stage_report_cmd}} && {{docs_check_cmd}}'
 
-# CI-covered pushes: mandatory hygiene, then `check-code` and `test-push-fast`.
-hook-pre-push-fast: && check-code test-push-fast
+# CI-covered pushes: mandatory hygiene, then `check-code`, `check-code-fast` and `test-push-fast`.
+hook-pre-push-fast: && check-code check-code-fast test-push-fast
     {{tt}} hook-pre-push-fast -- host-budget run -- sh -c '{{check_hygiene_cmd}}'
 
-# Other pushes: mandatory hygiene, then `check-code-full` and `test`.
-hook-pre-push: && check-code-full test
+# Other pushes: mandatory hygiene, then `check-code`, `check-code-full` and `test`.
+hook-pre-push: && check-code check-code-full test
     {{tt}} hook-pre-push -- host-budget run -- sh -c '{{check_hygiene_cmd}}'
 
 # Separate full tooling job: guarded optional skips, no host-budget dependency.
