@@ -1,6 +1,6 @@
 automatic_broad = false
 broad_targets = [
-  "check-code",
+  "check-code-fast",
   "check-code-full",
   "ci-test",
   "ci-test-release",
