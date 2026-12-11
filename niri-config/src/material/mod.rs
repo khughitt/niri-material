@@ -274,6 +274,14 @@ pub struct Response {
     pub accent: Option<AccentResponse>,
     #[knuffel(child, unwrap(argument, str))]
     pub attention: Option<AttentionResponse>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_rate: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_travel: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_intensity: Option<FloatOrInt<0, 3>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_softness: Option<FloatOrInt<1, 512>>,
     #[knuffel(child, unwrap(argument, str))]
     pub ping: Option<ImpulseResponse>,
     #[knuffel(child, unwrap(argument, str))]
@@ -330,6 +338,10 @@ pub fn response_fields() -> &'static [&'static str] {
     &[
         "accent",
         "attention",
+        "attention-rate",
+        "attention-travel",
+        "attention-intensity",
+        "attention-softness",
         "ping",
         "done",
         "error",
@@ -356,6 +368,16 @@ pub fn response_fields() -> &'static [&'static str] {
 pub struct ResolvedResponse {
     pub accent: AccentResponse,
     pub attention: AttentionResponse,
+    /// Swings of the attention light per period of the signal's motion; zero
+    /// holds it still (docs/materials/signals.md#attention-light).
+    pub attention_rate: f64,
+    /// How far the light swings, end to end, as a fraction of the face's
+    /// perimeter.
+    pub attention_travel: f64,
+    /// Brightness scale of the attention light, 0–3; zero is no light.
+    pub attention_intensity: f64,
+    /// The light's Gaussian radius along the rim and into the face, px.
+    pub attention_softness: f64,
     pub ping: ImpulseResponse,
     pub done: ImpulseResponse,
     pub error: ImpulseResponse,
@@ -402,6 +424,10 @@ impl Default for ResolvedResponse {
         Self {
             accent: AccentResponse::Ring,
             attention: AttentionResponse::RimOrbit,
+            attention_rate: 1.,
+            attention_travel: 0.25,
+            attention_intensity: 1.,
+            attention_softness: 48.,
             ping: ImpulseResponse::Ripple,
             done: ImpulseResponse::Sweep,
             error: ImpulseResponse::Flash,
@@ -429,6 +455,16 @@ impl ResolvedResponse {
         Self {
             accent: response.accent.unwrap_or(base.accent),
             attention: response.attention.unwrap_or(base.attention),
+            attention_rate: response.attention_rate.map_or(base.attention_rate, |x| x.0),
+            attention_travel: response
+                .attention_travel
+                .map_or(base.attention_travel, |x| x.0),
+            attention_intensity: response
+                .attention_intensity
+                .map_or(base.attention_intensity, |x| x.0),
+            attention_softness: response
+                .attention_softness
+                .map_or(base.attention_softness, |x| x.0),
             ping: response.ping.unwrap_or(base.ping),
             done: response.done.unwrap_or(base.done),
             error: response.error.unwrap_or(base.error),

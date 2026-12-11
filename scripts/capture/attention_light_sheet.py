@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""The owner's sheet and clips for the attention light.
+
+Usage: attention_light_sheet.py <ATTENTION_LIGHT_DUMP dir> <out dir> [--control <dump dir>]
+
+Reads the frames and manifest.json that `sheet_frames` in
+src/tests/attention_light.rs wrote (docs/materials/signals.md#attention-light)
+and writes:
+
+  attention-light-sheet.png   stills: one column per row of the dump, the light
+                              at rest, at the end of its swing along the top
+                              edge, and that end again at 2x
+  attention-light-compare.mp4 the control beside the default, 1:1, 24 fps
+  attention-light-variants.mp4 the Breathe variants at half size, 24 fps
+  attention-light-pulse.mp4   the Pulse rows, 1:1, 80 fps
+
+`--control` names a dump of the control rows, rendered by the same test with
+ATTENTION_LIGHT_ROWS=control on the revision the sheet compares against; its
+rows lead each output and are marked. Every clip steps each row at the cadence
+the compositor redraws it at, so a row that looks stepped is stepped. Needs
+Pillow, numpy, ffmpeg and the DejaVu fonts.
+"""
+import argparse
+import json
+import os
+import string
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+FONTS = '/usr/share/fonts/TTF'
+GOLD, TEXT, DIM, BG = '#d4a62a', '#ffffff', '#cccccc', '#1e1e1e'
+MARGIN = 16            # backdrop kept around the pane in a crop, px
+CELL = (440, 240)      # a still's crop, px at 1:1
+HEAD_W, PAD = 170, 8
+QUESTION = 'Attention light: is a soft travelling light better than the edge-at-a-time glint, and at which softness, brightness, travel and rate?'
+
+
+def font(size, bold=False):
+    name = 'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'
+    return ImageFont.truetype(os.path.join(FONTS, name), size)
+
+
+def frame_index(t_ms, period_ms, frames):
+    """The frame a row shows at clip time `t_ms`: its swing repeats every
+    `period_ms` and is recorded as `frames` equal steps."""
+    return int((t_ms % period_ms) * frames // period_ms)
+
+
+def describe(row, control):
+    """A row's label: what was set, decoded, with the defaults named."""
+    if control:
+        return f"today's rim-orbit ({row['motion']}), the control"
+    keys = {'attention-softness': 'softness {} px', 'attention-intensity': 'intensity {}',
+            'attention-travel': 'travel {} of the perimeter', 'attention-rate': 'rate {}'}
+    parts = [fmt.format(row['response'].split()[1]) for key, fmt in keys.items()
+             if row['response'].startswith(key)]
+    if not parts:
+        parts = ['defaults: softness 48 px, intensity 1, travel 0.25, rate 1']
+    if row['accent'] is None:
+        parts.append('no accent: the key light, white')
+    if row['motion'] != 'Breathe':
+        parts.append(row['motion'])
+    return '; '.join(parts)
+
+
+class Row:
+    def __init__(self, dump, row, control):
+        self.dir = os.path.join(dump, row['name'])
+        self.name, self.control = row['name'], control
+        self.period_ms, self.frames, self.motion = row['period_ms'], row['frames'], row['motion']
+        self.label = describe(row, control)
+        self.id = ''
+
+    def frame(self, i):
+        return Image.open(os.path.join(self.dir, f'f{i:03d}.png')).convert('RGB')
+
+    def light(self, pane):
+        """Per frame, the centre of what moves: the frame less the darkest
+        value each pixel takes over the swing, weighted by brightness."""
+        x, y, w, h = pane
+        box = (x - MARGIN, y - MARGIN, x + w + MARGIN, y + h + MARGIN)
+        stack = np.stack([np.asarray(self.frame(i).crop(box), dtype=np.float32).sum(axis=2)
+                          for i in range(self.frames)])
+        moving = stack - stack.min(axis=0)
+        ys, xs = np.mgrid[0:moving.shape[1], 0:moving.shape[2]]
+        total = moving.sum(axis=(1, 2))
+        if not (total > 0).any():
+            sys.exit(f'{self.name}: nothing moves over the swing')
+        safe = np.where(total > 0, total, 1)
+        cx = (moving * xs).sum(axis=(1, 2)) / safe + box[0]
+        cy = (moving * ys).sum(axis=(1, 2)) / safe + box[1]
+        return cx, cy, total
+
+
+def load(dump, control):
+    with open(os.path.join(dump, 'manifest.json')) as f:
+        manifest = json.load(f)
+    return manifest, [Row(dump, row, control) for row in manifest['rows']]
+
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+def stills(rows, pane, size, out):
+    x, y = pane[:2]
+    cw, ch = CELL
+    title_h, col_h, legend_h = 56, 64, 64
+    sheet_w = HEAD_W + len(rows) * (cw + PAD) + PAD
+    sheet_h = title_h + col_h + 3 * (ch + PAD) + legend_h
+    sheet = Image.new('RGB', (sheet_w, sheet_h), BG)
+    draw = ImageDraw.Draw(sheet)
+    draw.text((sheet_w // 2, title_h // 2), QUESTION, font=font(19, True), fill=TEXT, anchor='mm')
+    heads = ['at rest:\nthe corner the key\nlight strikes', 'at the end of its\nswing along the\ntop edge',
+             'that end, 2x:\nhow the light stops']
+    for r, text in enumerate(heads):
+        draw.multiline_text((HEAD_W // 2, title_h + col_h + r * (ch + PAD) + ch // 2), text,
+                            font=font(14), fill=DIM, anchor='mm', align='center')
+    for c, row in enumerate(rows):
+        left = HEAD_W + c * (cw + PAD)
+        colour = GOLD if row.control else TEXT
+        draw.text((left + cw // 2, title_h + 18), f'{row.id}  {"CONTROL" if row.control else row.name}',
+                  font=font(16, True), fill=colour, anchor='mm')
+        draw.text((left + cw // 2, title_h + 44), row.label, font=font(12), fill=colour, anchor='mm')
+        cx, cy, total = row.light(pane)
+        lit = total > 0.25 * total.max()
+        rest = int(np.argmin(np.where(lit, np.hypot(cx - x, cy - y), np.inf)))
+        end = int(np.argmax(np.where(lit, cx, -np.inf)))
+        corner = (x - MARGIN, y - MARGIN, x - MARGIN + cw, y - MARGIN + ch)
+        ex = clamp(int(cx[end]) - cw // 2, x - MARGIN, size[0] - cw)
+        along = (ex, y - MARGIN, ex + cw, y - MARGIN + ch)
+        zx = clamp(int(cx[end]) + 20, x - MARGIN, size[0] - cw // 2)
+        zoom = (zx, y - MARGIN, zx + cw // 2, y - MARGIN + ch // 2)
+        cells = [row.frame(rest).crop(corner), row.frame(end).crop(along),
+                 row.frame(end).crop(zoom).resize((cw, ch), Image.Resampling.NEAREST)]
+        for r, cell in enumerate(cells):
+            top = title_h + col_h + r * (ch + PAD)
+            sheet.paste(cell, (left, top))
+            draw.text((left + 6, top + ch - 6), f'{row.id}{r + 1}', font=font(13, True), fill=TEXT,
+                      anchor='ls', stroke_width=2, stroke_fill='#000000')
+    legend = ('Look at how the light starts and stops along the edge (row 3 enlarges it), how far it reaches into the '
+              'glass, and whether its brightness suits a window asking for attention. Column A is the control, the '
+              'build before this change. Every other column changes one setting from B, the proposed default. '
+              'G, half the rate, is in the clips only. Rows 1 and 2 are 1:1; a Demand signal with an amber accent on Prism\'s unfocused terminal glass.')
+    draw.multiline_text((sheet_w // 2, sheet_h - legend_h // 2), wrap(legend, 240), font=font(13), fill=DIM,
+                        anchor='mm', align='center')
+    sheet.save(os.path.join(out, 'attention-light-sheet.png'))
+
+
+def wrap(text, width):
+    lines, line = [], ''
+    for word in text.split():
+        if len(line) + len(word) + 1 > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f'{line} {word}'.strip()
+    return '\n'.join(lines + [line])
+
+
+def clip(rows, pane, out, name, fps, seconds, scale, columns, note):
+    """One looping grid of the rows' panes, each stepped at its own cadence."""
+    x, y, w, h = pane
+    box = (x - MARGIN, y - MARGIN, x + w + MARGIN, y + h + MARGIN)
+    tw, th = int((box[2] - box[0]) * scale), int((box[3] - box[1]) * scale)
+    label_h, title_h = 40, 44
+    lines = -(-len(rows) // columns)
+    gw = columns * (tw + PAD) + PAD
+    gh = title_h + lines * (th + label_h + PAD)
+    gw, gh = gw + gw % 2, gh + gh % 2
+    base = Image.new('RGB', (gw, gh), BG)
+    draw = ImageDraw.Draw(base)
+    draw.text((gw // 2, title_h // 2), note, font=font(15, True), fill=TEXT, anchor='mm')
+    for k, row in enumerate(rows):
+        left, top = PAD + (k % columns) * (tw + PAD), title_h + (k // columns) * (th + label_h + PAD)
+        colour = GOLD if row.control else TEXT
+        draw.text((left + tw // 2, top + label_h // 2), f'{row.id}  {row.label}', font=font(13, True),
+                  fill=colour, anchor='mm')
+    cache = {}
+
+    def tile(row, i):
+        if (row.name, i) not in cache:
+            image = row.frame(i).crop(box)
+            cache[row.name, i] = image if scale == 1 else image.resize((tw, th), Image.Resampling.LANCZOS)
+        return cache[row.name, i]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for n in range(int(fps * seconds)):
+            grid = base.copy()
+            for k, row in enumerate(rows):
+                left, top = PAD + (k % columns) * (tw + PAD), title_h + (k // columns) * (th + label_h + PAD)
+                grid.paste(tile(row, frame_index(n * 1000 // fps, row.period_ms, row.frames)),
+                           (left, top + label_h))
+            grid.save(os.path.join(tmp, f'{n:05d}.png'))
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-framerate', str(fps),
+                        '-i', os.path.join(tmp, '%05d.png'), '-c:v', 'libx264', '-preset', 'slow',
+                        '-crf', '12', '-pix_fmt', 'yuv420p', os.path.join(out, name)], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
+    parser.add_argument('dump')
+    parser.add_argument('out')
+    parser.add_argument('--control')
+    args = parser.parse_args()
+    manifest, rows = load(args.dump, False)
+    if args.control:
+        control_manifest, control_rows = load(args.control, True)
+        if control_manifest['pane'] != manifest['pane'] or control_manifest['size'] != manifest['size']:
+            sys.exit('the control dump renders a different pane')
+        rows = control_rows + rows
+    pane, size = manifest['pane'], manifest['size']
+    os.makedirs(args.out, exist_ok=True)
+    breathe = [r for r in rows if r.motion == 'Breathe']
+    pulse = [r for r in rows if r.motion == 'Pulse']
+    for row, letter in zip(breathe + pulse, string.ascii_uppercase):
+        row.id = letter
+    still_rows = [r for r in breathe if r.period_ms == 4000]
+    stills(still_rows, pane, size, args.out)
+    default = [r for r in breathe if r.name == 'default']
+    controls = [r for r in breathe if r.control]
+    clip(controls + default, pane, args.out, 'attention-light-compare.mp4', 24, 8, 1, 2,
+         'Attention light, Breathe: the control beside the proposed default, 1:1, at each one\'s own redraw steps')
+    clip([r for r in breathe if not r.control], pane, args.out, 'attention-light-variants.mp4', 24, 8, 0.5, 4,
+         'Attention light, Breathe: one setting changed from the default per tile, half size')
+    if pulse:
+        clip(pulse, pane, args.out, 'attention-light-pulse.mp4', 80, 4.8, 1, 2,
+             'Attention light, Pulse (1.2 s): 80 fps, each tile at its own redraw steps')
+    print(f'sheet and clips in {args.out}')
+
+
+if __name__ == '__main__':
+    main()

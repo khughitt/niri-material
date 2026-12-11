@@ -2120,3 +2120,56 @@ fn material_signals_retained_case_fixtures_validate() {
     );
     assert_eq!(parsed["idle-5s"].signal.motion, SignalMotionPolicy::Full);
 }
+
+#[test]
+fn attention_light_keys_default_bound_and_inherit() {
+    let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
+    let d = parsed.materials[0].resolve().response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness
+        ),
+        (1., 0.25, 1., 48.)
+    );
+
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-rate 0.5; attention-travel 0.1; attention-intensity 2; attention-softness 96; }; response "still" { attention-rate 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    let d = m.response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness
+        ),
+        (0.5, 0.1, 2., 96.)
+    );
+    let still = m.response(Some("still"));
+    assert_eq!(still.attention_rate, 0.);
+    assert_eq!(still.attention_softness, 96., "inherits from default");
+
+    for (line, range) in [
+        ("attention-rate 4.5;", "0 and 4"),
+        ("attention-rate -1;", "0 and 4"),
+        ("attention-travel 1.5;", "0 and 1"),
+        ("attention-intensity 3.5;", "0 and 3"),
+        ("attention-softness 0;", "1 and 512"),
+        ("attention-softness 513;", "1 and 512"),
+    ] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+        )]);
+        assert!(
+            err.contains(&format!("value must be between {range}")),
+            "{line}: {err}"
+        );
+    }
+}

@@ -296,6 +296,17 @@ const RING_RESPONSES: &[&str] = &[
     "error",
 ];
 
+/// The attention light's keys: the response that selects it, its motion and
+/// look, and the accent that colours it (docs/materials/signals.md#attention-light).
+const ATTENTION_RESPONSES: &[&str] = &[
+    "attention",
+    "attention-rate",
+    "attention-travel",
+    "attention-intensity",
+    "attention-softness",
+    "accent",
+];
+
 /// The impulse responses: a flash boosts fringing, distortion, and the tap
 /// count; a ripple raises jelly activity (the ripple normal, the ring glow).
 const IMPULSE_RESPONSES: &[&str] = &["ping", "done", "error"];
@@ -529,9 +540,9 @@ pub static STAGES: &[Stage] = &[
         Scope::Material,
         &["key-light-color", "key-light-azimuth"],
         &["key-light-color", "key-light-azimuth", "ior"],
-        &["attention", "accent"],
+        &[],
         None,
-        true,
+        false,
     ),
     stage(
         "reflection",
@@ -566,9 +577,9 @@ pub static STAGES: &[Stage] = &[
             "bevel",
             "bevel-profile",
         ],
-        &["attention"],
+        &[],
         optic("edge-highlight", "specular"),
-        true,
+        false,
     ),
     stage(
         "iridescence",
@@ -587,6 +598,16 @@ pub static STAGES: &[Stage] = &[
         &[],
         &[],
         &["ping", "done", "error", "accent"],
+        None,
+        true,
+    ),
+    stage(
+        "attention-light",
+        "emissive",
+        Scope::Material,
+        &[],
+        &["key-light-color", "key-light-azimuth"],
+        ATTENTION_RESPONSES,
         None,
         true,
     ),
@@ -858,6 +879,10 @@ mod tests {
             name: _,
             accent: _,
             attention: _,
+            attention_rate: _,
+            attention_travel: _,
+            attention_intensity: _,
+            attention_softness: _,
             ping: _,
             done: _,
             error: _,
@@ -886,6 +911,10 @@ mod tests {
         let live: &[(&str, &str)] = &[
             ("accent", "accent \"ring\""),
             ("attention", "attention \"none\""),
+            ("attention-rate", "attention-rate 0.5"),
+            ("attention-travel", "attention-travel 0.2"),
+            ("attention-intensity", "attention-intensity 2"),
+            ("attention-softness", "attention-softness 64"),
             ("ping", "ping \"none\""),
             ("done", "done \"none\""),
             ("error", "error \"none\""),
@@ -919,6 +948,41 @@ mod tests {
                 parsed.is_ok(),
                 "{field}: sample `{line}` did not decode: {:?}",
                 parsed.err()
+            );
+        }
+    }
+
+    #[test]
+    fn the_attention_light_is_an_emissive_stage_of_its_own() {
+        let light = STAGES.iter().find(|s| s.id == "attention-light").unwrap();
+        assert_eq!(light.site, "emissive");
+        assert!(light.animated);
+        assert_eq!(
+            light.responses,
+            [
+                "attention",
+                "attention-rate",
+                "attention-travel",
+                "attention-intensity",
+                "attention-softness",
+                "accent"
+            ]
+        );
+        assert_eq!(light.reads, ["key-light-color", "key-light-azimuth"]);
+        // The glint and the edge highlight keep the key light and no longer
+        // answer a signal.
+        for id in ["glint", "edge-highlight"] {
+            let stage = STAGES.iter().find(|s| s.id == id).unwrap();
+            assert!(stage.responses.is_empty(), "{id}: {:?}", stage.responses);
+        }
+    }
+
+    #[test]
+    fn every_live_response_field_drives_a_stage() {
+        for field in response_fields() {
+            assert!(
+                STAGES.iter().any(|s| s.responses.contains(field)),
+                "no stage lists response field {field}"
             );
         }
     }

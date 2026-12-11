@@ -420,11 +420,8 @@
         "key-light-azimuth",
         "ior"
       ],
-      "responses": [
-        "attention",
-        "accent"
-      ],
-      "animated": true
+      "responses": [],
+      "animated": false
     },
     {
       "id": "reflection",
@@ -470,15 +467,13 @@
         "bevel",
         "bevel-profile"
       ],
-      "responses": [
-        "attention"
-      ],
+      "responses": [],
       "optic": {
         "name": "edge-highlight",
         "hook": "specular",
         "program": "material"
       },
-      "animated": true
+      "animated": false
     },
     {
       "id": "iridescence",
@@ -508,6 +503,25 @@
         "ping",
         "done",
         "error",
+        "accent"
+      ],
+      "animated": true
+    },
+    {
+      "id": "attention-light",
+      "site": "emissive",
+      "scope": "material",
+      "owns": [],
+      "reads": [
+        "key-light-color",
+        "key-light-azimuth"
+      ],
+      "responses": [
+        "attention",
+        "attention-rate",
+        "attention-travel",
+        "attention-intensity",
+        "attention-softness",
         "accent"
       ],
       "animated": true

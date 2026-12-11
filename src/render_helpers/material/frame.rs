@@ -267,7 +267,9 @@ pub struct JellyUniforms {
 /// up, element-local with y down, scaled so its larger component is 1; the
 /// shader normalizes it. At the neutral 315 that is the diagonal `[-1, -1]`
 /// exactly, so neutral glass renders bit for bit as it did before the
-/// parameter existed (docs/materials/glass-optics.md#key-light).
+/// parameter existed (docs/materials/glass-optics.md#key-light). Scaled by
+/// the face's half extents it is also the rim point the attention light
+/// rests at: the corner for a diagonal light, an edge's middle for a square one.
 pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
     let (sin, cos) = azimuth.to_radians().sin_cos();
     let (x, y) = (sin as f32, -cos as f32);
@@ -275,15 +277,22 @@ pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
     [x / scale, y / scale]
 }
 
+/// The attention light's linear gain at full level and intensity 1: half of
+/// full white, art-directed like the sweep's.
+pub const ATTENTION_BASE: f32 = 0.5;
+
 /// Uniform values for the signal responses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalUniforms {
     pub accent: [f32; 4],
     pub level: f32,
     pub breath: f32,
-    /// Direction toward the key light, swayed under `attention "rim-orbit"`,
-    /// and the level that tints the glint with the accent.
-    pub light: [f32; 3],
+    /// The attention light (docs/materials/signals.md#attention-light): its
+    /// centre's offset from where the key light strikes the rim, as a signed
+    /// fraction of the face's perimeter, and its Gaussian radius, px.
+    pub attention: [f32; 2],
+    /// The attention light's colour times its gain, linear RGB; zero is no light.
+    pub attention_light: [f32; 3],
     pub impulse_env: [f32; 4],
     pub impulse_prog: [f32; 4],
     pub impulse_rgb: [[f32; 3]; 4],
@@ -301,13 +310,13 @@ pub struct SignalUniforms {
 
 impl SignalUniforms {
     /// A window with no signal: bit-identical to today's output.
-    pub fn quiet(glass: &ResolvedGlass, response: &niri_config::ResolvedResponse) -> Self {
-        let direction = key_light_direction(glass.key_light_azimuth);
+    pub fn quiet(response: &niri_config::ResolvedResponse) -> Self {
         Self {
             accent: [0.; 4],
             level: 0.,
             breath: 0.,
-            light: [direction[0], direction[1], 0.],
+            attention: [0., response.attention_softness as f32],
+            attention_light: [0.; 3],
             impulse_env: [0.; 4],
             impulse_prog: [0.; 4],
             impulse_rgb: [[0.; 3]; 4],
@@ -336,14 +345,16 @@ impl SignalUniforms {
         glass: &ResolvedGlass,
         response: &niri_config::ResolvedResponse,
     ) -> Self {
-        let direction = key_light_direction(glass.key_light_azimuth);
-        let light = if response.attention == niri_config::AttentionResponse::RimOrbit {
-            let base = direction[1].atan2(direction[0]);
-            let sway = frame.level * std::f32::consts::FRAC_PI_2 * (2. * frame.breath - 1.) / 2.;
-            let angle = base + sway;
-            [angle.cos(), angle.sin(), frame.level]
+        // The attention light: the key light's colour, or the accent's as far
+        // as it is present, at a gain the level, the intensity and a flash set.
+        let attention_light = if response.attention == niri_config::AttentionResponse::RimOrbit {
+            let key = color_linear(glass.key_light_color);
+            let accent = frame.accent.unwrap_or(key);
+            let gain =
+                ATTENTION_BASE * response.attention_intensity as f32 * frame.level * frame.blink;
+            [0, 1, 2].map(|i| (key[i] + (accent[i] - key[i]) * frame.presence) * gain)
         } else {
-            [direction[0], direction[1], 0.]
+            [0.; 3]
         };
         let mut impulse_rgb = [[0.; 3]; 4];
         let mut impulse_env = [0.; 4];
@@ -365,7 +376,11 @@ impl SignalUniforms {
             },
             level: frame.level,
             breath: frame.breath,
-            light,
+            attention: [
+                frame.sway * response.attention_travel as f32 / 2.,
+                response.attention_softness as f32,
+            ],
+            attention_light,
             impulse_env,
             impulse_prog,
             impulse_rgb,
@@ -704,6 +719,8 @@ pub(super) fn accent_frame(
         accent,
         level: 1. / 3.,
         breath: 0.,
+        sway: 0.,
+        blink: 1.,
         impulses: Default::default(),
         presence,
         tint_chroma: accent.map(crate::render_helpers::signal::accent_chroma),
@@ -1160,6 +1177,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            sway: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
@@ -1210,40 +1229,6 @@ mod tests {
     }
 
     #[test]
-    fn rim_light_only_moves_under_rim_orbit() {
-        use niri_config::{AttentionResponse, ResolvedResponse};
-
-        use crate::render_helpers::signal::SignalFrame;
-
-        let frame = SignalFrame {
-            accent: Some([1., 0.5, 0.]),
-            level: 1.,
-            breath: 1.,
-            impulses: Default::default(),
-            presence: 1.,
-            tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
-            focus: 0.,
-            beam: BeamFrame::REST,
-        };
-        let g = glass_signal_inputs(
-            &frame,
-            &ResolvedGlass::default(),
-            &niri_config::ResolvedResponse::default(),
-        );
-        let mut r = ResolvedResponse::default();
-        for (attention, moves) in [
-            (AttentionResponse::RimOrbit, true),
-            (AttentionResponse::RingPulse, false),
-            (AttentionResponse::None, false),
-        ] {
-            r.attention = attention;
-            let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
-            let quiet = SignalUniforms::quiet(&ResolvedGlass::default(), &r).light;
-            assert_eq!(u.light != quiet, moves, "{attention:?}");
-        }
-    }
-
-    #[test]
     fn glass_signal_inputs_leaves_sweep_alone() {
         use niri_config::ImpulseResponse as R;
 
@@ -1253,6 +1238,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            sway: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
@@ -1331,7 +1318,7 @@ mod tests {
         use crate::render_helpers::signal::{color_linear, SignalFrame};
 
         let mut r = ResolvedResponse::default();
-        let quiet = SignalUniforms::quiet(&ResolvedGlass::default(), &r);
+        let quiet = SignalUniforms::quiet(&r);
         assert_eq!(quiet.focus, [0., 0., 0., 0.]);
         assert_eq!(quiet.ring, [8., 2.6, 1., 1.], "gap, width, glow, rest");
         assert_eq!(quiet.ring_accent, 1.);
@@ -1343,6 +1330,8 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
+            sway: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.25,
             tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
@@ -1409,6 +1398,8 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
+            sway: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.5,
             tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
@@ -1482,59 +1473,155 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_resting_light_is_the_key_light() {
-        let r = niri_config::ResolvedResponse::default();
-        assert_eq!(
-            SignalUniforms::quiet(&ResolvedGlass::default(), &r).light,
-            [-1., -1., 0.]
-        );
-        let side = ResolvedGlass {
-            key_light_azimuth: 90.,
-            ..ResolvedGlass::default()
-        };
-        let [x, y, level] = SignalUniforms::quiet(&side, &r).light;
-        assert!((x - 1.).abs() < 1e-6 && y.abs() < 1e-6 && level == 0.);
-    }
-
-    #[test]
-    fn rim_orbit_sways_about_the_key_light() {
-        let frame = |breath| SignalFrame {
+    fn attention_frame(level: f32, sway: f32) -> SignalFrame {
+        SignalFrame {
             accent: None,
-            level: 1.,
-            breath,
+            level,
+            breath: 0.,
+            sway,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
             focus: 0.,
             beam: BeamFrame::REST,
-        };
-        let r = niri_config::ResolvedResponse::default();
-        let light = |glass: &ResolvedGlass, breath| {
-            let frame = frame(breath);
-            let g = glass_signal_inputs(&frame, glass, &r);
-            SignalUniforms::from_frame(&frame, &g, glass, &r).light
-        };
-        // The neutral azimuth sways about the top left exactly as before the parameter.
-        let top_left = -3. * std::f32::consts::FRAC_PI_4;
-        for breath in [0., 0.5, 1.] {
-            let angle = top_left + std::f32::consts::FRAC_PI_2 * (2. * breath - 1.) / 2.;
-            assert_eq!(
-                light(&ResolvedGlass::default(), breath),
-                [angle.cos(), angle.sin(), 1.],
-                "breath {breath}"
-            );
         }
-        // A light from the right sways between the lower and upper right.
-        let side = ResolvedGlass {
-            key_light_azimuth: 90.,
+    }
+
+    fn attention_uniforms(
+        frame: &SignalFrame,
+        glass: &ResolvedGlass,
+        response: &niri_config::ResolvedResponse,
+    ) -> SignalUniforms {
+        let g = glass_signal_inputs(frame, glass, response);
+        SignalUniforms::from_frame(frame, &g, glass, response)
+    }
+
+    #[test]
+    fn the_attention_light_is_lit_only_under_rim_orbit() {
+        use niri_config::{AttentionResponse, ResolvedResponse};
+
+        let glass = ResolvedGlass::default();
+        let frame = attention_frame(1., 0.5);
+        let mut r = ResolvedResponse::default();
+        for (attention, lit) in [
+            (AttentionResponse::RimOrbit, true),
+            (AttentionResponse::RingPulse, false),
+            (AttentionResponse::None, false),
+        ] {
+            r.attention = attention;
+            let u = attention_uniforms(&frame, &glass, &r);
+            assert_eq!(u.attention_light != [0.; 3], lit, "{attention:?}");
+        }
+        // A window with no signal carries no light.
+        r.attention = AttentionResponse::RimOrbit;
+        assert_eq!(SignalUniforms::quiet(&r).attention_light, [0.; 3]);
+        assert_eq!(
+            attention_uniforms(&attention_frame(0., 0.5), &glass, &r).attention_light,
+            [0.; 3]
+        );
+    }
+
+    #[test]
+    fn the_attention_light_scales_with_level_intensity_and_blink() {
+        let glass = ResolvedGlass::default();
+        let r = niri_config::ResolvedResponse::default();
+        let gain = |frame: &SignalFrame, r: &niri_config::ResolvedResponse| {
+            attention_uniforms(frame, &glass, r).attention_light
+        };
+        // A white key light at full level and intensity 1: the base gain.
+        assert_eq!(gain(&attention_frame(1., 0.), &r), [ATTENTION_BASE; 3]);
+        assert_eq!(
+            gain(&attention_frame(0.5, 0.), &r),
+            [0.5 * ATTENTION_BASE; 3]
+        );
+        let bright = niri_config::ResolvedResponse {
+            attention_intensity: 2.,
+            ..r
+        };
+        assert_eq!(
+            gain(&attention_frame(1., 0.), &bright),
+            [2. * ATTENTION_BASE; 3]
+        );
+        let off = niri_config::ResolvedResponse {
+            attention_intensity: 0.,
+            ..r
+        };
+        assert_eq!(gain(&attention_frame(1., 0.), &off), [0.; 3]);
+        // A flash blinks it: dark on the off half, full on the on half.
+        let blinked = SignalFrame {
+            blink: 0.,
+            ..attention_frame(1., 0.)
+        };
+        assert_eq!(gain(&blinked, &r), [0.; 3]);
+    }
+
+    #[test]
+    fn the_attention_light_takes_the_accent_or_the_key_light_colour() {
+        use crate::render_helpers::signal::color_linear;
+
+        let r = niri_config::ResolvedResponse::default();
+        let amber = niri_config::Color::from_rgba8_unpremul(0xff, 0x9a, 0x3c, 0xff);
+        let lantern = ResolvedGlass {
+            key_light_color: amber,
             ..ResolvedGlass::default()
         };
-        let [x, y, _] = light(&side, 1.);
-        let d = std::f32::consts::FRAC_1_SQRT_2;
-        assert!((x - d).abs() < 1e-6 && (y - d).abs() < 1e-6, "({x}, {y})");
-        let [x, y, _] = light(&side, 0.5);
-        assert!((x - 1.).abs() < 1e-6 && y.abs() < 1e-6, "({x}, {y})");
+        let key = color_linear(amber).map(|v| v * ATTENTION_BASE);
+        assert_eq!(
+            attention_uniforms(&attention_frame(1., 0.), &lantern, &r).attention_light,
+            key
+        );
+        // A present accent replaces the key light's colour; a fading one mixes.
+        let accent = [0.1, 0.6, 1.];
+        let with = |presence| SignalFrame {
+            accent: Some(accent),
+            presence,
+            ..attention_frame(1., 0.)
+        };
+        let full = attention_uniforms(&with(1.), &lantern, &r).attention_light;
+        for i in 0..3 {
+            assert!(
+                (full[i] - accent[i] * ATTENTION_BASE).abs() < 1e-6,
+                "{full:?}"
+            );
+        }
+        let half = attention_uniforms(&with(0.5), &lantern, &r).attention_light;
+        for i in 0..3 {
+            let want = 0.5 * (key[i] + accent[i] * ATTENTION_BASE);
+            assert!((half[i] - want).abs() < 1e-6, "{half:?}");
+        }
+    }
+
+    #[test]
+    fn the_attention_light_swings_half_its_travel_each_way() {
+        let glass = ResolvedGlass::default();
+        let r = niri_config::ResolvedResponse {
+            attention_travel: 0.3,
+            attention_softness: 64.,
+            ..Default::default()
+        };
+        for (sway, offset) in [(-1., -0.15), (0., 0.), (0.5, 0.075), (1., 0.15)] {
+            let u = attention_uniforms(&attention_frame(1., sway), &glass, &r);
+            assert!((u.attention[0] - offset).abs() < 1e-6, "{sway}: {u:?}");
+            assert_eq!(u.attention[1], 64.);
+        }
+        assert_eq!(SignalUniforms::quiet(&r).attention, [0., 64.]);
+    }
+
+    #[test]
+    fn the_attention_light_shader_reads_the_same_uniforms() {
+        let main = include_str!("../shaders/material/main.frag");
+        for line in [
+            "float rest = arcPosition(g_face_center + mat_key_light_dir * g_face_half, 0.0, P);",
+            "vec2 centre = g_face_center + arcPoint(rest + mat_sig_attention.x * P, 0.0);",
+            "float sigma = mat_sig_attention.y;",
+            "emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma));",
+        ] {
+            assert!(main.contains(line), "main.frag lacks `{line}`");
+        }
+        // The glint keeps the key light's direction and no longer answers a signal.
+        assert!(main.contains("normalize(mat_key_light_dir)), 0.0);"));
+        assert!(!main.contains("mat_sig_light"));
     }
 
     #[test]
@@ -1548,41 +1635,6 @@ mod tests {
             highlight.contains(line),
             "edge_highlight.frag lacks `{line}`"
         );
-    }
-
-    #[test]
-    fn the_signal_light_is_never_vertical() {
-        // The glint and edge-highlight normalize the light's xy.
-        for attention in [
-            niri_config::AttentionResponse::None,
-            niri_config::AttentionResponse::RimOrbit,
-        ] {
-            let r = niri_config::ResolvedResponse {
-                attention,
-                ..niri_config::ResolvedResponse::default()
-            };
-            for level in [0., 0.5, 1.] {
-                for breath in [0., 0.5, 1.] {
-                    let frame = SignalFrame {
-                        accent: None,
-                        level,
-                        breath,
-                        impulses: Default::default(),
-                        presence: 0.,
-                        tint_chroma: None,
-                        focus: 0.,
-                        beam: BeamFrame::REST,
-                    };
-                    let g = glass_signal_inputs(&frame, &ResolvedGlass::default(), &r);
-                    let [x, y, _] =
-                        SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).light;
-                    assert!(
-                        x.hypot(y) >= 0.99,
-                        "{attention:?} {level} {breath}: ({x}, {y})"
-                    );
-                }
-            }
-        }
     }
 
     #[test]

@@ -775,7 +775,7 @@ mod tests {
         }
     }
 
-    /// The light from the top left, as `mat_sig_light` carries it at rest.
+    /// The light from the top left, as `mat_key_light_dir` carries it by default.
     const LIGHT: DVec2 = DVec2::new(-1., -1.);
 
     fn toward_light(tilt_deg: f64) -> DVec3 {
@@ -788,7 +788,7 @@ mod tests {
         let frag = include_str!("../shaders/material/edge_highlight.frag");
         for line in [
             "return a2 * a2 / (t * t);",
-            "vec3 l = normalize(vec3(normalize(mat_sig_light.xy), 1.0));",
+            "vec3 l = normalize(vec3(normalize(mat_key_light_dir), 1.0));",
             "vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));",
             "float tilt = smoothstep(0.0, 1.0, (1.0 - s.structural.z) / (1.0 - h.z));",
             "float lobe = ggxPeakRatio(max(dot(s.perturbed, h), 0.0), mat_edge_highlight_alpha);",

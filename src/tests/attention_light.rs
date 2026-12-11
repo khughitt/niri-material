@@ -1,0 +1,625 @@
+//! Matched renders of the attention light (docs/materials/signals.md#attention-light):
+//! one signalled window over a flat backdrop, rendered at frozen instants
+//! under two response configs from one fixture, the way key_light.rs renders.
+//! A reload keeps the material state and its seed, so the pair differs only
+//! by what the response changed.
+
+use std::time::Duration;
+
+use niri_config::Config;
+use niri_ipc::{SignalLevel, SignalMotion};
+use smithay::utils::{Logical, Rectangle};
+
+use super::fixture::Fixture;
+use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OUT_H, OUT_W};
+use super::ring_pair::{diff, render_at, set_time};
+use crate::niri::SetWindowSignalArgs;
+
+const W: u16 = 640;
+const H: u16 = 360;
+const REST: Duration = Duration::from_secs(2);
+const BEVEL: f64 = 12.;
+/// One Breathe period: the light's swing at `attention-rate 1`.
+const SWING: Duration = Duration::from_millis(4000);
+
+fn config(glass: &str, response: &str) -> Config {
+    // A tight light unless the case sets its own, so the fall-off fits the window.
+    let softness = if response.contains("attention-softness") {
+        ""
+    } else {
+        "attention-softness 24"
+    };
+    Config::parse_mem(&format!(
+        r##"
+        hotkey-overlay {{ skip-at-startup; }}
+        layout {{
+            gaps 40
+            center-focused-column "always"
+            background-color "{BACKDROP}"
+            focus-ring {{ off; }}
+            border {{ off; }}
+            shadow {{ off; }}
+        }}
+        material "attn" {{
+            glass {{
+                ior 1.5
+                thickness 20
+                attenuation-color "#dfe8ff"
+                attenuation-distance 60
+                bevel {BEVEL}
+                bevel-profile 2
+                offset-x 0
+                offset-y 0
+                backdrop-blur false
+                {glass}
+            }}
+            response "default" {{
+                accent "none"
+                focus "none"
+                {softness}
+                {response}
+            }}
+        }}
+        window-rule {{
+            material "attn"
+            background-effect {{ blur false; noise 0; saturation 1; }}
+        }}
+        "##
+    ))
+    .unwrap()
+}
+
+/// One resting window under `glass` and `response`, carrying a Demand signal
+/// with `motion` and `accent` when `motion` is given.
+fn scene(
+    glass: &str,
+    response: &str,
+    motion: Option<SignalMotion>,
+    accent: Option<&str>,
+) -> Fixture {
+    let mut f = fixture(config(glass, response));
+    let id = f.add_client();
+    open(&mut f, id, (W, H), CLEAR);
+    f.niri_state().update_keyboard_focus();
+    f.niri().refresh_window_rules();
+    f.double_roundtrip(id);
+    set_time(&mut f, Duration::ZERO);
+    if let Some(motion) = motion {
+        let id = f.niri().layout.windows().next().unwrap().1.id().get();
+        f.niri()
+            .set_window_signal(SetWindowSignalArgs {
+                id,
+                source: String::from("familiar"),
+                accent: accent.map(String::from),
+                level: SignalLevel::Demand,
+                motion,
+                tag: None,
+                ttl_ms: None,
+                after_level: None,
+                after_motion: None,
+                until_focus: false,
+            })
+            .unwrap();
+    }
+    f.niri_complete_animations();
+    let _ = render_at(&mut f, Duration::ZERO);
+    f
+}
+
+fn reload(f: &mut Fixture, glass: &str, response: &str) {
+    f.niri_state().reload_config(Ok(config(glass, response)));
+    f.niri_state().refresh_and_flush_clients();
+}
+
+fn slab(f: &mut Fixture) -> Rectangle<f64, Logical> {
+    let niri = f.niri();
+    let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
+    let (tile, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+    let window = Rectangle::new(pos + tile.window_loc(), tile.animated_window_size());
+    let glass = niri_config::ResolvedGlass {
+        bevel: BEVEL,
+        offset_x: 0.,
+        offset_y: 0.,
+        ..Default::default()
+    };
+    crate::render_helpers::material::material_frame(window, window, &glass, 1.).slab
+}
+
+/// The light a render adds over `dark`, per pixel and channel.
+fn added(lit: &[u8], dark: &[u8]) -> Vec<[f64; 3]> {
+    lit.chunks_exact(4)
+        .zip(dark.chunks_exact(4))
+        .map(|(a, b)| [0, 1, 2].map(|c| f64::from(a[c].saturating_sub(b[c]))))
+        .collect()
+}
+
+/// The centre of the added light, weighted by its brightness, and its total.
+fn centroid(light: &[[f64; 3]]) -> ([f64; 2], f64) {
+    let (mut x, mut y, mut total) = (0., 0., 0.);
+    for (i, px) in light.iter().enumerate() {
+        let w: f64 = px.iter().sum();
+        x += w * (i % usize::from(OUT_W)) as f64;
+        y += w * (i / usize::from(OUT_W)) as f64;
+        total += w;
+    }
+    assert!(total > 0., "the render adds no light");
+    ([x / total, y / total], total)
+}
+
+fn at(light: &[[f64; 3]], x: f64, y: f64) -> f64 {
+    assert!(y >= 0. && y < f64::from(OUT_H));
+    light[y as usize * usize::from(OUT_W) + x as usize]
+        .iter()
+        .sum()
+}
+
+/// The lit render under `glass` and `response` against the same scene with
+/// the attention response off.
+fn light_of(
+    glass: &str,
+    response: &str,
+    accent: Option<&str>,
+) -> (Vec<[f64; 3]>, Rectangle<f64, Logical>) {
+    let mut f = scene(glass, response, Some(SignalMotion::Static), accent);
+    let lit = render_at(&mut f, REST);
+    reload(&mut f, glass, r#"attention "none""#);
+    let dark = render_at(&mut f, REST);
+    let slab = slab(&mut f);
+    (added(&lit, &dark), slab)
+}
+
+#[test]
+fn a_window_with_no_signal_carries_no_attention_light() {
+    let mut f = scene("", "", None, None);
+    let orbit = render_at(&mut f, REST);
+    reload(&mut f, "", r#"attention "none""#);
+    let none = render_at(&mut f, REST);
+    let (px, max) = diff(&orbit, &none);
+    assert_eq!(px, 0, "{px} px differ, max {max}");
+}
+
+#[test]
+fn the_light_rests_where_the_key_light_strikes_the_rim() {
+    // A diagonal light rests on the face corner it comes from, a square one
+    // on the middle of its edge: every arc and edge of the rim in turn. The
+    // glow's centroid sits a little inside the face, where it is not clipped.
+    let cases: [(u16, [f64; 2]); 8] = [
+        (315, [0., 0.]),
+        (0, [0.5, 0.]),
+        (45, [1., 0.]),
+        (90, [1., 0.5]),
+        (135, [1., 1.]),
+        (180, [0.5, 1.]),
+        (225, [0., 1.]),
+        (270, [0., 0.5]),
+    ];
+    for (azimuth, [u, v]) in cases {
+        let (light, slab) = light_of(&format!("key-light-azimuth {azimuth}"), "", None);
+        let ([x, y], _) = centroid(&light);
+        let face = [slab.size.w - 2. * BEVEL, slab.size.h - 2. * BEVEL];
+        let spot = [
+            slab.loc.x + BEVEL + u * face[0],
+            slab.loc.y + BEVEL + v * face[1],
+        ];
+        // 2 px along an edge's own axis, 16 px across it or at a corner.
+        let slack = |t: f64| if t == 0.5 { 2. } else { 16. };
+        assert!(
+            (x - spot[0]).abs() < slack(u) && (y - spot[1]).abs() < slack(v),
+            "azimuth {azimuth}: light centred at ({x:.1}, {y:.1}), rim point at {spot:?}"
+        );
+    }
+}
+
+#[test]
+fn the_light_fades_along_the_rim_and_into_the_face_without_an_edge() {
+    let (light, slab) = light_of("key-light-azimuth 90", "", None);
+    let mid = slab.loc.y + slab.size.h / 2.;
+    let bevel_x = slab.loc.x + slab.size.w - BEVEL / 2.;
+    let peak = at(&light, bevel_x, mid);
+    assert!(peak > 60., "the light is visible on the bevel: {peak}");
+    // Along the bevel: a smooth fall from the centre, gone three radii out,
+    // and no step larger than a small share of the peak.
+    let mut last = peak;
+    for d in 1..=96 {
+        let v = at(&light, bevel_x, mid + f64::from(d));
+        assert!(v <= last + 3., "{d} px out: {v} after {last}");
+        assert!(
+            last - v < 0.12 * peak,
+            "a hard step {d} px out: {last} to {v}"
+        );
+        last = v;
+    }
+    assert!(at(&light, bevel_x, mid + 24.) > 0.3 * peak);
+    assert!(at(&light, bevel_x, mid + 80.) < 0.05 * peak);
+    // Into the face: the same fall, with no step at the face edge. The
+    // bevel's own shading differs from the face's, so the encoded light may
+    // rise a little across that edge; it never jumps.
+    let face_x = slab.loc.x + slab.size.w - BEVEL;
+    let mut last = at(&light, face_x + 1., mid);
+    for d in 0..=80 {
+        let v = at(&light, face_x - f64::from(d), mid);
+        assert!(v <= last + 0.08 * peak, "{d} px in: {v} after {last}");
+        assert!(
+            last - v < 0.12 * peak,
+            "a hard step {d} px in: {last} to {v}"
+        );
+        last = v;
+    }
+    assert!(
+        last < 0.05 * peak,
+        "the light is gone 80 px into the face: {last}"
+    );
+}
+
+#[test]
+fn the_light_has_no_seam_where_two_edges_meet() {
+    // A light on the top edge, a little right of the top-left corner, wide
+    // enough to reach past the corner's diagonal: the glow crosses it smoothly.
+    let (light, slab) = light_of("key-light-azimuth 330", "attention-softness 80", None);
+    let face = [slab.loc.x + BEVEL, slab.loc.y + BEVEL];
+    let peak = at(&light, face[0] + slab.size.w / 4., slab.loc.y + BEVEL / 2.);
+    assert!(peak > 60., "the light is visible on the top bevel: {peak}");
+    for depth in [20., 40., 70.] {
+        let y = face[1] + depth;
+        let mut last = at(&light, face[0] + 4., y);
+        assert!(
+            last > 6.,
+            "the glow reaches {depth} px into the corner: {last}"
+        );
+        for d in 5..=(2. * depth) as i32 + 20 {
+            let v = at(&light, face[0] + f64::from(d), y);
+            assert!(
+                (v - last).abs() < 0.06 * peak,
+                "a seam {d} px along, {depth} px in: {last} to {v}"
+            );
+            last = v;
+        }
+    }
+}
+
+#[test]
+fn softness_widens_the_light_and_intensity_brightens_it() {
+    let (base, slab) = light_of("key-light-azimuth 90", "", None);
+    let (soft, _) = light_of("key-light-azimuth 90", "attention-softness 60", None);
+    let (bright, _) = light_of("key-light-azimuth 90", "attention-intensity 2", None);
+    let (off, _) = light_of_or_none("key-light-azimuth 90", "attention-intensity 0");
+    let mid = slab.loc.y + slab.size.h / 2.;
+    let bevel_x = slab.loc.x + slab.size.w - BEVEL / 2.;
+    let far = |light: &[[f64; 3]]| at(light, bevel_x, mid + 70.);
+    assert!(
+        far(&soft) > far(&base) + 20.,
+        "70 px out: {} at softness 60 against {} at 24",
+        far(&soft),
+        far(&base)
+    );
+    let peak = |light: &[[f64; 3]]| at(light, bevel_x, mid);
+    assert!(
+        peak(&bright) > 1.3 * peak(&base),
+        "{} at intensity 2 against {} at 1",
+        peak(&bright),
+        peak(&base)
+    );
+    assert_eq!(off, 0, "intensity 0 is no light");
+}
+
+/// How many pixels the attention light changes under `response`.
+fn light_of_or_none(glass: &str, response: &str) -> (usize, u8) {
+    let mut f = scene(glass, response, Some(SignalMotion::Static), None);
+    let lit = render_at(&mut f, REST);
+    reload(&mut f, glass, r#"attention "none""#);
+    let dark = render_at(&mut f, REST);
+    diff(&lit, &dark)
+}
+
+#[test]
+fn the_light_takes_the_accent_and_otherwise_the_key_light_colour() {
+    let hue = |light: &[[f64; 3]]| {
+        let mut sum = [0.; 3];
+        for px in light {
+            for c in 0..3 {
+                sum[c] += px[c];
+            }
+        }
+        sum
+    };
+    let (white, _) = light_of("", "", None);
+    let [r, g, b] = hue(&white);
+    assert!(g > 0.8 * r && b > 0.8 * r, "a white key light: {r} {g} {b}");
+    let (amber, _) = light_of(r##"key-light-color "#ff9a3c""##, "", None);
+    let [r, g, b] = hue(&amber);
+    assert!(
+        r > 1.5 * g && g > 1.5 * b,
+        "an amber key light: {r} {g} {b}"
+    );
+    let (accent, _) = light_of(r##"key-light-color "#ff9a3c""##, "", Some("#2060ff"));
+    let [r, g, b] = hue(&accent);
+    assert!(
+        b > 1.5 * r && b > 1.5 * g,
+        "a blue accent wins: {r} {g} {b}"
+    );
+}
+
+/// The light's centre at three instants a quarter swing apart.
+fn centres(response: &str, motion: SignalMotion) -> Vec<[f64; 2]> {
+    let mut f = scene("", response, Some(motion), None);
+    let times = [REST, REST + SWING / 4, REST + SWING / 2];
+    let lit: Vec<Vec<u8>> = times.iter().map(|t| render_at(&mut f, *t)).collect();
+    reload(&mut f, "", r#"attention "none""#);
+    let dark = render_at(&mut f, REST);
+    lit.iter().map(|l| centroid(&added(l, &dark)).0).collect()
+}
+
+fn spread(centres: &[[f64; 2]]) -> f64 {
+    let mut max = 0f64;
+    for a in centres {
+        for b in centres {
+            max = max.max((a[0] - b[0]).hypot(a[1] - b[1]));
+        }
+    }
+    max
+}
+
+#[test]
+fn the_light_travels_under_a_breathing_signal_and_rests_otherwise() {
+    // A quarter of the perimeter end to end: whatever the window's phase,
+    // two of three instants a quarter swing apart are far apart.
+    let moving = spread(&centres("", SignalMotion::Breathe));
+    assert!(moving > 60., "the light moved {moving:.1} px");
+    let wide = spread(&centres("attention-travel 0.5", SignalMotion::Breathe));
+    assert!(wide > 1.5 * moving, "{wide:.1} px at twice the travel");
+    for (response, motion) in [
+        ("attention-rate 0", SignalMotion::Breathe),
+        ("attention-travel 0", SignalMotion::Breathe),
+        ("", SignalMotion::Static),
+    ] {
+        let still = spread(&centres(response, motion));
+        assert!(still < 0.5, "{response:?} {motion:?}: moved {still:.2} px");
+    }
+}
+
+#[test]
+fn a_flash_blinks_the_light_where_it_rests() {
+    let mut f = scene("", "", Some(SignalMotion::Flash), None);
+    // The flash square: lit from 50 ms to 250 ms of each 500 ms, dark after 300 ms.
+    let on = render_at(&mut f, Duration::from_millis(2120));
+    let off = render_at(&mut f, Duration::from_millis(2400));
+    reload(&mut f, "", r#"attention "none""#);
+    let dark = render_at(&mut f, Duration::from_millis(2400));
+    assert_eq!(diff(&off, &dark).0, 0, "dark on the off half");
+    let slab = slab(&mut f);
+    let ([x, y], _) = centroid(&added(&on, &dark));
+    let corner = [slab.loc.x + BEVEL, slab.loc.y + BEVEL];
+    assert!(
+        (x - corner[0]).abs() < 16. && (y - corner[1]).abs() < 16.,
+        "flash centred at ({x:.1}, {y:.1}), face corner at {corner:?}"
+    );
+}
+
+/// The glass and resting response of Prism's unfocused terminal material as
+/// pinned on 2026-12-11: the window an attention signal usually lands on.
+const SHEET_GLASS: &str = r##"
+                ior 1
+                thickness 59.7
+                attenuation-color "#0C1314"
+                attenuation-distance 45
+                chromatic-aberration 0.46
+                distortion 0 scale=0.62
+                roughness 0.02
+                reflection 0.02
+                edge-highlight 0.18
+                saturation 0.85
+                backdrop-blur false
+                bevel 14
+                bevel-profile 1.4
+                offset-x -4
+                offset-y -8"##;
+const SHEET_RESPONSE: &str = r##"
+                accent "ring"
+                accent-tint 0.24
+                focus "none"
+                ring-gap 5
+                ring-width 1.2
+                ring-accent 0.2"##;
+
+fn sheet_config(response: &str) -> Config {
+    Config::parse_mem(&format!(
+        r##"
+        hotkey-overlay {{ skip-at-startup; }}
+        layout {{
+            gaps 40
+            center-focused-column "always"
+            background-color "#3a4450"
+            focus-ring {{ off; }}
+            border {{ off; }}
+            shadow {{ off; }}
+        }}
+        material "terminal" {{
+            glass {{{SHEET_GLASS}
+            }}
+            response "default" {{{SHEET_RESPONSE}
+                {response}
+            }}
+        }}
+        window-rule {{
+            material "terminal"
+            background-effect {{ blur false; noise 0; saturation 1; }}
+        }}
+        "##
+    ))
+    .unwrap()
+}
+
+/// One sheet row: its directory name, the response lines it adds to the
+/// resting response, the signal's motion and accent, the swing it records
+/// and the frames across it.
+struct SheetCase {
+    name: &'static str,
+    response: &'static str,
+    motion: SignalMotion,
+    accent: Option<&'static str>,
+    period_ms: u64,
+    frames: u32,
+}
+
+const AMBER: Option<&str> = Some("#e5a33c");
+
+/// The rows. The two `control` rows carry no key of the attention light, so
+/// the revision before it renders them as its rim-orbit: 32 frames, one per
+/// breath bucket.
+const SHEET_CASES: &[SheetCase] = &[
+    SheetCase {
+        name: "control-breathe",
+        response: "",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 32,
+    },
+    SheetCase {
+        name: "control-pulse",
+        response: "",
+        motion: SignalMotion::Pulse,
+        accent: AMBER,
+        period_ms: 1200,
+        frames: 32,
+    },
+    SheetCase {
+        name: "default",
+        response: "",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "soft-24",
+        response: "attention-softness 24",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "soft-96",
+        response: "attention-softness 96",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "bright-2",
+        response: "attention-intensity 2",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "travel-50",
+        response: "attention-travel 0.5",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "rate-half",
+        response: "attention-rate 0.5",
+        motion: SignalMotion::Breathe,
+        accent: AMBER,
+        period_ms: 8000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "no-accent",
+        response: "",
+        motion: SignalMotion::Breathe,
+        accent: None,
+        period_ms: 4000,
+        frames: 96,
+    },
+    SheetCase {
+        name: "pulse",
+        response: "",
+        motion: SignalMotion::Pulse,
+        accent: AMBER,
+        period_ms: 1200,
+        frames: 96,
+    },
+];
+
+/// Writes one swing of every sheet row as PNG frames, with `manifest.json`,
+/// under `ATTENTION_LIGHT_DUMP`. `ATTENTION_LIGHT_ROWS=control` selects the
+/// control rows, for a checkout of the revision before the attention light;
+/// otherwise every other row is written.
+#[test]
+#[ignore = "the owner's sheet: run with ATTENTION_LIGHT_DUMP set, then attention-light-sheet.py"]
+fn sheet_frames() {
+    let dir = std::env::var_os("ATTENTION_LIGHT_DUMP").expect("set ATTENTION_LIGHT_DUMP");
+    let dir = std::path::Path::new(&dir);
+    let control = std::env::var("ATTENTION_LIGHT_ROWS").is_ok_and(|v| v == "control");
+    let mut rows = Vec::new();
+    let mut pane = None;
+    for case in SHEET_CASES {
+        if case.name.starts_with("control") != control {
+            continue;
+        }
+        let mut f = fixture(sheet_config(case.response));
+        let id = f.add_client();
+        open(&mut f, id, (900, 560), super::glass_edge::TRANSLUCENT);
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_rules();
+        f.double_roundtrip(id);
+        set_time(&mut f, Duration::ZERO);
+        let window = f.niri().layout.windows().next().unwrap().1.id().get();
+        f.niri()
+            .set_window_signal(SetWindowSignalArgs {
+                id: window,
+                source: String::from("familiar"),
+                accent: case.accent.map(String::from),
+                level: SignalLevel::Demand,
+                motion: case.motion,
+                tag: None,
+                ttl_ms: None,
+                after_level: None,
+                after_motion: None,
+                until_focus: false,
+            })
+            .unwrap();
+        f.niri_complete_animations();
+        let _ = render_at(&mut f, Duration::ZERO);
+        let out = dir.join(case.name);
+        std::fs::create_dir_all(&out).unwrap();
+        for i in 0..case.frames {
+            let at = REST + Duration::from_millis(case.period_ms) * i / case.frames;
+            let frame = render_at(&mut f, at);
+            let file = std::fs::File::create(out.join(format!("f{i:03}.png"))).unwrap();
+            crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &frame).unwrap();
+        }
+        let niri = f.niri();
+        let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
+        let (tile, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+        let size = tile.animated_window_size();
+        let loc = pos + tile.window_loc();
+        pane = Some(format!("[{}, {}, {}, {}]", loc.x, loc.y, size.w, size.h));
+        rows.push(format!(
+            r#"{{"name": "{}", "response": "{}", "motion": "{:?}", "accent": {}, "period_ms": {}, "frames": {}}}"#,
+            case.name,
+            case.response,
+            case.motion,
+            case.accent.map_or(String::from("null"), |a| format!("\"{a}\"")),
+            case.period_ms,
+            case.frames
+        ));
+    }
+    std::fs::write(
+        dir.join("manifest.json"),
+        format!(
+            r#"{{"size": [{OUT_W}, {OUT_H}], "pane": {}, "rows": [{}]}}"#,
+            pane.expect("no row selected"),
+            rows.join(", ")
+        ),
+    )
+    .unwrap();
+}
