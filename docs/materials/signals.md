@@ -37,9 +37,11 @@ One timer per window at its next expiry (`next_deadline`) runs `advance`.
 `signal { motion }` policy (`off` makes motion `Static`; `reduced` turns
 `Flash` into `Pulse` and `Pulse` into `Breathe`), `attention "none"` (motion
 `Static`), the input gate (motion `Static` while input is idle; see
-[Redraw and idle budget](#redraw-and-idle-budget)), and `attention-rate 0`
-under `attention "rim-orbit"` (a `Breathe` or `Pulse` becomes `Static`: the
-light it would move is held still). Each impulse maps to its
+[Redraw and idle budget](#redraw-and-idle-budget)), and, under
+`attention "rim-orbit"`, a light with nothing to animate: any motion becomes
+`Static` when `attention-intensity` is 0 or the level is `Quiet`, and a
+`Breathe` or `Pulse` also when `attention-rate` or `attention-travel` is 0
+(the light it would move is held still). Each impulse maps to its
 `ping`, `done` or `error` response; `none` drops it, policy `off` drops all
 of them, and `reduced` turns `flash` into `sweep`. Level and accent pass
 through unchanged, so an idle or motion-off window keeps its static
@@ -71,7 +73,7 @@ blocks. A material with no response blocks gets this built-in `default`:
 | `accent-tint` | 0–1 | 0 (off) |
 | `focus` | `ring-light`, `none` | `ring-light` |
 | `attention` | `rim-orbit`, `ring-pulse`, `none` | `rim-orbit` |
-| `attention-rate` | 0–4 swings per motion period | 1 |
+| `attention-rate` | 0, or 0.01–4 swings per motion period | 1 |
 | `attention-travel` | 0–1 of the face's perimeter | 0.25 |
 | `attention-intensity` | 0–3 | 1.0 |
 | `attention-softness` | 1–512 logical px | 48 logical px |
@@ -203,8 +205,12 @@ top-left corner). It is one Gaussian of the distance from that point, so it
 fades along the rim and into the glass alike with no line and no hard end,
 and it is full across the bevel. It takes the signal's accent, or the
 `key-light-color` when the signal has none, crossfading with the accent's
-presence; its brightness follows the signal's level, so a `Quiet` signal
-shows none.
+presence; its brightness follows the signal's level: full for `Demand`, two
+thirds for `Notice`, a third for `Active`, and none for `Quiet`. Every
+signal above `Quiet` shows it, and one that holds still keeps it at rest for
+as long as the signal lasts. The glow is part of the glass, under the
+window's content: translucent content shows it reaching into the face, and
+an opaque client leaves it on the bevel alone.
 
 Under a `Breathe` or `Pulse` signal the light travels the rim: it swings
 both ways from its rest point and back once per period. A `Flash` blinks it
@@ -213,23 +219,26 @@ where it rests, and a `Static` signal leaves it resting. The fields:
 - `attention-rate`: swings per period of the signal's motion, so `1` is one
   swing every 4 s under `Breathe` and every 1.2 s under `Pulse`; `0.5` halves
   the pace. `0` holds the light at rest and makes the motion `Static`, so it
-  costs no redraws.
+  costs no redraws. A positive rate below `0.01` is refused: its swing would
+  outlast what a deadline can carry.
 - `attention-travel`: the whole swing as a share of the face's perimeter,
   half to each side of the rest point. `0.25` reaches about half an edge
   each way on a typical pane; `1` sends it half the perimeter each way; `0`
-  keeps it in place.
+  keeps it in place, and like rate `0` makes a `Breathe` or `Pulse`
+  `Static`.
 - `attention-intensity`: scales the light. At `1` a `Demand` signal adds half
-  of full white at the light's centre, in its colour; `0` is no light.
+  of full white at the light's centre, in its colour; `0` is no light, and
+  with nothing to show every motion is `Static`.
 - `attention-softness`: the Gaussian's radius in logical px, the distance at
   which the light has fallen to 0.61 of its centre; it is 0.14 at twice
   that.
 
 The key light's glint and edge highlight no longer answer a signal: they
 keep the configured direction and colour. `src/tests/attention_light.rs`
-renders the rest point for every side, the fade, the seam-free corner and
-the travel; `sheet_frames` there and
+renders the rest point for every side, the walk round a rounded corner, the
+fade, the seam-free corner and the travel; `sheet_frames` there and
 `scripts/capture/attention_light_sheet.py` produce the owner's comparison
-sheet and clips ([captures.md](captures.md#attention-light-sheet)).
+sheet, the strip of levels and the clips ([captures.md](captures.md#attention-light-sheet)).
 
 ### Focus tilt
 

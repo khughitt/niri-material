@@ -10,6 +10,9 @@ and writes:
   attention-light-sheet.png   stills: one column per row of the dump, the light
                               at rest, at the end of its swing along the top
                               edge, and that end again at 2x
+  attention-light-levels.png  stills: the light at rest at each signal level,
+                              beside the unsignalled window, and a Demand over
+                              an opaque window
   attention-light-compare.mp4 the control beside the default, 1:1, 24 fps
   attention-light-variants.mp4 the Breathe variants at half size, 24 fps
   attention-light-pulse.mp4   the Pulse rows, 1:1, 80 fps
@@ -38,6 +41,7 @@ GOLD, TEXT, DIM, BG = '#d4a62a', '#ffffff', '#cccccc', '#1e1e1e'
 MARGIN = 16            # backdrop kept around the pane in a crop, px
 CELL = (440, 240)      # a still's crop, px at 1:1
 HEAD_W, PAD = 170, 8
+LEVELS_QUESTION = 'Attention light at rest: what does a window show at each signal level, and over an opaque window?'
 QUESTION = 'Attention light: is a soft travelling light better than the edge-at-a-time glint, and at which softness, brightness, travel and rate?'
 
 
@@ -46,11 +50,12 @@ def font(size, bold=False):
     return ImageFont.truetype(os.path.join(FONTS, name), size)
 
 
-def frame_index(t_ms, period_ms, frames, start=0):
-    """The frame a row shows at clip time `t_ms`: its swing repeats every
-    `period_ms` and is recorded as `frames` equal steps, of which the clip
-    opens on `start`."""
-    return int(start + (t_ms % period_ms) * frames // period_ms) % frames
+def frame_index(n, fps, period_ms, frames, start=0):
+    """The frame a row shows in clip frame `n` at `fps`: its swing repeats
+    every `period_ms` and is recorded as `frames` equal steps, of which the
+    clip opens on `start`. Whole-number arithmetic: a clip time rounded to the
+    millisecond holds one step and skips another."""
+    return (start + n * 1000 * frames // (fps * period_ms)) % frames
 
 
 def describe(row, control):
@@ -68,6 +73,16 @@ def describe(row, control):
     if row['motion'] != 'Breathe':
         parts.append(row['motion'])
     return '; '.join(parts)
+
+
+def describe_level(case):
+    """A level still's label: the level, and what it does to the light."""
+    if case['level'] is None:
+        return 'no signal, the reference'
+    if case['opaque']:
+        return f"{case['level']}, opaque window: the bevel only"
+    share = {'Active': 'a third of the brightness', 'Notice': 'two thirds', 'Demand': 'full'}
+    return f"{case['level']}: {share[case['level']]}"
 
 
 class Row:
@@ -164,10 +179,40 @@ def stills(rows, pane, size, out):
     legend = ('Look at how the light stops along the edge (row 3 enlarges the point where it falls to a tenth), how far it reaches into the '
               'glass, and whether its brightness suits a window asking for attention. Column A is the control, the '
               'build before this change. Every other column changes one setting from B, the proposed default. '
-              'G, half the rate, is in the clips only. Rows 1 and 2 are 1:1; a Demand signal with an amber accent on Prism\'s unfocused terminal glass.')
+              'G, half the rate, is in the clips only, and so is how far the light travels: row 2 follows it. Rows 1 and 2 are 1:1; a Demand signal '
+              'with an amber accent on Prism\'s unfocused terminal glass. Lower levels and an opaque window: attention-light-levels.png.')
     draw.multiline_text((sheet_w // 2, sheet_h - legend_h // 2), wrap(legend, 240), font=font(13), fill=DIM,
                         anchor='mm', align='center')
     sheet.save(os.path.join(out, 'attention-light-sheet.png'))
+
+
+def levels(dump, cases, pane, out):
+    """The standing light by level: the corner the key light strikes, one cell
+    per still of the dump, the unsignalled window marked as the reference."""
+    if not cases:
+        return
+    x, y = pane[:2]
+    cw, ch = CELL
+    title_h, col_h, legend_h = 56, 44, 64
+    strip_w = len(cases) * (cw + PAD) + PAD
+    strip = Image.new('RGB', (strip_w, title_h + col_h + ch + PAD + legend_h), BG)
+    draw = ImageDraw.Draw(strip)
+    draw.text((strip_w // 2, title_h // 2), LEVELS_QUESTION, font=font(17, True), fill=TEXT, anchor='mm')
+    corner = (x - MARGIN, y - MARGIN, x - MARGIN + cw, y - MARGIN + ch)
+    for c, case in enumerate(cases):
+        left = PAD + c * (cw + PAD)
+        colour = GOLD if case['level'] is None else TEXT
+        draw.text((left + cw // 2, title_h + col_h // 2), f'L{c + 1}  {describe_level(case)}',
+                  font=font(15, True), fill=colour, anchor='mm')
+        with Image.open(os.path.join(dump, case['name'], 'f000.png')) as frame:
+            strip.paste(frame.convert('RGB').crop(corner), (left, title_h + col_h))
+    legend = ('A window whose signal holds still (a static motion, or any motion once input has been idle) keeps this '
+              'glow at the corner the key light strikes, for as long as the signal lasts. Look at whether Active and '
+              'Notice are welcome as a standing mark, and whether the bevel alone is enough over an opaque window. '
+              '1:1, the proposed defaults, an amber accent, the sheet\'s terminal glass; the window is translucent in every cell but the last.')
+    draw.multiline_text((strip_w // 2, strip.height - legend_h // 2), wrap(legend, strip_w // 8), font=font(13),
+                        fill=DIM, anchor='mm', align='center')
+    strip.save(os.path.join(out, 'attention-light-levels.png'))
 
 
 def wrap(text, width):
@@ -213,7 +258,7 @@ def clip(rows, pane, out, name, fps, seconds, scale, columns, note):
             grid = base.copy()
             for k, row in enumerate(rows):
                 left, top = PAD + (k % columns) * (tw + PAD), title_h + (k // columns) * (th + label_h + PAD)
-                step = frame_index(n * 1000 // fps, row.period_ms, row.frames, starts[row.name])
+                step = frame_index(n, fps, row.period_ms, row.frames, starts[row.name])
                 grid.paste(tile(row, step), (left, top + label_h))
             grid.save(os.path.join(tmp, f'{n:05d}.png'))
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-framerate', str(fps),
@@ -241,6 +286,7 @@ def main():
         row.id = letter
     still_rows = [r for r in breathe if r.period_ms == 4000]
     stills(still_rows, pane, size, args.out)
+    levels(args.dump, manifest.get('levels', []), pane, args.out)
     default = [r for r in breathe if r.name == 'default']
     controls = [r for r in breathe if r.control]
     clip(controls + default, pane, args.out, 'attention-light-compare.mp4', 24, 8, 1, 2,

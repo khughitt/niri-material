@@ -957,6 +957,15 @@ impl Material {
         {
             return Err(String::from("ring-width must be positive"));
         }
+        // A swing lasts a motion period over the rate; below this a deadline
+        // on it is longer than a clock can carry.
+        if resolved
+            .responses
+            .iter()
+            .any(|(_, response)| response.attention_rate > 0. && response.attention_rate < 0.01)
+        {
+            return Err(String::from("attention-rate must be 0 or at least 0.01"));
+        }
         if self
             .responses
             .iter()

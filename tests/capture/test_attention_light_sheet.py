@@ -8,7 +8,8 @@ try:
     import numpy as np
     from PIL import Image
 
-    from scripts.capture.attention_light_sheet import Row, describe, frame_index, right_end, stills
+    from scripts.capture.attention_light_sheet import (Row, describe, describe_level, frame_index, levels,
+                                                       right_end, stills)
 except ImportError as error:  # Pillow and numpy are capture-host packages
     MISSING = str(error)
 else:
@@ -61,11 +62,14 @@ class AttentionLightSheetTest(unittest.TestCase):
         self.assertEqual(describe(row(), True), "today's rim-orbit (Breathe), the control")
 
     def test_a_clip_steps_each_row_at_its_own_cadence(self):
-        # 32 frames over 4 s hold 125 ms each; 96 frames hold about 42 ms.
-        self.assertEqual([frame_index(t, 4000, 32) for t in (0, 124, 125, 3999, 4000)], [0, 0, 1, 31, 0])
-        self.assertEqual([frame_index(t, 4000, 96) for t in (0, 41, 42, 3999)], [0, 0, 1, 95])
+        # 96 steps over 4 s at 24 fps, and over 1.2 s at 80 fps: one step per clip frame, none held or skipped.
+        self.assertEqual([frame_index(n, 24, 4000, 96) for n in range(96)], list(range(96)))
+        self.assertEqual([frame_index(n, 80, 1200, 96) for n in range(96)], list(range(96)))
+        # 32 steps over 4 s hold three clip frames each; half the rate holds two.
+        self.assertEqual([frame_index(n, 24, 4000, 32) for n in (0, 2, 3, 95, 96)], [0, 0, 1, 31, 0])
+        self.assertEqual([frame_index(n, 24, 8000, 96) for n in (0, 1, 2, 191, 192)], [0, 0, 1, 95, 0])
         # A clip opens each row on the frame where its light ends its swing, and wraps.
-        self.assertEqual([frame_index(t, 4000, 32, start=30) for t in (0, 125, 250, 3999)], [30, 31, 0, 29])
+        self.assertEqual([frame_index(n, 24, 4000, 32, start=30) for n in (0, 3, 6, 95)], [30, 31, 0, 29])
 
     def test_the_light_is_followed_to_the_end_of_its_swing(self):
         soft = write_dump(self.root / 'new', row())
@@ -97,6 +101,35 @@ class AttentionLightSheetTest(unittest.TestCase):
         self.assertGreater(gold[:, :440].sum(), 50)
         self.assertEqual(gold[:, 448:].sum(), 0)
         self.assertEqual(json.dumps(sorted(p.name for p in out.iterdir())), '["attention-light-sheet.png"]')
+
+
+    def test_the_levels_strip_marks_the_unsignalled_reference(self):
+        self.assertEqual(describe_level({'level': None, 'opaque': False}), 'no signal, the reference')
+        self.assertEqual(describe_level({'level': 'Active', 'opaque': False}), 'Active: a third of the brightness')
+        self.assertEqual(describe_level({'level': 'Notice', 'opaque': False}), 'Notice: two thirds')
+        self.assertEqual(describe_level({'level': 'Demand', 'opaque': False}), 'Demand: full')
+        self.assertEqual(describe_level({'level': 'Demand', 'opaque': True}),
+                         'Demand, opaque window: the bevel only')
+        cases = [{'name': 'level-none', 'level': None, 'opaque': False},
+                 {'name': 'level-demand', 'level': 'Demand', 'opaque': False}]
+        for case in cases:
+            folder = self.root / 'new' / case['name']
+            folder.mkdir(parents=True)
+            Image.new('RGB', SIZE, '#203040').save(folder / 'f000.png')
+        out = self.root / 'out'
+        out.mkdir()
+        levels(str(self.root / 'new'), cases, PANE, str(out))
+        with Image.open(out / 'attention-light-levels.png') as strip:
+            self.assertEqual(strip.size, (2 * (440 + 8) + 8, 56 + 44 + 240 + 8 + 64))
+            head = np.asarray(strip.convert('RGB').crop((8, 56, 8 + 2 * 448, 56 + 44)), dtype=int)
+            cell = strip.convert('RGB').getpixel((8 + 448 + 220, 56 + 44 + 120))
+        gold = (np.abs(head - [0xd4, 0xa6, 0x2a]).sum(axis=2) < 30)
+        self.assertGreater(gold[:, :440].sum(), 50)
+        self.assertEqual(gold[:, 448:].sum(), 0)
+        self.assertEqual(cell, (0x20, 0x30, 0x40))
+        # A dump with no stills, such as the control's, writes no strip.
+        levels(str(self.root / 'new'), [], PANE, str(self.root))
+        self.assertFalse((self.root / 'attention-light-levels.png').exists())
 
 
 if __name__ == '__main__':

@@ -77,14 +77,23 @@ pub fn effective(
     } else {
         SignalMotion::Static
     };
-    // The attention light travels on the cosine motions and blinks in place
-    // on a flash. Held still by `attention-rate 0` it has nothing to animate.
-    let travels = response.attention == AttentionResponse::RimOrbit
-        && matches!(motion, SignalMotion::Breathe | SignalMotion::Pulse);
-    let (motion, sway_rate) = match (travels, response.attention_rate > 0.) {
-        (true, true) => (motion, Some(response.attention_rate)),
-        (true, false) => (SignalMotion::Static, None),
-        (false, _) => (motion, None),
+    // Under rim-orbit a sustained motion only moves or blinks the attention
+    // light: it travels on the cosine motions and blinks in place on a flash.
+    // A light with no brightness has nothing to animate, and neither has a
+    // swing with no rate or no reach.
+    let (motion, sway_rate) = if response.attention == AttentionResponse::RimOrbit {
+        let lit = response.attention_intensity > 0. && folded.level != SignalLevel::Quiet;
+        let swings = response.attention_rate > 0. && response.attention_travel > 0.;
+        match motion {
+            _ if !lit => (SignalMotion::Static, None),
+            SignalMotion::Breathe | SignalMotion::Pulse if swings => {
+                (motion, Some(response.attention_rate))
+            }
+            SignalMotion::Breathe | SignalMotion::Pulse => (SignalMotion::Static, None),
+            m => (m, None),
+        }
+    } else {
+        (motion, None)
     };
     let impulses = folded
         .impulses
@@ -1205,6 +1214,46 @@ mod tests {
         let r = ResolvedResponse::default();
         let idle = effective(&folded(M::Pulse, vec![]), P::Full, &r, false);
         assert_eq!((idle.motion, idle.sway_rate), (M::Static, None));
+    }
+
+    #[test]
+    fn a_light_with_nothing_to_show_does_not_tick() {
+        // No reach, no brightness or a Quiet level: a swing or a blink would
+        // redraw a frame that never changes.
+        let d = ResolvedResponse::default;
+        let run = |r: ResolvedResponse, level, motion| {
+            let mut f = folded(motion, vec![]);
+            f.level = level;
+            let e = effective(&f, P::Full, &r, true);
+            (e.motion, e.sway_rate)
+        };
+        assert_eq!(run(d(), L::Active, M::Breathe), (M::Breathe, Some(1.)));
+        let no_travel = ResolvedResponse {
+            attention_travel: 0.,
+            ..d()
+        };
+        assert_eq!(
+            run(no_travel.clone(), L::Demand, M::Pulse),
+            (M::Static, None)
+        );
+        // A light that does not travel still blinks.
+        assert_eq!(run(no_travel, L::Demand, M::Flash), (M::Flash, None));
+        let dark = ResolvedResponse {
+            attention_intensity: 0.,
+            ..d()
+        };
+        for motion in [M::Breathe, M::Pulse, M::Flash] {
+            assert_eq!(run(dark.clone(), L::Demand, motion), (M::Static, None));
+            assert_eq!(run(d(), L::Quiet, motion), (M::Static, None));
+        }
+        // The ring's pulse reads the breath whatever the light's keys say.
+        let ring = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            attention_intensity: 0.,
+            attention_travel: 0.,
+            ..d()
+        };
+        assert_eq!(run(ring, L::Demand, M::Breathe), (M::Breathe, None));
     }
 
     #[test]

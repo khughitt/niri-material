@@ -2122,6 +2122,32 @@ fn material_signals_retained_case_fixtures_validate() {
 }
 
 #[test]
+fn attention_rate_is_zero_or_a_rate_a_clock_can_hold() {
+    // A rate just above 0 gives a swing of years, past what a deadline can carry.
+    for rate in ["0.001", "1e-19"] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{}}; response "slow" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )]);
+        assert!(
+            err.contains("attention-rate must be 0 or at least 0.01"),
+            "{rate}: {err}"
+        );
+    }
+    for rate in ["0", "0.01", "4"] {
+        parse_files(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )])
+        .unwrap();
+    }
+}
+
+#[test]
 fn attention_light_keys_default_bound_and_inherit() {
     let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
     let d = parsed.materials[0].resolve().response(None);

@@ -256,8 +256,9 @@ would redraw it. `ATTENTION_LIGHT_DUMP=<dir>` names the frame directory;
 `ATTENTION_LIGHT_ROWS=control` writes only the control rows, for a checkout
 of the revision the sheet compares against (the test file is copied into it).
 `scripts/capture/attention_light_sheet.py <dump> <out> [--control <dump>]`
-then writes the labelled stills and the clips; it needs Pillow, numpy and
-ffmpeg.
+then writes the labelled stills, the strip of levels (the light at rest at
+each signal level and over an opaque window) and the clips; it needs Pillow,
+numpy and ffmpeg.
 
 ```sh
 ATTENTION_LIGHT_DUMP=<dir> just test-one -p niri --run-ignored only \

@@ -11,7 +11,7 @@ use niri_ipc::{SignalLevel, SignalMotion};
 use smithay::utils::{Logical, Rectangle};
 
 use super::fixture::Fixture;
-use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OUT_H, OUT_W};
+use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OPAQUE, OUT_H, OUT_W, TRANSLUCENT};
 use super::ring_pair::{diff, render_at, set_time};
 use crate::niri::SetWindowSignalArgs;
 
@@ -25,6 +25,11 @@ const SWING: Duration = Duration::from_millis(4000);
 /// The input gate is off in both configs: it reads the real clock, and a slow
 /// host would otherwise settle the motion these frozen-clock renders test.
 fn config(glass: &str, response: &str) -> Config {
+    config_with(glass, response, "")
+}
+
+/// `config` with `rules` added to the window rule.
+fn config_with(glass: &str, response: &str, rules: &str) -> Config {
     // A tight light unless the case sets its own, so the fall-off fits the window.
     let softness = if response.contains("attention-softness") {
         ""
@@ -66,6 +71,7 @@ fn config(glass: &str, response: &str) -> Config {
         window-rule {{
             material "attn"
             background-effect {{ blur false; noise 0; saturation 1; }}
+            {rules}
         }}
         "##
     ))
@@ -88,25 +94,30 @@ fn scene(
     f.double_roundtrip(id);
     set_time(&mut f, Duration::ZERO);
     if let Some(motion) = motion {
-        let id = f.niri().layout.windows().next().unwrap().1.id().get();
-        f.niri()
-            .set_window_signal(SetWindowSignalArgs {
-                id,
-                source: String::from("familiar"),
-                accent: accent.map(String::from),
-                level: SignalLevel::Demand,
-                motion,
-                tag: None,
-                ttl_ms: None,
-                after_level: None,
-                after_motion: None,
-                until_focus: false,
-            })
-            .unwrap();
+        signal(&mut f, SignalLevel::Demand, motion, accent);
     }
     f.niri_complete_animations();
     let _ = render_at(&mut f, Duration::ZERO);
     f
+}
+
+/// Sets a signal on the fixture's one window.
+fn signal(f: &mut Fixture, level: SignalLevel, motion: SignalMotion, accent: Option<&str>) {
+    let id = f.niri().layout.windows().next().unwrap().1.id().get();
+    f.niri()
+        .set_window_signal(SetWindowSignalArgs {
+            id,
+            source: String::from("familiar"),
+            accent: accent.map(String::from),
+            level,
+            motion,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        })
+        .unwrap();
 }
 
 fn reload(f: &mut Fixture, glass: &str, response: &str) {
@@ -184,7 +195,8 @@ fn a_window_with_no_signal_carries_no_attention_light() {
 #[test]
 fn the_light_rests_where_the_key_light_strikes_the_rim() {
     // A diagonal light rests on the face corner it comes from, a square one
-    // on the middle of its edge: every arc and edge of the rim in turn. The
+    // on the middle of its edge: every edge and corner of a square-cornered
+    // rim in turn (`the_light_follows_a_rounded_corner` walks the arcs). The
     // glow's centroid sits a little inside the face, where it is not clipped.
     let cases: [(u16, [f64; 2]); 8] = [
         (315, [0., 0.]),
@@ -210,6 +222,77 @@ fn the_light_rests_where_the_key_light_strikes_the_rim() {
             (x - spot[0]).abs() < slack(u) && (y - spot[1]).abs() < slack(v),
             "azimuth {azimuth}: light centred at ({x:.1}, {y:.1}), rim point at {spot:?}"
         );
+    }
+}
+
+#[test]
+fn the_light_follows_a_rounded_corner() {
+    // A square window with round corners, lit 12 degrees to either side of
+    // each diagonal. The two lights mirror each other across that diagonal,
+    // the later azimuth clockwise of the earlier, and both sit just inside
+    // the corner's arc, where the glow's centroid falls: a walk that misplaced
+    // or reversed an arc would break one of these.
+    const SIDE: u16 = 360;
+    const RADIUS: f64 = 110.;
+    let rules = format!("geometry-corner-radius {RADIUS}\n            clip-to-geometry true");
+    let light = |azimuth: u16| {
+        let glass = format!("key-light-azimuth {azimuth}");
+        let mut f = fixture(config_with(&glass, "", &rules));
+        let id = f.add_client();
+        open(&mut f, id, (SIDE, SIDE), CLEAR);
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_rules();
+        f.double_roundtrip(id);
+        set_time(&mut f, Duration::ZERO);
+        signal(&mut f, SignalLevel::Demand, SignalMotion::Static, None);
+        f.niri_complete_animations();
+        let _ = render_at(&mut f, Duration::ZERO);
+        let lit = render_at(&mut f, REST);
+        f.niri_state()
+            .reload_config(Ok(config_with(&glass, r#"attention "none""#, &rules)));
+        f.niri_state().refresh_and_flush_clients();
+        let dark = render_at(&mut f, REST);
+        let slab = slab(&mut f);
+        (centroid(&added(&lit, &dark)).0, slab)
+    };
+    // The corner each diagonal points at, as signs from the window's centre.
+    for (diagonal, [sx, sy]) in [
+        (315, [-1., -1.]),
+        (45, [1., -1.]),
+        (135, [1., 1.]),
+        (225, [-1., 1.]),
+    ] {
+        let (a, slab) = light(diagonal - 12);
+        let (b, _) = light(diagonal + 12);
+        let mid = [slab.loc.x + slab.size.w / 2., slab.loc.y + slab.size.h / 2.];
+        let half = slab.size.w / 2. - BEVEL;
+        assert_eq!(slab.size.w, slab.size.h, "a square slab");
+        let a = [a[0] - mid[0], a[1] - mid[1]];
+        let b = [b[0] - mid[0], b[1] - mid[1]];
+        let mirrored = if sx == sy {
+            [a[1], a[0]]
+        } else {
+            [-a[1], -a[0]]
+        };
+        assert!(
+            (mirrored[0] - b[0]).abs() < 2. && (mirrored[1] - b[1]).abs() < 2.,
+            "diagonal {diagonal}: {a:?} does not mirror {b:?}"
+        );
+        assert!(
+            (a[0] - b[0]).hypot(a[1] - b[1]) > 60. && a[0] * b[1] - a[1] * b[0] > 0.,
+            "diagonal {diagonal}: {b:?} is not clockwise of {a:?}"
+        );
+        let arc = [sx * (half - RADIUS), sy * (half - RADIUS)];
+        for p in [a, b] {
+            let r = (p[0] - arc[0]).hypot(p[1] - arc[1]);
+            assert!(
+                r < RADIUS
+                    && r > RADIUS - 24.
+                    && sx * (p[0] - arc[0]) > 0.
+                    && sy * (p[1] - arc[1]) > 0.,
+                "diagonal {diagonal}: {p:?} is {r:.1} px from the arc's centre {arc:?}"
+            );
+        }
     }
 }
 
@@ -553,10 +636,75 @@ const SHEET_CASES: &[SheetCase] = &[
     },
 ];
 
-/// Writes one swing of every sheet row as PNG frames, with `manifest.json`,
-/// under `ATTENTION_LIGHT_DUMP`. `ATTENTION_LIGHT_ROWS=control` selects the
-/// control rows, for a checkout of the revision before the attention light;
-/// otherwise every other row is written.
+/// A window that holds still: what it shows at one level, over one content.
+struct LevelCase {
+    name: &'static str,
+    level: Option<SignalLevel>,
+    content: u32,
+}
+
+/// The stills beside the rows: the standing glow at each level, with the
+/// unsignalled window as their reference, and a Demand over opaque content.
+const LEVEL_CASES: &[LevelCase] = &[
+    LevelCase {
+        name: "level-none",
+        level: None,
+        content: TRANSLUCENT,
+    },
+    LevelCase {
+        name: "level-active",
+        level: Some(SignalLevel::Active),
+        content: TRANSLUCENT,
+    },
+    LevelCase {
+        name: "level-notice",
+        level: Some(SignalLevel::Notice),
+        content: TRANSLUCENT,
+    },
+    LevelCase {
+        name: "level-demand",
+        level: Some(SignalLevel::Demand),
+        content: TRANSLUCENT,
+    },
+    LevelCase {
+        name: "opaque-demand",
+        level: Some(SignalLevel::Demand),
+        content: OPAQUE,
+    },
+];
+
+/// The sheet's window under `response`, carrying `signal` when one is given.
+fn sheet_scene(
+    response: &str,
+    content: u32,
+    signal_of: Option<(SignalLevel, SignalMotion, Option<&str>)>,
+) -> Fixture {
+    let mut f = fixture(sheet_config(response));
+    let id = f.add_client();
+    open(&mut f, id, (900, 560), content);
+    f.niri_state().update_keyboard_focus();
+    f.niri().refresh_window_rules();
+    f.double_roundtrip(id);
+    set_time(&mut f, Duration::ZERO);
+    if let Some((level, motion, accent)) = signal_of {
+        signal(&mut f, level, motion, accent);
+    }
+    f.niri_complete_animations();
+    let _ = render_at(&mut f, Duration::ZERO);
+    f
+}
+
+fn write_frame(f: &mut Fixture, at: Duration, path: &std::path::Path) {
+    let frame = render_at(f, at);
+    let file = std::fs::File::create(path).unwrap();
+    crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &frame).unwrap();
+}
+
+/// Writes one swing of every sheet row as PNG frames, and one frame of every
+/// level still, with `manifest.json`, under `ATTENTION_LIGHT_DUMP`.
+/// `ATTENTION_LIGHT_ROWS=control` selects the control rows alone, for a
+/// checkout of the revision before the attention light; otherwise every other
+/// row and the stills are written.
 #[test]
 #[ignore = "the owner's sheet: run with ATTENTION_LIGHT_DUMP set, then scripts/capture/attention_light_sheet.py"]
 fn sheet_frames() {
@@ -569,39 +717,18 @@ fn sheet_frames() {
         if case.name.starts_with("control") != control {
             continue;
         }
-        let mut f = fixture(sheet_config(case.response));
-        let id = f.add_client();
-        open(&mut f, id, (900, 560), super::glass_edge::TRANSLUCENT);
-        f.niri_state().update_keyboard_focus();
-        f.niri().refresh_window_rules();
-        f.double_roundtrip(id);
-        set_time(&mut f, Duration::ZERO);
-        let window = f.niri().layout.windows().next().unwrap().1.id().get();
-        f.niri()
-            .set_window_signal(SetWindowSignalArgs {
-                id: window,
-                source: String::from("familiar"),
-                accent: case.accent.map(String::from),
-                level: SignalLevel::Demand,
-                motion: case.motion,
-                tag: None,
-                ttl_ms: None,
-                after_level: None,
-                after_motion: None,
-                until_focus: false,
-            })
-            .unwrap();
-        f.niri_complete_animations();
-        let _ = render_at(&mut f, Duration::ZERO);
+        let mut f = sheet_scene(
+            case.response,
+            TRANSLUCENT,
+            Some((SignalLevel::Demand, case.motion, case.accent)),
+        );
         let out = dir.join(case.name);
         std::fs::create_dir_all(&out).unwrap();
         for i in 0..case.frames {
             // The middle of each step: a sample on a boundary, rounded down
             // to the nanosecond, falls back into the step before it.
             let at = REST + Duration::from_millis(case.period_ms) * (2 * i + 1) / (2 * case.frames);
-            let frame = render_at(&mut f, at);
-            let file = std::fs::File::create(out.join(format!("f{i:03}.png"))).unwrap();
-            crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &frame).unwrap();
+            write_frame(&mut f, at, &out.join(format!("f{i:03}.png")));
         }
         let niri = f.niri();
         let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
@@ -619,12 +746,28 @@ fn sheet_frames() {
             case.frames
         ));
     }
+    let mut levels = Vec::new();
+    for case in LEVEL_CASES.iter().filter(|_| !control) {
+        let signal_of = case.level.map(|level| (level, SignalMotion::Static, AMBER));
+        let mut f = sheet_scene("", case.content, signal_of);
+        let out = dir.join(case.name);
+        std::fs::create_dir_all(&out).unwrap();
+        write_frame(&mut f, REST, &out.join("f000.png"));
+        levels.push(format!(
+            r#"{{"name": "{}", "level": {}, "opaque": {}}}"#,
+            case.name,
+            case.level
+                .map_or(String::from("null"), |l| format!("\"{l:?}\"")),
+            case.content == OPAQUE
+        ));
+    }
     std::fs::write(
         dir.join("manifest.json"),
         format!(
-            r#"{{"size": [{OUT_W}, {OUT_H}], "pane": {}, "rows": [{}]}}"#,
+            r#"{{"size": [{OUT_W}, {OUT_H}], "pane": {}, "rows": [{}], "levels": [{}]}}"#,
             pane.expect("no row selected"),
-            rows.join(", ")
+            rows.join(", "),
+            levels.join(", ")
         ),
     )
     .unwrap();

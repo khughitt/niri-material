@@ -365,6 +365,8 @@ The whole configuration is rejected with these validation errors:
   `material <name>: missing response "default"`;
 - duplicate response names: `duplicate response: <name>`;
 - a zero or negative ring width: `ring-width must be positive`;
+- a positive `attention-rate` below 0.01:
+  `attention-rate must be 0 or at least 0.01`;
 - the retired lap time:
   `ring-sweep-ms was replaced by ring-beam-speed; see signals.md`;
 - the retired outer-edge inset:
