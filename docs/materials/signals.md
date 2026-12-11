@@ -221,8 +221,8 @@ where it rests, and a `Static` signal leaves it resting. The fields:
 - `attention-intensity`: scales the light. At `1` a `Demand` signal adds half
   of full white at the light's centre, in its colour; `0` is no light.
 - `attention-softness`: the Gaussian's radius in logical px, the distance at
-  which the light has fallen to 0.61 of its centre; it is about a tenth at
-  twice that.
+  which the light has fallen to 0.61 of its centre; it is 0.14 at twice
+  that.
 
 The key light's glint and edge highlight no longer answer a signal: they
 keep the configured direction and colour. `src/tests/attention_light.rs`
