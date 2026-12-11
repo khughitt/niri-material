@@ -99,6 +99,9 @@ from, in degrees clockwise from up: 0 above, 90 from the right, 180 below,
 A low warm sun is a warm colour from one side (`key-light-color "#ffb060"`,
 `key-light-azimuth 270`). Both terms scale with the colour, so a dark colour
 dims them; the arithmetic is in [glass-optics.md](glass-optics.md#key-light).
+The azimuth also picks where a signal's attention light rests on the rim,
+and the colour is that light's when the signal has no accent
+([signals.md](signals.md#attention-light)).
 
 `bevel-profile` shapes the bevel between the face and the silhouette:
 `1` is a planar chamfer, `2` a quarter-round, and larger values a squircle
@@ -261,8 +264,7 @@ site; a written node never inherits, and type, site and scale never do.
 Stage 6. `iridescence <amount>` gives the Fresnel glint a thin-film hue
 from the view angle: `hue = fract(2.5 * (1 - cos))` through the cosine
 palette `0.5 + 0.5 * cos(2π (hue + (0, ⅓, ⅔)))`, and the glint becomes
-`mix(glint, glint * palette * 2, amount)`. It runs before the signal accent
-mix, so an accent still tints the result. Its explicit neutral is 0, and
+`mix(glint, glint * palette * 2, amount)`. Its explicit neutral is 0, and
 omission is 0; nothing inherits. The `rainbow` preset pairs it with
 `chromatic-aberration`, which is the dispersion the refracted image carries;
 iridescence colours the edge light.
@@ -285,8 +287,7 @@ nothing inherits.
 
 Stage 6. `edge-highlight <amount>` adds a key-light lobe on the bevel where
 its normal bisects the view and a light at 45 degrees' elevation in the key
-light's direction (`key-light-azimuth`; `attention "rim-orbit"` sways it with
-the glint), in `key-light-color`. The lobe is GGX, peak-normalized so the
+light's direction (`key-light-azimuth`), in `key-light-color`. The lobe is GGX, peak-normalized so the
 amount is the peak added linear brightness, and `roughness` widens it. It fades in with the bevel's
 tilt, so a rounded face join stays dark; a planar facet lights uniformly and
 flashes when its slope matches the light's half-angle (`R / bevel = 0.414`).

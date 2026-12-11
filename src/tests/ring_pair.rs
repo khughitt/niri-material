@@ -864,8 +864,10 @@ const MEAS_GAP: f64 = 5.0;
 const MEAS_WIDTH: f64 = 2.6;
 const MEAS_CORNER_RADIUS: f64 = 12.0;
 
-const MEAS_RESP_ON: &str = "ring-beam-speed 0;";
-const MEAS_RESP_OFF: &str = r#"focus "none"; accent "none"; ring-beam-speed 0;"#;
+// `attention "none"` keeps the attention light, which reaches into the face
+// and crossfades with the accent, out of the ring's measurements.
+const MEAS_RESP_ON: &str = r#"attention "none"; ring-beam-speed 0;"#;
+const MEAS_RESP_OFF: &str = r#"attention "none"; focus "none"; accent "none"; ring-beam-speed 0;"#;
 
 fn meas_config(response: &str, jelly_flex: f64, animations: &str) -> Config {
     Config::parse_mem(&format!(
@@ -1270,19 +1272,19 @@ fn ring_selectors_choose_accent_and_focus_independently() {
     for (name, resp) in [
         (
             "ring-light",
-            r#"accent "ring"; focus "ring-light"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "ring"; focus "ring-light"; ring-beam-speed 0;"#,
         ),
         (
             "ring-none",
-            r#"accent "ring"; focus "none"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "ring"; focus "none"; ring-beam-speed 0;"#,
         ),
         (
             "none-light",
-            r#"accent "none"; focus "ring-light"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "none"; focus "ring-light"; ring-beam-speed 0;"#,
         ),
         (
             "none-none",
-            r#"accent "none"; focus "none"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "none"; focus "none"; ring-beam-speed 0;"#,
         ),
     ] {
         reload_meas(&mut f, resp, 0.0, "");

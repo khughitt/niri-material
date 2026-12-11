@@ -154,7 +154,7 @@ Measured:
 | Source | Redraw rate | Settles | Basis |
 | --- | --- | --- | --- |
 | Aurora drift | `drift-hz` while input is active | One flush redraw after `idle-after-ms` (default 30 s), then 0 until input | Measured, a |
-| Attention (breathe, pulse, flash) | One timer per output; 8–27/s; ten windows cost as one | To static after idle | Measured, b |
+| Attention (breathe, pulse, flash) | One timer per output; 8–27/s on the bucket clock (`attention "ring-pulse"`, and flash under any response); ten windows cost as one. The default `attention "rim-orbit"` travels its light in finer steps: 24/s under breathe and the refresh rate under pulse at `attention-rate 1`, scaling with the rate; `attention-rate 0` costs nothing | To static after idle | Measured, b; the travelling light's rates are *code*: `signal.rs`, not yet measured |
 | Ring beam | Refresh rate for `(perimeter + tail) / ring-beam-speed`, or `ring-beam-decay / ring-beam-speed`: about 16 s for a 1280×720 pane at the default 300 px/s | 0 once the run ends; settled focus costs nothing | *code* for the run, c |
 | Rigid tilt | Refresh rate for `view-tilt-settle` (900 ms default) after a focus gain, while the resting slab or the swing's footprint is in view; runs on the unadjusted clock, so `animations.slowdown` does not stretch it | 0 once the run ends | *code*: `tile.rs` |
 | Focus and signal crossfades, impulses | Refresh rate for 0.4–1.5 s | 0 | *code*: `tile.rs` |
@@ -168,7 +168,8 @@ Measured:
   and 0 when pinned or with motion off.
 - b. Tracy `Niri::redraw` counts over 20 s, nested (2026-09-04): breathe
   8.0/s, flash 15.9/s, pulse 26.6/s; ten breathe or ten flash windows
-  counted the same as one.
+  counted the same as one. These predate the travelling attention light,
+  when the default response redrew on the bucket clock too.
 - c. The run length is `ring.rs`'s `run_length` at the default speed.
   Tracy redraw counts, nested on llvmpipe (2026-09-21): 0 redraws in the
   12 s after a beam run, and 0 for a focused window whose beam had finished.

@@ -22,6 +22,8 @@ const BEVEL: f64 = 12.;
 /// One Breathe period: the light's swing at `attention-rate 1`.
 const SWING: Duration = Duration::from_millis(4000);
 
+/// The input gate is off in both configs: it reads the real clock, and a slow
+/// host would otherwise settle the motion these frozen-clock renders test.
 fn config(glass: &str, response: &str) -> Config {
     // A tight light unless the case sets its own, so the fall-off fits the window.
     let softness = if response.contains("attention-softness") {
@@ -32,6 +34,7 @@ fn config(glass: &str, response: &str) -> Config {
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
+        signal {{ idle-after-ms 0; }}
         layout {{
             gaps 40
             center-focused-column "always"
@@ -425,6 +428,7 @@ fn sheet_config(response: &str) -> Config {
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
+        signal {{ idle-after-ms 0; }}
         layout {{
             gaps 40
             center-focused-column "always"
@@ -554,7 +558,7 @@ const SHEET_CASES: &[SheetCase] = &[
 /// control rows, for a checkout of the revision before the attention light;
 /// otherwise every other row is written.
 #[test]
-#[ignore = "the owner's sheet: run with ATTENTION_LIGHT_DUMP set, then attention-light-sheet.py"]
+#[ignore = "the owner's sheet: run with ATTENTION_LIGHT_DUMP set, then scripts/capture/attention_light_sheet.py"]
 fn sheet_frames() {
     let dir = std::env::var_os("ATTENTION_LIGHT_DUMP").expect("set ATTENTION_LIGHT_DUMP");
     let dir = std::path::Path::new(&dir);
@@ -592,7 +596,9 @@ fn sheet_frames() {
         let out = dir.join(case.name);
         std::fs::create_dir_all(&out).unwrap();
         for i in 0..case.frames {
-            let at = REST + Duration::from_millis(case.period_ms) * i / case.frames;
+            // The middle of each step: a sample on a boundary, rounded down
+            // to the nanosecond, falls back into the step before it.
+            let at = REST + Duration::from_millis(case.period_ms) * (2 * i + 1) / (2 * case.frames);
             let frame = render_at(&mut f, at);
             let file = std::fs::File::create(out.join(format!("f{i:03}.png"))).unwrap();
             crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), &frame).unwrap();

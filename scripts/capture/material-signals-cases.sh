@@ -468,9 +468,14 @@ dispatch_case() {
         toggle-control)       toggle_control_case toggle-control "$OUT/no-material.kdl"; TOGGLE_N=$STEADY_N ;;
         focus-none-toggle)    focus_toggle_case focus-none-toggle "$OUT/focus-none.kdl" "$TOGGLE_N" ;;
         beam-run)             beam_run_case beam-run "$OUT/beam.kdl" 3 ;;
-        demand-pulse)         steady_about demand-pulse         "$OUT/base.kdl"           "setup_demand pulse"   540; PULSE_N=$STEADY_N ;;
+        # The default response's attention light travels under pulse and breathe
+        # (docs/materials/signals.md#attention-light): 96 steps per swing, so 80/s
+        # under pulse, capped by the nested output's 60 Hz, and 24/s under breathe.
+        # Both counts are derived from the code and not yet measured (material-ca017e);
+        # flash blinks in place on the bucket clock, measured.
+        demand-pulse)         steady_about demand-pulse         "$OUT/base.kdl"           "setup_demand pulse"   1200; PULSE_N=$STEADY_N ;;
         demand-pulse-focused) steady_zero  demand-pulse-focused "$OUT/base.kdl"           setup_demand_focused ;;
-        demand-breathe)       steady_about demand-breathe       "$OUT/base.kdl"           "setup_demand breathe" 160; BREATHE_N=$STEADY_N ;;
+        demand-breathe)       steady_about demand-breathe       "$OUT/base.kdl"           "setup_demand breathe" 480; BREATHE_N=$STEADY_N ;;
         demand-flash)         steady_about demand-flash         "$OUT/base.kdl"           "setup_demand flash"   320; FLASH_N=$STEADY_N ;;
         idle-pulse)           steady_zero  idle-pulse           "$OUT/idle-5s.kdl"        "setup_demand pulse" ;;
         idle-resume)          idle_case    idle-resume          "$OUT/idle-5s.kdl"        "setup_demand pulse"   "$PULSE_N" ;;

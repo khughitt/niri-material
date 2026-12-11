@@ -17,7 +17,9 @@ and writes:
 `--control` names a dump of the control rows, rendered by the same test with
 ATTENTION_LIGHT_ROWS=control on the revision the sheet compares against; its
 rows lead each output and are marked. Every clip steps each row at the cadence
-the compositor redraws it at, so a row that looks stepped is stepped. Needs
+the compositor redraws it at, so a row that looks stepped is stepped, and opens
+every row at the end of its swing along the top edge, so the rows move
+together. Needs
 Pillow, numpy, ffmpeg and the DejaVu fonts.
 """
 import argparse
@@ -44,10 +46,11 @@ def font(size, bold=False):
     return ImageFont.truetype(os.path.join(FONTS, name), size)
 
 
-def frame_index(t_ms, period_ms, frames):
+def frame_index(t_ms, period_ms, frames, start=0):
     """The frame a row shows at clip time `t_ms`: its swing repeats every
-    `period_ms` and is recorded as `frames` equal steps."""
-    return int((t_ms % period_ms) * frames // period_ms)
+    `period_ms` and is recorded as `frames` equal steps, of which the clip
+    opens on `start`."""
+    return int(start + (t_ms % period_ms) * frames // period_ms) % frames
 
 
 def describe(row, control):
@@ -58,10 +61,10 @@ def describe(row, control):
             'attention-travel': 'travel {} of the perimeter', 'attention-rate': 'rate {}'}
     parts = [fmt.format(row['response'].split()[1]) for key, fmt in keys.items()
              if row['response'].startswith(key)]
+    if row['accent'] is None:
+        parts.append("no accent: the key light's white")
     if not parts:
         parts = ['defaults: softness 48 px, intensity 1, travel 0.25, rate 1']
-    if row['accent'] is None:
-        parts.append('no accent: the key light, white')
     if row['motion'] != 'Breathe':
         parts.append(row['motion'])
     return '; '.join(parts)
@@ -79,8 +82,9 @@ class Row:
         return Image.open(os.path.join(self.dir, f'f{i:03d}.png')).convert('RGB')
 
     def light(self, pane):
-        """Per frame, the centre of what moves: the frame less the darkest
-        value each pixel takes over the swing, weighted by brightness."""
+        """What moves over the swing: each frame less the darkest value every
+        pixel takes, as a stack over the pane and its margin, with its
+        brightness-weighted centre and its total per frame."""
         x, y, w, h = pane
         box = (x - MARGIN, y - MARGIN, x + w + MARGIN, y + h + MARGIN)
         stack = np.stack([np.asarray(self.frame(i).crop(box), dtype=np.float32).sum(axis=2)
@@ -93,7 +97,13 @@ class Row:
         safe = np.where(total > 0, total, 1)
         cx = (moving * xs).sum(axis=(1, 2)) / safe + box[0]
         cy = (moving * ys).sum(axis=(1, 2)) / safe + box[1]
-        return cx, cy, total
+        return cx, cy, total, moving
+
+    def swing_end(self, pane):
+        """The frame in which the light is furthest along the top edge. Every
+        window swings on its own phase, so clips open each row here."""
+        cx, _, total, _ = self.light(pane)
+        return int(np.argmax(np.where(total > 0.25 * total.max(), cx, -np.inf)))
 
 
 def load(dump, control):
@@ -106,6 +116,14 @@ def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def right_end(moving, band):
+    """Where the light stops along the top edge: the rightmost column, in the
+    stack's own pixels, still above a tenth of the brightest column of the top
+    `band` rows."""
+    columns = moving[:band].sum(axis=0)
+    return int(np.flatnonzero(columns > 0.1 * columns.max())[-1])
+
+
 def stills(rows, pane, size, out):
     x, y = pane[:2]
     cw, ch = CELL
@@ -116,7 +134,7 @@ def stills(rows, pane, size, out):
     draw = ImageDraw.Draw(sheet)
     draw.text((sheet_w // 2, title_h // 2), QUESTION, font=font(19, True), fill=TEXT, anchor='mm')
     heads = ['at rest:\nthe corner the key\nlight strikes', 'at the end of its\nswing along the\ntop edge',
-             'that end, 2x:\nhow the light stops']
+             'where it stops,\n2x: a hard end\nor a fade']
     for r, text in enumerate(heads):
         draw.multiline_text((HEAD_W // 2, title_h + col_h + r * (ch + PAD) + ch // 2), text,
                             font=font(14), fill=DIM, anchor='mm', align='center')
@@ -126,14 +144,15 @@ def stills(rows, pane, size, out):
         draw.text((left + cw // 2, title_h + 18), f'{row.id}  {"CONTROL" if row.control else row.name}',
                   font=font(16, True), fill=colour, anchor='mm')
         draw.text((left + cw // 2, title_h + 44), row.label, font=font(12), fill=colour, anchor='mm')
-        cx, cy, total = row.light(pane)
+        cx, cy, total, moving = row.light(pane)
         lit = total > 0.25 * total.max()
         rest = int(np.argmin(np.where(lit, np.hypot(cx - x, cy - y), np.inf)))
-        end = int(np.argmax(np.where(lit, cx, -np.inf)))
+        end = row.swing_end(pane)
         corner = (x - MARGIN, y - MARGIN, x - MARGIN + cw, y - MARGIN + ch)
         ex = clamp(int(cx[end]) - cw // 2, x - MARGIN, size[0] - cw)
         along = (ex, y - MARGIN, ex + cw, y - MARGIN + ch)
-        zx = clamp(int(cx[end]) + 20, x - MARGIN, size[0] - cw // 2)
+        stop = x - MARGIN + right_end(moving[end], MARGIN + ch // 4)
+        zx = clamp(stop - cw // 4, x - MARGIN, size[0] - cw // 2)
         zoom = (zx, y - MARGIN, zx + cw // 2, y - MARGIN + ch // 2)
         cells = [row.frame(rest).crop(corner), row.frame(end).crop(along),
                  row.frame(end).crop(zoom).resize((cw, ch), Image.Resampling.NEAREST)]
@@ -142,7 +161,7 @@ def stills(rows, pane, size, out):
             sheet.paste(cell, (left, top))
             draw.text((left + 6, top + ch - 6), f'{row.id}{r + 1}', font=font(13, True), fill=TEXT,
                       anchor='ls', stroke_width=2, stroke_fill='#000000')
-    legend = ('Look at how the light starts and stops along the edge (row 3 enlarges it), how far it reaches into the '
+    legend = ('Look at how the light stops along the edge (row 3 enlarges the point where it falls to a tenth), how far it reaches into the '
               'glass, and whether its brightness suits a window asking for attention. Column A is the control, the '
               'build before this change. Every other column changes one setting from B, the proposed default. '
               'G, half the rate, is in the clips only. Rows 1 and 2 are 1:1; a Demand signal with an amber accent on Prism\'s unfocused terminal glass.')
@@ -180,6 +199,7 @@ def clip(rows, pane, out, name, fps, seconds, scale, columns, note):
         colour = GOLD if row.control else TEXT
         draw.text((left + tw // 2, top + label_h // 2), f'{row.id}  {row.label}', font=font(13, True),
                   fill=colour, anchor='mm')
+    starts = {row.name: row.swing_end(pane) for row in rows}
     cache = {}
 
     def tile(row, i):
@@ -193,8 +213,8 @@ def clip(rows, pane, out, name, fps, seconds, scale, columns, note):
             grid = base.copy()
             for k, row in enumerate(rows):
                 left, top = PAD + (k % columns) * (tw + PAD), title_h + (k // columns) * (th + label_h + PAD)
-                grid.paste(tile(row, frame_index(n * 1000 // fps, row.period_ms, row.frames)),
-                           (left, top + label_h))
+                step = frame_index(n * 1000 // fps, row.period_ms, row.frames, starts[row.name])
+                grid.paste(tile(row, step), (left, top + label_h))
             grid.save(os.path.join(tmp, f'{n:05d}.png'))
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-framerate', str(fps),
                         '-i', os.path.join(tmp, '%05d.png'), '-c:v', 'libx264', '-preset', 'slow',

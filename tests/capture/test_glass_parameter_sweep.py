@@ -259,7 +259,7 @@ class GlassParameterSweepSkipTest(unittest.TestCase):
             self.assertIn('Ran 6 tests', run.stderr)
             self.assertIn('OK (skipped=4)', run.stderr)
             self.assertTrue(self.MAGICK_CASES.issubset(OPTIONAL_SKIPS))
-            self.assertEqual(len(OPTIONAL_SKIPS), 8)
+            self.assertEqual(len(OPTIONAL_SKIPS), 12)
 
 
 if __name__ == '__main__':

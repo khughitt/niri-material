@@ -97,11 +97,12 @@ full:
 | `tint` | attenuation | material | `attenuation-color`, `attenuation-distance` | — | — | yes |
 | `ring` | within | material | `light-ior` | — | — | yes |
 | `aurora` | within | material | `aurora`, `aurora drift-hz`, `aurora color` | aurora (within, material) | — | yes |
-| `glint` | specular | material | `key-light-color`, `key-light-azimuth` | — | — | yes |
+| `glint` | specular | material | `key-light-color`, `key-light-azimuth` | — | — | no |
 | `reflection` | specular | material | `reflection` | reflection (specular, material) | — | yes |
-| `edge-highlight` | specular | material | `edge-highlight` | edge-highlight (specular, material) | — | yes |
+| `edge-highlight` | specular | material | `edge-highlight` | edge-highlight (specular, material) | — | no |
 | `iridescence` | specular | material | `iridescence` | iridescence (specular, material) | — | no |
 | `sweeps` | emissive | material | — | — | — | yes |
+| `attention-light` | emissive | material | — | — | — | yes |
 | `encode` | encode | material | — | — | — | no |
 | `film-grain` | post | material | — | noise (post, material) | `noise site=` film | no |
 | `effect-saturation` | background-effect | window | `blur saturation` | — | — | no |
