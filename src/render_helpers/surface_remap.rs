@@ -506,7 +506,7 @@ mod tests {
             "COEFF_FLOOR {COEFF_FLOOR} differs from main.frag"
         );
         for line in [
-            "vec3 specular = vec3(fresnel * (0.15 + 0.85 * facing));",
+            "vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));",
             "vec3 transmitted = sampled * att * (1.0 - fresnel);",
             "float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);",
             "float fresnel = f0 + (1.0 - f0) * pow(1.0 - surfaceCosine, 5.0);",

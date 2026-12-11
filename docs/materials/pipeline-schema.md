@@ -97,7 +97,7 @@ full:
 | `tint` | attenuation | material | `attenuation-color`, `attenuation-distance` | — | — | yes |
 | `ring` | within | material | `light-ior` | — | — | yes |
 | `aurora` | within | material | `aurora`, `aurora drift-hz`, `aurora color` | aurora (within, material) | — | yes |
-| `glint` | specular | material | — | — | — | yes |
+| `glint` | specular | material | `key-light-color`, `key-light-azimuth` | — | — | yes |
 | `reflection` | specular | material | `reflection` | reflection (specular, material) | — | yes |
 | `edge-highlight` | specular | material | `edge-highlight` | edge-highlight (specular, material) | — | yes |
 | `iridescence` | specular | material | `iridescence` | iridescence (specular, material) | — | no |

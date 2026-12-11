@@ -287,7 +287,9 @@ void main() {
         within += aurora_within(p, n, att, innerDist);
 
         // Fresnel edge glint, on the Schlick term computed with the
-        // attenuation. Replaces the legacy
+        // attenuation: the key light's reflection, in its colour and
+        // weighted toward its direction (docs/materials/glass-optics.md#key-light).
+        // Replaces the legacy
         // environment-probe specular on the chamfer; additive to the
         // slab terms. The strength constants are art-directed against the
         // legacy look and validated visually, not physically derived.
@@ -295,7 +297,7 @@ void main() {
         if (length(surfaceNormal.xy) > 0.001)
             facing = max(dot(normalize(surfaceNormal.xy),
                              normalize(mat_sig_light.xy)), 0.0);
-        vec3 specular = vec3(fresnel * (0.15 + 0.85 * facing));
+        vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));
 #ifdef MATERIAL_VIEW
         Surface surf = Surface(p, v, surfaceNormal, n, surfaceCosine, fresnel, bevelAcross, acrossDir, slabDist, g_view);
 #else

@@ -38,7 +38,7 @@ backdrop, linear 0.2 (`face_srgb`):
 ```text
 T    = clamp(attenuation-color, 0.001, 1) ^ (thickness / attenuation-distance)
 f0   = ((ior - 1) / (ior + 1))^2
-face = backdrop * T * (1 - f0) + 0.15 * f0
+face = backdrop * T * (1 - f0) + key-light-color * 0.15 * f0
 ```
 
 These are `main.frag`'s flat-face terms, and a test fails if the shader's

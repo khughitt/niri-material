@@ -111,6 +111,7 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_sig_ring_color", UniformType::_3f),
         UniformName::new("mat_sig_ring_accent", UniformType::_1f),
         UniformName::new("mat_light_ior", UniformType::_1f),
+        UniformName::new("mat_key_light_color", UniformType::_3f),
         UniformName::new("mat_bevel_profile", UniformType::_1f),
     ];
     names.extend(optics::uniform_names());

@@ -283,7 +283,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                          text.index('capture_preflight headless'),
                          re.search(r'^ *capture_identity\b', text, re.M).start()]
                 self.assertEqual(order, sorted(order), smoke)
-        for smoke in ('glass-edge-sheet.sh', 'glass-noise-layers-smoke.sh'):
+        for smoke in ('glass-edge-sheet.sh', 'glass-key-light-sheet.sh', 'glass-noise-layers-smoke.sh'):
             with self.subTest(smoke=smoke):
                 text = (self.SCRIPTS / smoke).read_text()
                 self.assertNotIn('capture_preflight headless', text)

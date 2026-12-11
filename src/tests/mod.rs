@@ -12,6 +12,7 @@ mod focus_swap;
 mod frost_drag;
 mod fullscreen;
 mod glass_edge;
+mod key_light;
 mod layer_shell;
 mod material;
 mod noise_layers;

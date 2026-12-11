@@ -952,13 +952,13 @@ impl<W: LayoutElement> Tile<W> {
                 }
                 let frame = solve(effective, now, material.jelly_seed()[0], inputs);
                 let glass_signal = glass_signal_inputs(&frame, glass, &response);
-                let uniforms = SignalUniforms::from_frame(&frame, &glass_signal, &response);
+                let uniforms = SignalUniforms::from_frame(&frame, &glass_signal, glass, &response);
                 (SignalFingerprint::quantize(&frame), glass_signal, uniforms)
             }
             None => (
                 SignalFingerprint::default(),
                 GlassSignalInputs::quiet(glass),
-                SignalUniforms::quiet(&response),
+                SignalUniforms::quiet(glass, &response),
             ),
         };
         jelly.activity = (jelly.activity + glass_signal.activity_add).min(0.999);

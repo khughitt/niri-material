@@ -411,8 +411,13 @@
       "id": "glint",
       "site": "specular",
       "scope": "material",
-      "owns": [],
+      "owns": [
+        "key-light-color",
+        "key-light-azimuth"
+      ],
       "reads": [
+        "key-light-color",
+        "key-light-azimuth",
         "ior"
       ],
       "responses": [
@@ -459,6 +464,8 @@
       ],
       "reads": [
         "edge-highlight",
+        "key-light-color",
+        "key-light-azimuth",
         "roughness",
         "bevel",
         "bevel-profile"

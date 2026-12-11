@@ -579,6 +579,13 @@ pub struct Glass {
     /// slab twice and is scattered, so its path is exaggerated.
     #[knuffel(child, unwrap(argument))]
     pub light_ior: Option<FloatOrInt<1, 12>>,
+    /// Colour of the key light the Fresnel glint and the edge highlight
+    /// reflect (docs/materials/glass-optics.md#key-light).
+    #[knuffel(child)]
+    pub key_light_color: Option<Color>,
+    /// The side the key light comes from, degrees clockwise from up.
+    #[knuffel(child, unwrap(argument))]
+    pub key_light_azimuth: Option<FloatOrInt<0, 360>>,
 }
 
 /// A material definition with every parameter resolved to a final value.
@@ -629,6 +636,11 @@ pub struct ResolvedGlass {
     pub noise: optics::noise::ResolvedNoise,
     pub saturation: optics::saturation::ResolvedSaturation,
     pub light_ior: f64,
+    /// Key-light colour; alpha is ignored. White is neutral.
+    pub key_light_color: Color,
+    /// The side the key light comes from, degrees clockwise from up; 315 is
+    /// the top left.
+    pub key_light_azimuth: f64,
 }
 
 impl Default for ResolvedGlass {
@@ -659,6 +671,8 @@ impl Default for ResolvedGlass {
             noise: optics::noise::ResolvedNoise::default(),
             saturation: optics::saturation::ResolvedSaturation::default(),
             light_ior: 6.,
+            key_light_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+            key_light_azimuth: 315.,
         }
     }
 }
@@ -765,6 +779,20 @@ pub fn core_params() -> Vec<params::ParamSpec> {
             read: Some(|g| Some(g.light_ior)),
         },
         ParamSpec {
+            node: "key-light-color",
+            kind: ParamKind::Color {
+                default: d.key_light_color,
+            },
+            write: |v| format!("key-light-color \"{v}\""),
+            read: None,
+        },
+        ParamSpec {
+            node: "key-light-azimuth",
+            kind: ParamKind::float::<FloatOrInt<0, 360>>(d.key_light_azimuth, "degrees"),
+            write: |v| format!("key-light-azimuth {v}"),
+            read: Some(|g| Some(g.key_light_azimuth)),
+        },
+        ParamSpec {
             node: "offset-x",
             kind: ParamKind::float::<FloatOrInt<-64, 64>>(d.offset_x, "logical px"),
             write: |v| format!("offset-x {v}"),
@@ -843,6 +871,8 @@ impl Material {
                 noise: optics::noise::resolve(&g.noise),
                 saturation: optics::saturation::resolve(g.saturation),
                 light_ior: g.light_ior.map_or(d.light_ior, |x| x.0),
+                key_light_color: g.key_light_color.unwrap_or(d.key_light_color),
+                key_light_azimuth: g.key_light_azimuth.map_or(d.key_light_azimuth, |x| x.0),
             },
             responses,
         }

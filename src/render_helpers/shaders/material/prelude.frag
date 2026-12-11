@@ -61,6 +61,7 @@ uniform vec4 mat_sig_focus;
 uniform vec3 mat_sig_ring_color;
 uniform float mat_sig_ring_accent;
 uniform float mat_light_ior;
+uniform vec3 mat_key_light_color;
 uniform float mat_bevel_profile;
 #ifdef MATERIAL_VIEW
 // The rigid tilt (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt): 1 while a swing

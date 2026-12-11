@@ -518,6 +518,7 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_ring_color", self.signal.ring_color),
             Uniform::new("mat_sig_ring_accent", self.signal.ring_accent),
             Uniform::new("mat_light_ior", g.light_ior as f32),
+            Uniform::new("mat_key_light_color", frame::key_light_rgb(g)),
             Uniform::new("mat_bevel_profile", g.bevel_profile as f32),
         ];
         uniforms.extend(self.optics.iter().cloned());
@@ -1206,7 +1207,7 @@ mod tests {
         bright.presence = 1.;
         let sweep_rgb = |frame: &SignalFrame| {
             let inputs = glass_signal_inputs(frame, &glass, &response);
-            SignalUniforms::from_frame(frame, &inputs, &response).impulse_rgb[0]
+            SignalUniforms::from_frame(frame, &inputs, &glass, &response).impulse_rgb[0]
         };
         assert_ne!(sweep_rgb(&dim), sweep_rgb(&bright));
         declared("sweeps", IMPULSES);
