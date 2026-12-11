@@ -72,6 +72,7 @@ blocks. A material with no response blocks gets this built-in `default`:
 | --- | --- | --- |
 | `accent` | `ring`, `none` | `ring` |
 | `accent-tint` | 0–1 | 0 (off) |
+| `key-light-accent` | 0–1 | 0 (off) |
 | `focus` | `ring-light`, `none` | `ring-light` |
 | `attention` | `rim-orbit`, `ring-pulse`, `none` | `rim-orbit` |
 | `attention-rate` | 0, or 0.01–4 swings per motion period | 1 |
@@ -183,6 +184,13 @@ accent the glass is unchanged, and the tint follows the accent's
 crossfade. The arithmetic is in
 [glass-optics.md](glass-optics.md#accent-tint).
 
+`key-light-accent` turns the window's key light toward the accent's hue, so
+the glint and the `edge-highlight` lobe take the signal's colour while one
+is present, again independently of `accent`. It takes hue and saturation
+only and keeps `key-light-color`'s strength; without an accent the key light
+is the configured one, and the colour follows the accent's crossfade. The
+arithmetic is in [glass-optics.md](glass-optics.md#key-light).
+
 **Retired keys.** `ring-sweep-ms`, `ring-inset` and `ring-drift-hz` are
 rejected by name with their replacement
 (`ring-sweep-ms was replaced by ring-beam-speed`,
@@ -253,8 +261,9 @@ The fields:
   redraws: set `attention-width 0` there. `0` leaves the light full across
   the rim and reaching into the glass.
 
-The key light's glint and edge highlight no longer answer a signal: they
-keep the configured direction and colour. `src/tests/attention_light.rs`
+The key light's glint and edge highlight do not move with a signal: they
+keep the configured direction, and take the accent's colour only under
+`key-light-accent`. `src/tests/attention_light.rs`
 renders the rest point for every side, the walk round a rounded corner, the
 fade, the seam-free corner, the band a width keeps and the travel; `sheet_frames` there and
 `scripts/capture/attention_light_sheet.py` produce the owner's comparison

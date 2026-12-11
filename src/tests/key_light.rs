@@ -6,10 +6,12 @@
 use std::time::Duration;
 
 use niri_config::Config;
+use niri_ipc::{SignalLevel, SignalMotion};
 use smithay::utils::{Logical, Rectangle};
 
 use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OUT_W};
 use super::ring_pair::{diff, render_at, set_time};
+use crate::niri::SetWindowSignalArgs;
 
 const W: u16 = 640;
 const H: u16 = 360;
@@ -18,6 +20,11 @@ const BEVEL: f64 = 12.;
 const OFFSET: f64 = 6.;
 
 fn config(key_light: &str) -> Config {
+    config_with(key_light, "")
+}
+
+/// `config` with `response` added to the default response.
+fn config_with(key_light: &str, response: &str) -> Config {
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
@@ -45,7 +52,9 @@ fn config(key_light: &str) -> Config {
             }}
             response "default" {{
                 accent "none"
+                attention "none"
                 focus "none"
+                {response}
             }}
         }}
         window-rule {{
@@ -145,5 +154,69 @@ fn the_key_light_azimuth_moves_the_lit_side() {
     assert!(
         lum(&r[1], 1) > lum(&r[0], 1),
         "the right bevel brightens once the light moves to the bottom right"
+    );
+}
+
+#[test]
+fn the_key_light_takes_the_accent_only_as_far_as_asked() {
+    let mut f = fixture(config(""));
+    let id = f.add_client();
+    open(&mut f, id, (W, H), CLEAR);
+    f.niri_state().update_keyboard_focus();
+    f.niri().refresh_window_rules();
+    f.double_roundtrip(id);
+    set_time(&mut f, Duration::ZERO);
+    f.niri_complete_animations();
+    let plain = render_at(&mut f, REST);
+
+    // A quiet, still signal that carries only a blue accent.
+    let window = f.niri().layout.windows().next().unwrap().1.id().get();
+    f.niri()
+        .set_window_signal(SetWindowSignalArgs {
+            id: window,
+            source: String::from("familiar"),
+            accent: Some(String::from("#0080ff")),
+            level: SignalLevel::Quiet,
+            motion: SignalMotion::Static,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        })
+        .unwrap();
+    // The accent crossfades in from the first frame that sees it.
+    f.niri_complete_animations();
+    let _ = render_at(&mut f, REST);
+    let mut under = |response: &str| {
+        f.niri_state().reload_config(Ok(config_with("", response)));
+        f.niri_state().refresh_and_flush_clients();
+        render_at(&mut f, REST * 3)
+    };
+    let (off, taken) = (under(""), under("key-light-accent 1"));
+    let slab = {
+        let niri = f.niri();
+        let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
+        let (tile, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+        let window = Rectangle::new(pos + tile.window_loc(), tile.animated_window_size());
+        let glass = niri_config::ResolvedGlass {
+            bevel: BEVEL,
+            offset_x: OFFSET,
+            offset_y: OFFSET,
+            ..Default::default()
+        };
+        crate::render_helpers::material::material_frame(window, window, &glass, 1.).slab
+    };
+
+    let (px, max) = diff(&plain, &off);
+    assert_eq!(
+        px, 0,
+        "an accent the key light does not take: {px} px, max {max}"
+    );
+    let (white, blue) = (band_sum(&off, slab, -1), band_sum(&taken, slab, -1));
+    assert_eq!(blue[2], white[2], "the accent's own channel stays at full");
+    assert!(
+        blue[0] < white[0] && blue[1] < white[1],
+        "a blue accent dims red and green on the lit bevel: {blue:?} against {white:?}"
     );
 }

@@ -101,7 +101,9 @@ A low warm sun is a warm colour from one side (`key-light-color "#ffb060"`,
 dims them; the arithmetic is in [glass-optics.md](glass-optics.md#key-light).
 The azimuth also picks where a signal's attention light rests on the rim,
 and the colour is that light's when the signal has no accent
-([signals.md](signals.md#attention-light)).
+([signals.md](signals.md#attention-light)). The response field
+`key-light-accent` lets a window's signal accent colour its key light
+([signals.md](signals.md#signal-responses)).
 
 `bevel-profile` shapes the bevel between the face and the silhouette:
 `1` is a planar chamfer, `2` a quarter-round, and larger values a squircle

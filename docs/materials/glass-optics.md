@@ -125,13 +125,35 @@ parameters existed, so neutral glass renders bit for bit as before
 `the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two
 values; `a_written_neutral_key_light_renders_as_an_omitted_one` in
 `src/tests/key_light.rs` renders a written neutral against an omitted one).
-No signal moves or tints the key light: `attention "rim-orbit"` adds a light
+No signal moves the key light: `attention "rim-orbit"` adds a light
 of its own on the rim, which rests where this vector, scaled by the face's
 half extents, meets the face edge
 ([signals.md](signals.md#attention-light)). The 0.15 floor of the
 glint is the same light, so the flat face's faint reflection takes the
 colour too, and the shell match follows it
 ([shell-remap.md](shell-remap.md#face-effects)).
+
+A signal can colour it. The response field `key-light-accent` (0–1, off at
+0) turns one window's key light toward its signal accent's hue, on the CPU
+before the upload (`key_light_toward` in `frame.rs`); the shader is
+unchanged:
+
+```text
+w      = min(key-light-accent * presence, 1)
+target = accent / max(accent) * max(key-light-color)
+light  = key-light-color * (1 - w) + target * w
+```
+
+All three are linear RGB. The accent gives hue and saturation only: it is
+scaled to the key light's own strongest channel, so a dark accent does not
+dim the glint and a dim key light stays dim. `presence` is the accent's
+crossfade, so the colour fades in and out with the signal. At weight 0,
+without an accent, or with a black one, the upload is `key-light-color` bit
+for bit (`the_key_light_takes_the_accents_hue_as_far_as_asked` in
+`frame.rs`; `the_key_light_takes_the_accent_only_as_far_as_asked` in
+`src/tests/key_light.rs` renders it). The attention light keeps its own
+rule and the shell's face match keeps the configured colour: shell surfaces
+carry no signal.
 
 ## Reflection
 

@@ -107,6 +107,10 @@ pub struct GlassSignalInputs {
     /// `attenuation-color` after the accent tint (docs/materials/glass-optics.md#accent-tint);
     /// the configured color, bit for bit, when untinted.
     pub attenuation_color: [f32; 4],
+    /// The key light's colour after it takes the accent's hue
+    /// (docs/materials/glass-optics.md#key-light); `key-light-color`, bit for
+    /// bit, when it takes none.
+    pub key_light: [f32; 3],
     pub samples: u8,
     pub impulses: [ImpulseFrame; 4],
 }
@@ -118,6 +122,7 @@ impl GlassSignalInputs {
             chromatic_aberration: glass.chromatic_aberration,
             distortion: glass.distortion,
             attenuation_color: glass.attenuation_color.to_array_unpremul(),
+            key_light: key_light_rgb(glass),
             samples: tap_count(glass.anisotropic_blur, glass.chromatic_aberration),
             impulses: Default::default(),
         }
@@ -161,6 +166,11 @@ pub fn glass_signal_inputs(
             glass.attenuation_distance,
             frame.tint_chroma,
             response.accent_tint * f64::from(frame.presence),
+        ),
+        key_light: key_light_toward(
+            key_light_rgb(glass),
+            frame.accent,
+            response.key_light_accent as f32 * frame.presence,
         ),
         samples: tap_count(glass.anisotropic_blur, chromatic_aberration),
         impulses,
@@ -282,6 +292,23 @@ pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
 /// in every channel, the factor the shader had before the parameter existed.
 pub fn key_light_rgb(glass: &ResolvedGlass) -> [f32; 3] {
     color_linear(glass.key_light_color)
+}
+
+/// The key light turned toward the signal accent's hue by `weight`
+/// (`key-light-accent × presence`). The accent gives its hue and saturation
+/// only: it is scaled to the key light's own strongest channel, so a dark
+/// accent does not dim the glint and a dim key light stays dim. Weight 0, no
+/// accent and a black accent return `key` bit for bit.
+pub fn key_light_toward(key: [f32; 3], accent: Option<[f32; 3]>, weight: f32) -> [f32; 3] {
+    let Some(accent) = accent else { return key };
+    let peak = accent[0].max(accent[1]).max(accent[2]);
+    if weight <= 0. || peak < 1e-6 {
+        return key;
+    }
+    let strength = key[0].max(key[1]).max(key[2]);
+    let w = weight.min(1.);
+    // Exact at both ends: the configured colour at 0, the accent's at 1.
+    [0, 1, 2].map(|i| key[i] * (1. - w) + accent[i] / peak * strength * w)
 }
 
 /// The attention light's linear gain at full level and intensity 1: half of
@@ -457,6 +484,7 @@ pub struct GlassSignalFingerprint {
     chromatic_q: i32,
     distortion_q: i32,
     attenuation_q: [i32; 3],
+    key_light_q: [i32; 3],
     samples: u8,
 }
 
@@ -474,6 +502,7 @@ impl GlassSignalFingerprint {
             distortion_q: (glass_signal.distortion * 1024.).round() as i32,
             attenuation_q: [0, 1, 2]
                 .map(|i| (glass_signal.attenuation_color[i] * 1024.).round() as i32),
+            key_light_q: glass_signal.key_light.map(|v| (v * 1024.).round() as i32),
             samples: glass_signal.samples,
         }
     }
@@ -1477,6 +1506,81 @@ mod tests {
             r == 1. && g < 0.4 && b < 0.1,
             "linear amber, alpha ignored: {r} {g} {b}"
         );
+    }
+
+    #[test]
+    fn the_key_light_takes_the_accents_hue_as_far_as_asked() {
+        use niri_config::ResolvedResponse;
+
+        let sun = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0xd9, 0xa0, 0xff),
+            ..ResolvedGlass::default()
+        };
+        let configured = key_light_rgb(&sun);
+        let at = |glass: &ResolvedGlass, accent, presence, share| {
+            let response = ResolvedResponse {
+                key_light_accent: share,
+                ..Default::default()
+            };
+            glass_signal_inputs(&accent_frame(accent, presence), glass, &response).key_light
+        };
+        // A dim blue: the key light takes its hue, never its darkness.
+        let blue = Some([0.05, 0.1, 0.5]);
+
+        // Off, absent, or with nothing to take, the upload is the configured
+        // colour bit for bit.
+        assert_eq!(GlassSignalInputs::quiet(&sun).key_light, configured);
+        assert_eq!(at(&sun, blue, 1., 0.), configured, "off");
+        assert_eq!(at(&sun, blue, 0., 1.), configured, "accent absent");
+        assert_eq!(at(&sun, None, 1., 1.), configured, "no accent");
+        assert_eq!(
+            at(&sun, Some([0.; 3]), 1., 1.),
+            configured,
+            "a black accent"
+        );
+        assert_eq!(
+            at(&ResolvedGlass::default(), blue, 1., 0.),
+            [1.; 3],
+            "the neutral white stays exactly 1"
+        );
+
+        // Fully taken: the accent scaled to the key light's strongest channel.
+        assert_eq!(at(&sun, blue, 1., 1.), [0.1, 0.2, 1.]);
+        // Half way, by the share or by presence alike.
+        let half = [0, 1, 2].map(|i| (configured[i] + [0.1, 0.2, 1.][i]) / 2.);
+        for mixed in [at(&sun, blue, 1., 0.5), at(&sun, blue, 0.5, 1.)] {
+            for i in 0..3 {
+                assert!((mixed[i] - half[i]).abs() < 1e-6, "{mixed:?} {half:?}");
+            }
+        }
+
+        // A dim key light stays dim under the accent.
+        let dim = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xbc, 0xbc, 0xbc, 0xff),
+            ..ResolvedGlass::default()
+        };
+        let strength = key_light_rgb(&dim)[0];
+        let lit = at(&dim, blue, 1., 1.);
+        assert!(strength < 0.6, "{strength}");
+        assert_eq!(lit[2], strength);
+        assert!((lit[0] - 0.1 * strength).abs() < 1e-6, "{lit:?}");
+    }
+
+    #[test]
+    fn a_key_light_that_takes_the_accent_commits_damage() {
+        use niri_config::ResolvedResponse;
+
+        let glass = ResolvedGlass::default();
+        let at = |presence| {
+            let r = ResolvedResponse {
+                key_light_accent: 1.,
+                ..Default::default()
+            };
+            let frame = accent_frame(Some([1., 0.133, 0.]), presence);
+            GlassSignalFingerprint::quantize(&glass_signal_inputs(&frame, &glass, &r))
+        };
+        assert_ne!(at(0.), at(1.));
+        assert_eq!(at(0.5), at(0.5));
     }
 
     #[test]

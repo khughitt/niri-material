@@ -308,6 +308,11 @@ const ATTENTION_RESPONSES: &[&str] = &[
     "accent",
 ];
 
+/// The responses that turn the key light toward the signal accent's hue: the
+/// glint and the edge highlight take its colour
+/// (docs/materials/glass-optics.md#key-light).
+const KEY_LIGHT_RESPONSES: &[&str] = &["key-light-accent", "accent"];
+
 /// The impulse responses: a flash boosts fringing, distortion, and the tap
 /// count; a ripple raises jelly activity (the ripple normal, the ring glow).
 const IMPULSE_RESPONSES: &[&str] = &["ping", "done", "error"];
@@ -541,9 +546,9 @@ pub static STAGES: &[Stage] = &[
         Scope::Material,
         &["key-light-color", "key-light-azimuth"],
         &["key-light-color", "key-light-azimuth", "ior"],
-        &[],
+        KEY_LIGHT_RESPONSES,
         None,
-        false,
+        true,
     ),
     stage(
         "reflection",
@@ -578,9 +583,9 @@ pub static STAGES: &[Stage] = &[
             "bevel",
             "bevel-profile",
         ],
-        &[],
+        KEY_LIGHT_RESPONSES,
         optic("edge-highlight", "specular"),
-        false,
+        true,
     ),
     stage(
         "iridescence",
@@ -894,6 +899,7 @@ mod tests {
             ring_rest: _,
             ring_accent: _,
             accent_tint: _,
+            key_light_accent: _,
             ring_beam_speed: _,
             ring_beam_noise: _,
             ring_beam_noise_hz: _,
@@ -926,6 +932,7 @@ mod tests {
             ("ring-rest", "ring-rest 0.5"),
             ("ring-accent", "ring-accent 1"),
             ("accent-tint", "accent-tint 0.5"),
+            ("key-light-accent", "key-light-accent 0.5"),
             ("ring-beam-speed", "ring-beam-speed 600"),
             ("ring-beam-noise", "ring-beam-noise 0.2"),
             ("ring-beam-noise-hz", "ring-beam-noise-hz 2"),
@@ -973,11 +980,12 @@ mod tests {
             ]
         );
         assert_eq!(light.reads, ["key-light-color", "key-light-azimuth"]);
-        // The glint and the edge highlight keep the key light and no longer
-        // answer a signal.
+        // The glint and the edge highlight keep the key light's direction; a
+        // signal reaches them only through the accent the key light may take.
         for id in ["glint", "edge-highlight"] {
             let stage = STAGES.iter().find(|s| s.id == id).unwrap();
-            assert!(stage.responses.is_empty(), "{id}: {:?}", stage.responses);
+            assert_eq!(stage.responses, ["key-light-accent", "accent"], "{id}");
+            assert!(stage.animated, "{id}");
         }
     }
 
