@@ -68,7 +68,7 @@ PILOT_CASES=(
 case_prereq() {
     case $1 in
         focus-none-toggle) echo toggle-control ;;
-        idle-resume|reduced-flash|slowdown) echo demand-pulse ;;
+        idle-resume|slowdown) echo demand-pulse ;;
         ten-breathe) echo demand-breathe ;;
         ten-flash) echo demand-flash ;;
         *) echo "" ;;
@@ -486,7 +486,10 @@ dispatch_case() {
         hidden-tab)           steady_zero  hidden-tab           "$OUT/base.kdl"           setup_hidden_tab ;;
         offscreen-column)     steady_zero  offscreen-column     "$OUT/base.kdl"           setup_offscreen_column ;;
         motion-off)           impulse_none_case motion-off      "$OUT/motion-off.kdl"     setup_motion_off ;;
-        reduced-flash)        steady_about reduced-flash        "$OUT/reduced.kdl"        "setup_demand flash"   "$PULSE_N"; assert_about "reduced-flash vs pulse" "$STEADY_N" "$PULSE_N" 0.15 ;;
+        # Reduced motion rests the default response's attention light, so no
+        # motion is left to redraw: derived from the code, not yet measured
+        # (material-ca017e).
+        reduced-flash)        steady_zero  reduced-flash        "$OUT/reduced.kdl"        "setup_demand flash" ;;
         attention-none)       steady_zero  attention-none       "$OUT/attention-none.kdl" "setup_demand pulse" ;;
         impulse-none)         impulse_none_case impulse-none    "$OUT/impulse-none.kdl"   setup_quiet_ring ;;
         done-pulse)           done_pulse_case done-pulse        "$OUT/base.kdl" ;;

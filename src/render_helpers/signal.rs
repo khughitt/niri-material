@@ -80,10 +80,14 @@ pub fn effective(
     // Under rim-orbit a sustained motion only moves or blinks the attention
     // light: it travels on the cosine motions and blinks in place on a flash.
     // A light with no brightness has nothing to animate, and neither has a
-    // swing with no rate or no reach.
+    // swing with no rate or no reach. Only the full policy lets it travel:
+    // reduced has already turned every flash into a cosine motion, so there
+    // the light rests.
     let (motion, sway_rate) = if response.attention == AttentionResponse::RimOrbit {
         let lit = response.attention_intensity > 0. && folded.level != SignalLevel::Quiet;
-        let swings = response.attention_rate > 0. && response.attention_travel > 0.;
+        let swings = policy == SignalMotionPolicy::Full
+            && response.attention_rate > 0.
+            && response.attention_travel > 0.;
         match motion {
             _ if !lit => (SignalMotion::Static, None),
             SignalMotion::Breathe | SignalMotion::Pulse if swings => {
@@ -584,7 +588,11 @@ mod tests {
 
     #[test]
     fn reduced_maps_flash_to_pulse_and_pulse_to_breathe() {
-        let r = ResolvedResponse::default();
+        // On the ring's pulse; under rim-orbit the light rests instead.
+        let r = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            ..ResolvedResponse::default()
+        };
         assert_eq!(
             effective(&folded(M::Flash, vec![]), P::Reduced, &r, true).motion,
             M::Pulse
@@ -1214,6 +1222,25 @@ mod tests {
         let r = ResolvedResponse::default();
         let idle = effective(&folded(M::Pulse, vec![]), P::Full, &r, false);
         assert_eq!((idle.motion, idle.sway_rate), (M::Static, None));
+    }
+
+    #[test]
+    fn the_light_rests_under_reduced_motion() {
+        // The policy that drops the focus beam holds this light still too: a
+        // flash must not turn from a blink in place into a swing.
+        let r = ResolvedResponse::default();
+        for motion in [M::Breathe, M::Pulse, M::Flash] {
+            let e = effective(&folded(motion, vec![]), P::Reduced, &r, true);
+            assert_eq!((e.motion, e.sway_rate), (M::Static, None), "{motion:?}");
+            assert_eq!(tick_deadline(&e, true, ms(100)), None, "{motion:?}");
+        }
+        // The ring's pulse keeps the policy's slower motion.
+        let ring = ResolvedResponse {
+            attention: niri_config::AttentionResponse::RingPulse,
+            ..ResolvedResponse::default()
+        };
+        let e = effective(&folded(M::Flash, vec![]), P::Reduced, &ring, true);
+        assert_eq!((e.motion, e.sway_rate), (M::Pulse, None));
     }
 
     #[test]

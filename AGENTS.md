@@ -54,10 +54,12 @@ Code follows `tools/code-organization.md`.
   Pre-commit routes `tooling_full_paths` to `hook-pre-commit-full`, other code to
   `hook-pre-commit` (material docs/wiki included), and `docs_paths` to `hook-pre-commit-docs`.
 - `.tt.toml` (`automatic_broad = false`) skips routine local runs of the 8 broad targets
-  (`check-code`, `check-code-full`, `ci-test`, `ci-test-release`, `ci-tooling-test`,
+  (`check-code-fast`, `check-code-full`, `ci-test`, `ci-test-release`, `ci-tooling-test`,
   `test`, `test-fast`, `test-push-fast`), including inside `check`, `check-full`, `gate`,
   and `hook-*` (`hook-*` rows in `tools/tt` time mandatory staging/hygiene while broad
-  child runs/skips record on `check-code*`, `test-push-fast`, and `test`).
+  child runs/skips record on `check-code-*`, `test-push-fast`, and `test`).
+  `check-code` (nightly rustfmt only, ~2 s) is not broad: it runs by default in every
+  non-docs route, ahead of `check-code-fast`/`check-code-full` (clippy + tooling tests).
 - GitHub Actions `ci.yml` runs the full suite (including doctests, `ci-test`,
   `ci-test-release`, and Ubuntu `ci-tooling-test` with `OPTIONAL_SKIPS` in
   `scripts/testing/tooling_tests.py`) on every `origin` push under `TT_FORCE=1`. Deliberate local

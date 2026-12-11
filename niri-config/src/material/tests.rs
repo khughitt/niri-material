@@ -2197,7 +2197,7 @@ fn attention_light_keys_default_bound_and_inherit() {
             d.attention_softness,
             d.attention_width
         ),
-        (1., 0.25, 1., 48., 0.)
+        (1., 0.25, 1., 24., 3.)
     );
 
     let parsed = parse_files(&[(
