@@ -121,8 +121,10 @@ light 45 degrees up.
 White from the top left is neutral. At those values the vector is `(-1, -1)`
 and the colour `(1, 1, 1)`, the constants the shader used before the
 parameters existed, so neutral glass renders bit for bit as before
-(`a_written_neutral_key_light_renders_as_an_omitted_one` in
-`src/tests/key_light.rs`). `attention "rim-orbit"` sways the direction up to
+(`the_key_light_direction_points_at_its_azimuth` and
+`the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two
+values; `a_written_neutral_key_light_renders_as_an_omitted_one` in
+`src/tests/key_light.rs` renders a written neutral against an omitted one). `attention "rim-orbit"` sways the direction up to
 45 degrees either side of the configured azimuth. The 0.15 floor of the
 glint is the same light, so the flat face's faint reflection takes the
 colour too, and the shell match follows it

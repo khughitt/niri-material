@@ -519,10 +519,7 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_ring_color", self.signal.ring_color),
             Uniform::new("mat_sig_ring_accent", self.signal.ring_accent),
             Uniform::new("mat_light_ior", g.light_ior as f32),
-            Uniform::new(
-                "mat_key_light_color",
-                crate::render_helpers::signal::color_linear(g.key_light_color),
-            ),
+            Uniform::new("mat_key_light_color", frame::key_light_rgb(g)),
             Uniform::new(
                 "mat_key_light_dir",
                 frame::key_light_direction(g.key_light_azimuth),

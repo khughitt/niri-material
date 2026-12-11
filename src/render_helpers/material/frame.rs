@@ -277,6 +277,13 @@ pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
     [x / scale, y / scale]
 }
 
+/// The key light's colour as the shader multiplies it into the glint and the
+/// edge highlight: linear RGB, alpha ignored. The neutral white is exactly 1
+/// in every channel, the factor the shader had before the parameter existed.
+pub fn key_light_rgb(glass: &ResolvedGlass) -> [f32; 3] {
+    color_linear(glass.key_light_color)
+}
+
 /// The attention light's linear gain at full level and intensity 1: half of
 /// full white, art-directed like the sweep's.
 pub const ATTENTION_BASE: f32 = 0.5;
@@ -348,7 +355,7 @@ impl SignalUniforms {
         // The attention light: the key light's colour, or the accent's as far
         // as it is present, at a gain the level, the intensity and a flash set.
         let attention_light = if response.attention == niri_config::AttentionResponse::RimOrbit {
-            let key = color_linear(glass.key_light_color);
+            let key = key_light_rgb(glass);
             let accent = frame.accent.unwrap_or(key);
             let gain =
                 ATTENTION_BASE * response.attention_intensity as f32 * frame.level * frame.blink;
@@ -1447,6 +1454,22 @@ mod tests {
             u.impulse_rgb[0],
             [1., 1., 1.],
             "no accent falls back to white"
+        );
+    }
+
+    #[test]
+    fn the_neutral_key_light_uploads_exact_white() {
+        // The colour multiplies the glint and the highlight, so anything but
+        // exactly 1 would shift neutral glass from the build before.
+        assert_eq!(key_light_rgb(&ResolvedGlass::default()), [1.; 3]);
+        let amber = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0x9a, 0x3c, 0x40),
+            ..ResolvedGlass::default()
+        };
+        let [r, g, b] = key_light_rgb(&amber);
+        assert!(
+            r == 1. && g < 0.4 && b < 0.1,
+            "linear amber, alpha ignored: {r} {g} {b}"
         );
     }
 
