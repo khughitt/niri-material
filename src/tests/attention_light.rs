@@ -234,14 +234,19 @@ fn the_light_rests_where_the_key_light_strikes_the_rim() {
 
 #[test]
 fn the_light_follows_a_rounded_corner() {
-    // A square window with round corners, lit 12 degrees to either side of
-    // each diagonal. The two lights mirror each other across that diagonal,
-    // the later azimuth clockwise of the earlier, and both sit just inside
-    // the corner's arc, where the glow's centroid falls: a walk that misplaced
-    // or reversed an arc would break one of these.
+    // A square window with round corners, each its own radius, lit 12
+    // degrees to either side of each diagonal. The two lights mirror each
+    // other across that diagonal, the later azimuth clockwise of the
+    // earlier, and both sit just inside that corner's own arc, where the
+    // glow's centroid falls: a walk that misplaced or reversed an arc, or
+    // read another corner's radius, would break one of these.
     const SIDE: u16 = 360;
-    const RADIUS: f64 = 110.;
-    let rules = format!("geometry-corner-radius {RADIUS}\n            clip-to-geometry true");
+    // Top-left, top-right, bottom-right, bottom-left: each large enough
+    // that a light 12 degrees off the diagonal still lands on its arc.
+    const RADII: [f64; 4] = [120., 90., 100., 110.];
+    let [tl, tr, br, bl] = RADII;
+    let rules =
+        format!("geometry-corner-radius {tl} {tr} {br} {bl}\n            clip-to-geometry true");
     let light = |azimuth: u16| {
         let glass = format!("key-light-azimuth {azimuth}");
         let mut f = fixture(config_with(&glass, "", &rules));
@@ -262,12 +267,13 @@ fn the_light_follows_a_rounded_corner() {
         let slab = slab(&mut f);
         (centroid(&added(&lit, &dark)).0, slab)
     };
-    // The corner each diagonal points at, as signs from the window's centre.
-    for (diagonal, [sx, sy]) in [
-        (315, [-1., -1.]),
-        (45, [1., -1.]),
-        (135, [1., 1.]),
-        (225, [-1., 1.]),
+    // The corner each diagonal points at, as signs from the window's centre,
+    // and its radius.
+    for (diagonal, [sx, sy], radius) in [
+        (315, [-1., -1.], tl),
+        (45, [1., -1.], tr),
+        (135, [1., 1.], br),
+        (225, [-1., 1.], bl),
     ] {
         let (a, slab) = light(diagonal - 12);
         let (b, _) = light(diagonal + 12);
@@ -289,12 +295,12 @@ fn the_light_follows_a_rounded_corner() {
             (a[0] - b[0]).hypot(a[1] - b[1]) > 60. && a[0] * b[1] - a[1] * b[0] > 0.,
             "diagonal {diagonal}: {b:?} is not clockwise of {a:?}"
         );
-        let arc = [sx * (half - RADIUS), sy * (half - RADIUS)];
+        let arc = [sx * (half - radius), sy * (half - radius)];
         for p in [a, b] {
             let r = (p[0] - arc[0]).hypot(p[1] - arc[1]);
             assert!(
-                r < RADIUS
-                    && r > RADIUS - 24.
+                r < radius
+                    && r > radius - 24.
                     && sx * (p[0] - arc[0]) > 0.
                     && sy * (p[1] - arc[1]) > 0.,
                 "diagonal {diagonal}: {p:?} is {r:.1} px from the arc's centre {arc:?}"
@@ -608,6 +614,195 @@ fn the_light_travels_under_a_breathing_signal_and_rests_otherwise() {
         let still = spread(&centres(response, motion));
         assert!(still < 0.5, "{response:?} {motion:?}: moved {still:.2} px");
     }
+}
+
+/// Instants after a change to the light's swing, in ms: the
+/// `material-signal` ease is 400 ms.
+const EASE_SAMPLES: [u64; 8] = [0, 50, 100, 150, 200, 300, 400, 500];
+
+/// A window breathing under the default response, with its render under
+/// `attention "none"` and an instant at which its light is near the end of
+/// its swing, after every ease has settled. The reload there and back keeps
+/// the seed.
+fn breathing_far_from_rest() -> (Fixture, Vec<u8>, Duration) {
+    let mut f = scene("", "", Some(SignalMotion::Breathe), None);
+    reload_quietly(&mut f, r#"attention "none""#);
+    let dark = render_at(&mut f, REST);
+    reload_quietly(&mut f, "");
+    let _ = render_at(&mut f, REST);
+    let rest = rest_point();
+    let far = (0..8)
+        .map(|k| REST + SWING + SWING * k / 8)
+        .map(|t| {
+            let ([x, y], _) = centroid(&added(&render_at(&mut f, t), &dark));
+            (t, (x - rest[0]).hypot(y - rest[1]))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0;
+    (f, dark, far)
+}
+
+/// `reload` for the ease tests: the new config without the refresh. The
+/// refresh redraws the output, and a redraw freezes the clock at the output's
+/// next presentation time on the host's monotonic clock, so an ease it
+/// started would run far past these frozen instants. The next `render_at`
+/// picks the change up at its own time.
+fn reload_quietly(f: &mut Fixture, response: &str) {
+    f.niri_state().reload_config(Ok(config("", response)));
+}
+
+/// Where the default light rests.
+fn rest_point() -> [f64; 2] {
+    centroid(&light_of("", "", None).0).0
+}
+
+/// The light's centre at `EASE_SAMPLES` (up to `count` of them) after `at`,
+/// in order: a change takes effect at the first frame after it, and the
+/// ease runs from that frame's time.
+fn centres_after(f: &mut Fixture, dark: &[u8], at: Duration, count: usize) -> Vec<[f64; 2]> {
+    eased_frames(f, dark, at, count)
+        .into_iter()
+        .map(|(centre, _)| centre)
+        .collect()
+}
+
+/// `centres_after`, each sample with whether the animation loop still runs
+/// after that frame.
+fn eased_frames(f: &mut Fixture, dark: &[u8], at: Duration, count: usize) -> Vec<([f64; 2], bool)> {
+    EASE_SAMPLES[..count]
+        .iter()
+        .map(|ms| {
+            let lit = render_at(f, at + Duration::from_millis(*ms));
+            let ongoing = f.niri().layout.are_animations_ongoing(None);
+            (centroid(&added(&lit, dark)).0, ongoing)
+        })
+        .collect()
+}
+
+#[test]
+fn the_light_eases_to_rest_when_its_swing_stops() {
+    // Each way a travelling light comes to rest while still lit: the signal's
+    // motion, a reload that takes away its rate, and the level dropping to
+    // `Quiet` (the light fades as it goes, so only the start of that ease is
+    // bright enough to place). Idle input is the same change, but its gate
+    // reads the real clock.
+    type Stop = fn(&mut Fixture, Duration);
+    let stops: [(&str, Stop, usize); 3] = [
+        (
+            "motion",
+            |f, _| signal(f, SignalLevel::Demand, SignalMotion::Static, None),
+            EASE_SAMPLES.len(),
+        ),
+        (
+            "rate",
+            |f, _| reload_quietly(f, "attention-rate 0"),
+            EASE_SAMPLES.len(),
+        ),
+        (
+            "quiet",
+            |f, _| signal(f, SignalLevel::Quiet, SignalMotion::Breathe, None),
+            3,
+        ),
+    ];
+    let rest = rest_point();
+    let dist = |[x, y]: [f64; 2]| (x - rest[0]).hypot(y - rest[1]);
+    for (name, stop, count) in stops {
+        let (mut f, dark, far) = breathing_far_from_rest();
+        // One swing later the light is at the same point of its swing.
+        let at = far + SWING;
+        let before = centroid(&added(&render_at(&mut f, at), &dark)).0;
+        assert!(dist(before) > 40., "{name}: {before:?} is too near rest");
+        assert!(
+            !f.niri().layout.are_animations_ongoing(None),
+            "{name}: a settled swing holds no animation"
+        );
+        stop(&mut f, at);
+        let frames = eased_frames(&mut f, &dark, at, count);
+        let path: Vec<[f64; 2]> = frames.iter().map(|(centre, _)| *centre).collect();
+        let d: Vec<f64> = path.iter().copied().map(dist).collect();
+        let jump = (path[0][0] - before[0]).hypot(path[0][1] - before[1]);
+        assert!(
+            jump < 1.,
+            "{name}: jumped {jump:.1} px at the change: {d:.1?}"
+        );
+        let moving = EASE_SAMPLES[..count].iter().filter(|ms| **ms < 400).count();
+        // Under `motion` and `rate` the level holds, so nothing but the ease
+        // keeps the loop running; under `quiet` the level crossfades too.
+        assert!(
+            frames[..moving].iter().all(|(_, ongoing)| *ongoing),
+            "{name}: the ease runs on the animation loop"
+        );
+        for i in 1..moving {
+            assert!(
+                d[i] < d[i - 1] - 0.5,
+                "{name}: not nearing rest at {} ms: {d:.1?}",
+                EASE_SAMPLES[i]
+            );
+        }
+        if count == EASE_SAMPLES.len() {
+            assert!(
+                d[moving..].iter().all(|d| *d < 0.5),
+                "{name}: not at rest once the ease ends: {d:.1?}"
+            );
+            assert!(
+                frames[moving..].iter().all(|(_, ongoing)| !*ongoing),
+                "{name}: the clock stops with the ease"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_light_leaves_rest_without_a_jump_when_it_starts_travelling() {
+    let (mut f, dark, far) = breathing_far_from_rest();
+    signal(&mut f, SignalLevel::Demand, SignalMotion::Static, None);
+    let _ = render_at(&mut f, far + SWING);
+    // Settled at rest, then breathing again where the live swing is far out.
+    let at = far + 2 * SWING;
+    let rested = centroid(&added(&render_at(&mut f, at - SWING / 2), &dark)).0;
+    signal(&mut f, SignalLevel::Demand, SignalMotion::Breathe, None);
+    let path = centres_after(&mut f, &dark, at, EASE_SAMPLES.len());
+    let step = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let out = step(path[EASE_SAMPLES.len() - 1], rested);
+    assert!(out > 40., "back on its swing, {out:.1} px from rest");
+    assert!(
+        step(path[0], rested) < 0.5,
+        "the first frame leaves rest: {path:.1?}"
+    );
+    for i in 1..path.len() {
+        let moved = step(path[i], path[i - 1]);
+        assert!(
+            moved < 0.5 * out,
+            "{moved:.1} px in one step at {} ms: {path:.1?}",
+            EASE_SAMPLES[i]
+        );
+    }
+}
+
+#[test]
+fn an_interrupted_ease_turns_back_from_where_the_light_is() {
+    // Input returning halfway home: the light turns from where the first
+    // ease has brought it, not from either end.
+    let (mut f, dark, far) = breathing_far_from_rest();
+    let at = far + SWING;
+    let start = centroid(&added(&render_at(&mut f, at), &dark)).0;
+    signal(&mut f, SignalLevel::Demand, SignalMotion::Static, None);
+    // The ease starts on the first frame after the change.
+    let _ = render_at(&mut f, at);
+    let half = at + Duration::from_millis(150);
+    let midway = centroid(&added(&render_at(&mut f, half), &dark)).0;
+    signal(&mut f, SignalLevel::Demand, SignalMotion::Breathe, None);
+    let turned = centroid(&added(&render_at(&mut f, half), &dark)).0;
+    let step = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    assert!(
+        step(start, midway) > 10.,
+        "the first ease moved {start:?} to {midway:?}"
+    );
+    assert!(
+        step(turned, midway) < 0.5,
+        "turned back at {turned:?}, the light was at {midway:?}"
+    );
 }
 
 #[test]

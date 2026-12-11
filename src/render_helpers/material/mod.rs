@@ -1151,7 +1151,7 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.,

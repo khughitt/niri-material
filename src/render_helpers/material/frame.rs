@@ -416,7 +416,7 @@ impl SignalUniforms {
             level: frame.level,
             breath: frame.breath,
             attention: [
-                frame.sway * response.attention_travel as f32 / 2.,
+                frame.swing,
                 response.attention_softness as f32,
                 response.attention_width as f32,
             ],
@@ -761,7 +761,7 @@ pub(super) fn accent_frame(
         accent,
         level: 1. / 3.,
         breath: 0.,
-        sway: 0.,
+        swing: 0.,
         blink: 1.,
         impulses: Default::default(),
         presence,
@@ -1219,7 +1219,7 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.,
@@ -1280,7 +1280,7 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.,
@@ -1372,7 +1372,7 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.25,
@@ -1440,7 +1440,7 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.5,
@@ -1606,12 +1606,12 @@ mod tests {
         }
     }
 
-    fn attention_frame(level: f32, sway: f32) -> SignalFrame {
+    fn attention_frame(level: f32, swing: f32) -> SignalFrame {
         SignalFrame {
             accent: None,
             level,
             breath: 0.,
-            sway,
+            swing,
             blink: 1.,
             impulses: Default::default(),
             presence: 0.,
@@ -1726,7 +1726,9 @@ mod tests {
     }
 
     #[test]
-    fn the_attention_light_swings_half_its_travel_each_way() {
+    fn the_attention_light_takes_the_frames_offset_as_it_is() {
+        // The frame's offset already carries the travel and any ease
+        // (`signal::swing_offset`): the uniform must not scale it again.
         let glass = ResolvedGlass::default();
         let r = niri_config::ResolvedResponse {
             attention_travel: 0.3,
@@ -1734,9 +1736,9 @@ mod tests {
             attention_width: 3.,
             ..Default::default()
         };
-        for (sway, offset) in [(-1., -0.15), (0., 0.), (0.5, 0.075), (1., 0.15)] {
-            let u = attention_uniforms(&attention_frame(1., sway), &glass, &r);
-            assert!((u.attention[0] - offset).abs() < 1e-6, "{sway}: {u:?}");
+        for offset in [-0.15, 0., 0.075, 0.5] {
+            let u = attention_uniforms(&attention_frame(1., offset), &glass, &r);
+            assert_eq!(u.attention[0], offset, "{u:?}");
             assert_eq!(u.attention[1..], [64., 3.]);
         }
         assert_eq!(SignalUniforms::quiet(&r).attention, [0., 64., 3.]);

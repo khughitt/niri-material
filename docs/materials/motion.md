@@ -103,8 +103,9 @@ Focus and attention motion are gated two ways:
   its own deadlines under the same test.
 - **Input activity.** After `signal { idle-after-ms }` without input,
   sustained attention motion becomes static and resumes on its absolute
-  clock; the attention light of `attention "rim-orbit"` returns to its rest
-  point ([signals.md](signals.md#attention-light)). The focus beam is finite and is not gated: a programmatic focus
+  clock; the attention light of `attention "rim-orbit"` eases back to its
+  rest point over `animations { material-signal }` and out onto its swing
+  again on the next input ([signals.md](signals.md#attention-light)). The focus beam is finite and is not gated: a programmatic focus
   change while idle costs one run.
 
 [signals.md](signals.md#redraw-and-idle-budget) gives the scheduler and the

@@ -36,10 +36,28 @@ pub struct EffectiveSignal {
     pub accent: Option<Color>,
     pub level: SignalLevel,
     pub motion: SignalMotion,
-    /// Swings of the attention light per period of `motion`, while it travels
+    /// The attention light's swing while it travels
     /// (docs/materials/signals.md#attention-light); `None` when it does not.
-    pub sway_rate: Option<f64>,
+    pub swing: Option<Swing>,
     pub impulses: Vec<EffectiveImpulse>,
+}
+
+/// What moves a travelling attention light, besides the motion's own period.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Swing {
+    /// Swings per period of the motion.
+    pub rate: f64,
+    /// The whole swing as a share of the face's perimeter.
+    pub travel: f64,
+}
+
+/// A running ease of the attention light between two swings
+/// (docs/materials/signals.md#attention-light): the offset it started from
+/// and how far it has come, 0 to 1 along `animations { material-signal }`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwingEase {
+    pub from: f32,
+    pub t: f32,
 }
 
 impl EffectiveSignal {
@@ -83,16 +101,20 @@ pub fn effective(
     // swing with no rate or no reach. Only the full policy lets it travel:
     // reduced has already turned every flash into a cosine motion, so there
     // the light rests.
-    let (motion, sway_rate) = if response.attention == AttentionResponse::RimOrbit {
+    let (motion, swing) = if response.attention == AttentionResponse::RimOrbit {
         let lit = response.attention_intensity > 0. && folded.level != SignalLevel::Quiet;
         let swings = policy == SignalMotionPolicy::Full
             && response.attention_rate > 0.
             && response.attention_travel > 0.;
         match motion {
             _ if !lit => (SignalMotion::Static, None),
-            SignalMotion::Breathe | SignalMotion::Pulse if swings => {
-                (motion, Some(response.attention_rate))
-            }
+            SignalMotion::Breathe | SignalMotion::Pulse if swings => (
+                motion,
+                Some(Swing {
+                    rate: response.attention_rate,
+                    travel: response.attention_travel,
+                }),
+            ),
             SignalMotion::Breathe | SignalMotion::Pulse => (SignalMotion::Static, None),
             m => (m, None),
         }
@@ -115,7 +137,7 @@ pub fn effective(
         accent: folded.accent,
         level: folded.level,
         motion,
-        sway_rate,
+        swing,
         impulses,
     }
 }
@@ -134,9 +156,9 @@ pub struct SignalFrame {
     pub accent: Option<[f32; 3]>,
     pub level: f32,
     pub breath: f32,
-    /// Where the travelling attention light is in its swing, -1 to 1; 0 while
-    /// it rests.
-    pub sway: f32,
+    /// The attention light's offset from its rest point as a share of the
+    /// face's perimeter, eased between swings; 0 while it rests.
+    pub swing: f32,
     /// The attention light's flash gate: the `Flash` square while the motion
     /// is a flash, 1 otherwise.
     pub blink: f32,
@@ -163,6 +185,9 @@ pub struct FrameInputs {
     pub focus: f32,
     /// Beam head, cutoff and decay for this frame; `BeamFrame::REST` at rest.
     pub beam: BeamFrame,
+    /// The attention light's running ease between swings; `None` once it has
+    /// settled on the live swing.
+    pub swing_ease: Option<SwingEase>,
 }
 
 impl FrameInputs {
@@ -174,6 +199,7 @@ impl FrameInputs {
             tint_chroma: None,
             focus: 0.,
             beam: BeamFrame::REST,
+            swing_ease: None,
         }
     }
 }
@@ -375,6 +401,22 @@ pub fn sway(motion: SignalMotion, rate: f64, now: Duration, seed: f32) -> f32 {
     phase_on(period, sway_hz(period), now, seed).sin()
 }
 
+/// The attention light's live offset from its rest point under `motion` and
+/// `swing`, as a share of the face's perimeter: the sway times half the
+/// travel. 0 when it does not travel.
+pub fn swing_offset(motion: SignalMotion, swing: Option<Swing>, now: Duration, seed: f32) -> f32 {
+    swing.map_or(0., |swing| {
+        sway(motion, swing.rate, now, seed) * (swing.travel / 2.) as f32
+    })
+}
+
+/// The offset the light is drawn at: the live one, or while an ease runs, the
+/// way from where the ease started to the live one.
+pub fn eased_swing_offset(live: f32, ease: Option<SwingEase>) -> f32 {
+    // Exact at both ends: the start, and the live offset it hands over to.
+    ease.map_or(live, |ease| ease.from * (1. - ease.t) + live * ease.t)
+}
+
 /// Next absolute-clock instant at which `sway` changes.
 pub fn next_sway_boundary(motion: SignalMotion, rate: f64, now: Duration) -> Option<Duration> {
     let period = sway_period(motion, rate)?;
@@ -407,8 +449,8 @@ pub fn tick_deadline(eff: &EffectiveSignal, in_view: bool, now: Duration) -> Opt
     }
     // A travelling light redraws on its own finer steps; nothing reads the
     // breath while it does.
-    match eff.sway_rate {
-        Some(rate) => next_sway_boundary(eff.motion, rate, now),
+    match eff.swing {
+        Some(swing) => next_sway_boundary(eff.motion, swing.rate, now),
         None => next_boundary(eff.motion, now),
     }
 }
@@ -432,9 +474,10 @@ pub fn solve(e: &EffectiveSignal, now: Duration, seed: f32, inputs: FrameInputs)
         accent: inputs.accent,
         level: inputs.level,
         breath,
-        sway: e
-            .sway_rate
-            .map_or(0., |rate| sway(e.motion, rate, now, seed)),
+        swing: eased_swing_offset(
+            swing_offset(e.motion, e.swing, now, seed),
+            inputs.swing_ease,
+        ),
         blink: if e.motion == SignalMotion::Flash {
             breath
         } else {
@@ -454,7 +497,7 @@ pub struct SignalFingerprint {
     level_q: i32,
     accent_q: [i32; 3],
     breath_q: i32,
-    sway_q: i32,
+    swing_q: i32,
     impulses_q: [(u8, i32, i32, [i32; 3]); 4],
     presence_q: i32,
     focus_q: i32,
@@ -470,7 +513,7 @@ impl Default for SignalFingerprint {
             level_q: 0,
             accent_q: [-1; 3],
             breath_q: 0,
-            sway_q: 0,
+            swing_q: 0,
             impulses_q: [(0, 0, 0, [-1; 3]); 4],
             presence_q: 0,
             focus_q: 0,
@@ -503,7 +546,7 @@ impl SignalFingerprint {
             level_q: q256(f.level),
             accent_q: color(f.accent),
             breath_q: (f.breath * 32.).round() as i32,
-            sway_q: (f.sway * 4096.).round() as i32,
+            swing_q: (f.swing * 8192.).round() as i32,
             impulses_q,
             presence_q: q256(f.presence),
             focus_q: q256(f.focus),
@@ -735,14 +778,14 @@ mod tests {
             accent: None,
             level: L::Demand,
             motion: M::Pulse,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         assert!(tick_deadline(&sustained, true, ms(100)).is_some());
         assert!(tick_deadline(&sustained, false, ms(100)).is_none());
         let quiet = EffectiveSignal {
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             ..sustained
         };
         assert!(tick_deadline(&quiet, true, ms(100)).is_none());
@@ -768,7 +811,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         let f = solve(&e, ms(5000), 0.1, FrameInputs::quiet());
@@ -800,7 +843,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![EffectiveImpulse {
                 selector: 1,
                 accent: None,
@@ -832,7 +875,7 @@ mod tests {
             accent: None,
             level: L::Demand,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: (1..=5)
                 .map(|selector| EffectiveImpulse {
                     selector,
@@ -865,7 +908,7 @@ mod tests {
             accent: Some([1. / 512., 1. / 256., 0.]),
             level: 1. / 512.,
             breath: 1. / 64.,
-            sway: 0.,
+            swing: 0.,
             blink: 1.,
             impulses: [
                 ImpulseFrame {
@@ -893,7 +936,7 @@ mod tests {
                 level_q: 1,
                 accent_q: [1, 1, 0],
                 breath_q: 1,
-                sway_q: 0,
+                swing_q: 0,
                 impulses_q: [
                     (3, 1, 2, [1, 0, 256]),
                     (0, 0, 0, [-1; 3]),
@@ -956,7 +999,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         let quiet = solve(&e, ms(5000), 0.1, FrameInputs::quiet());
@@ -1017,13 +1060,13 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         assert_eq!(tick_deadline(&quiet, true, ms(123)), None);
         let breathing = EffectiveSignal {
             motion: M::Breathe,
-            sway_rate: None,
+            swing: None,
             ..quiet
         };
         assert!(tick_deadline(&breathing, true, ms(123)).is_some());
@@ -1036,7 +1079,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         let inputs = FrameInputs {
@@ -1065,7 +1108,7 @@ mod tests {
             accent: None,
             level: L::Quiet,
             motion: M::Static,
-            sway_rate: None,
+            swing: None,
             impulses: vec![],
         };
         let mut f = solve(&quiet, ms(1000), 0.3, FrameInputs::quiet());
@@ -1207,7 +1250,7 @@ mod tests {
                 ..ResolvedResponse::default()
             };
             let e = effective(&folded(motion, vec![]), P::Full, &r, true);
-            (e.motion, e.sway_rate)
+            (e.motion, e.swing.map(|s| s.rate))
         };
         assert_eq!(rate(A::RimOrbit, 1., M::Breathe), (M::Breathe, Some(1.)));
         assert_eq!(rate(A::RimOrbit, 2.5, M::Pulse), (M::Pulse, Some(2.5)));
@@ -1221,7 +1264,7 @@ mod tests {
         // Idle input stops the travel with the motion.
         let r = ResolvedResponse::default();
         let idle = effective(&folded(M::Pulse, vec![]), P::Full, &r, false);
-        assert_eq!((idle.motion, idle.sway_rate), (M::Static, None));
+        assert_eq!((idle.motion, idle.swing.map(|s| s.rate)), (M::Static, None));
     }
 
     #[test]
@@ -1231,7 +1274,11 @@ mod tests {
         let r = ResolvedResponse::default();
         for motion in [M::Breathe, M::Pulse, M::Flash] {
             let e = effective(&folded(motion, vec![]), P::Reduced, &r, true);
-            assert_eq!((e.motion, e.sway_rate), (M::Static, None), "{motion:?}");
+            assert_eq!(
+                (e.motion, e.swing.map(|s| s.rate)),
+                (M::Static, None),
+                "{motion:?}"
+            );
             assert_eq!(tick_deadline(&e, true, ms(100)), None, "{motion:?}");
         }
         // The ring's pulse keeps the policy's slower motion.
@@ -1240,7 +1287,7 @@ mod tests {
             ..ResolvedResponse::default()
         };
         let e = effective(&folded(M::Flash, vec![]), P::Reduced, &ring, true);
-        assert_eq!((e.motion, e.sway_rate), (M::Pulse, None));
+        assert_eq!((e.motion, e.swing.map(|s| s.rate)), (M::Pulse, None));
     }
 
     #[test]
@@ -1252,7 +1299,7 @@ mod tests {
             let mut f = folded(motion, vec![]);
             f.level = level;
             let e = effective(&f, P::Full, &r, true);
-            (e.motion, e.sway_rate)
+            (e.motion, e.swing.map(|s| s.rate))
         };
         assert_eq!(run(d(), L::Active, M::Breathe), (M::Breathe, Some(1.)));
         let no_travel = ResolvedResponse {
@@ -1289,7 +1336,10 @@ mod tests {
             accent: None,
             level: L::Demand,
             motion: M::Breathe,
-            sway_rate: Some(2.),
+            swing: Some(Swing {
+                rate: 2.,
+                travel: 0.5,
+            }),
             impulses: vec![],
         };
         assert_eq!(
@@ -1298,7 +1348,7 @@ mod tests {
         );
         assert_eq!(tick_deadline(&travelling, false, ms(100)), None);
         let breathing = EffectiveSignal {
-            sway_rate: None,
+            swing: None,
             ..travelling.clone()
         };
         assert_eq!(
@@ -1307,13 +1357,14 @@ mod tests {
         );
 
         let at = |e: &EffectiveSignal, t| solve(e, ms(t), 0., FrameInputs::quiet());
-        assert!((at(&travelling, 500).sway - 1.).abs() < 1e-5);
-        assert_eq!(at(&breathing, 500).sway, 0.);
+        // The peak of the swing: half the travel, a quarter of the perimeter.
+        assert!((at(&travelling, 500).swing - 0.25).abs() < 1e-5);
+        assert_eq!(at(&breathing, 500).swing, 0.);
         // Only a flash gates the light: 120 ms is on its lit half, 400 ms its dark one.
         assert_eq!(at(&travelling, 400).blink, 1.);
         let flashing = EffectiveSignal {
             motion: M::Flash,
-            sway_rate: None,
+            swing: None,
             ..travelling.clone()
         };
         assert_eq!(
@@ -1324,5 +1375,45 @@ mod tests {
         let a = SignalFingerprint::quantize(&at(&travelling, 100));
         let b = SignalFingerprint::quantize(&at(&travelling, 125));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn the_light_swings_half_its_travel_each_way() {
+        let swing = Some(Swing {
+            rate: 1.,
+            travel: 0.3,
+        });
+        // Breathe at rate 1 peaks a quarter period in and troughs three quarters in.
+        let at = |t| swing_offset(M::Breathe, swing, ms(t), 0.);
+        assert!((at(1000) - 0.15).abs() < 1e-6, "{}", at(1000));
+        assert!((at(3000) + 0.15).abs() < 1e-6, "{}", at(3000));
+        assert_eq!(at(0), 0.);
+        assert_eq!(swing_offset(M::Breathe, None, ms(1000), 0.), 0.);
+        assert_eq!(swing_offset(M::Static, swing, ms(1000), 0.), 0.);
+    }
+
+    #[test]
+    fn an_ease_runs_from_where_it_started_to_the_live_offset() {
+        assert_eq!(eased_swing_offset(0.1, None), 0.1);
+        let ease = |t| Some(SwingEase { from: 0.2, t });
+        assert_eq!(eased_swing_offset(0., ease(0.)), 0.2);
+        assert!((eased_swing_offset(0., ease(0.25)) - 0.15).abs() < 1e-6);
+        assert_eq!(eased_swing_offset(0., ease(1.)), 0.);
+        // Toward a live swing it ends on that swing, wherever it has got to.
+        assert!((eased_swing_offset(-0.1, ease(0.5)) - 0.05).abs() < 1e-6);
+        assert_eq!(eased_swing_offset(-0.1, ease(1.)), -0.1);
+        // The solve draws the eased offset.
+        let e = EffectiveSignal {
+            accent: None,
+            level: L::Demand,
+            motion: M::Static,
+            swing: None,
+            impulses: vec![],
+        };
+        let inputs = FrameInputs {
+            swing_ease: ease(0.5),
+            ..FrameInputs::quiet()
+        };
+        assert!((solve(&e, ms(0), 0., inputs).swing - 0.1).abs() < 1e-6);
     }
 }
