@@ -36,8 +36,8 @@ declare -A LOOK=(
 # Colours by row, azimuths by column. The first of each is neutral.
 COLOR_NAMES=("white (today)" "warm sun" "lantern amber")
 COLORS=("#ffffff" "#ffd9a0" "#ff9a3c")
-AZIMUTH_NAMES=("315: top left (today)" "270: from the left" "90: from the right" "180: from below")
-AZIMUTHS=(315 270 90 180)
+AZIMUTH_NAMES=("315: top left (today)" "135: bottom right" "270: from the left" "90: from the right" "180: from below")
+AZIMUTHS=(315 135 270 90 180)
 CROP=110; MARGIN=24; ZOOM=2
 BG='#1b1b1f'; FG='#e6e6e6'
 
@@ -70,9 +70,9 @@ label() {   # $1 width, $2 height, $3 point size, $4 text, $5 file
 }
 
 if [ "${SHEET_PILOT:-0}" = 1 ]; then
-    LOOKS=(focused); ROWS_USED=(0 2); COLS_USED=(0 2)
+    LOOKS=(focused); ROWS_USED=(0 2); COLS_USED=(0 3)
 else
-    LOOKS=(focused unfocused); ROWS_USED=(0 1 2); COLS_USED=(0 1 2 3)
+    LOOKS=(focused unfocused); ROWS_USED=(0 1 2); COLS_USED=(0 1 2 3 4)
 fi
 CELL_W=$((2 * ZOOM * CROP + 6)); CELL_H=$((ZOOM * CROP)); HEAD_W=210
 header=("$OUT/corner.png")
@@ -113,7 +113,7 @@ for look in "${LOOKS[@]}"; do
 done
 SHEET_W=$((HEAD_W + ${#COLS_USED[@]} * CELL_W))
 label "$SHEET_W" 56 20 "Key light ($CAPTURE_TASK): does a coloured light from another side give a look worth keeping?" "$OUT/title.png"
-label "$SHEET_W" 84 14 "Each cell shows the window's top-left corner (left half) and bottom-right corner (right half), enlarged 2x without smoothing. Look at which side carries the bevel's bright line and highlight, and at its colour. A1 and D1 are today's light, the control: white, from the top left. Rows are the light's colour on each glass, columns the side it comes from in degrees clockwise from up. Glass pinned from Prism's terminal materials on 2026-12-11, without grain, blur or ring." "$OUT/legend.png"
+label "$SHEET_W" 104 14 "Each cell shows the window's top-left corner (left half) and bottom-right corner (right half), enlarged 2x without smoothing. Look at which side carries the bevel's bright line and highlight, and at its colour. A light square to an edge (270, 90, 180) draws a hard line along that whole edge. A diagonal one (315, 135) lights only its corner, and the line is already gone about 10 degrees off square. A1 and D1 are today's light, the control: white, from the top left. Rows are the light's colour on each glass, columns the side it comes from in degrees clockwise from up. Glass pinned from Prism's terminal materials on 2026-12-11, without grain, blur or ring." "$OUT/legend.png"
 magick "$OUT/title.png" "${rows[@]}" "$OUT/legend.png" -background "$BG" -append "$OUT/glass-key-light-sheet.png"
 echo "sheet: $OUT/glass-key-light-sheet.png"
 finish

@@ -275,6 +275,13 @@ pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
     [x / scale, y / scale]
 }
 
+/// The key light's colour as the shader multiplies it into the glint and the
+/// edge highlight: linear RGB, alpha ignored. The neutral white is exactly 1
+/// in every channel, the factor the shader had before the parameter existed.
+pub fn key_light_rgb(glass: &ResolvedGlass) -> [f32; 3] {
+    color_linear(glass.key_light_color)
+}
+
 /// Uniform values for the signal responses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalUniforms {
@@ -1456,6 +1463,22 @@ mod tests {
             u.impulse_rgb[0],
             [1., 1., 1.],
             "no accent falls back to white"
+        );
+    }
+
+    #[test]
+    fn the_neutral_key_light_uploads_exact_white() {
+        // The colour multiplies the glint and the highlight, so anything but
+        // exactly 1 would shift neutral glass from the build before.
+        assert_eq!(key_light_rgb(&ResolvedGlass::default()), [1.; 3]);
+        let amber = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0x9a, 0x3c, 0x40),
+            ..ResolvedGlass::default()
+        };
+        let [r, g, b] = key_light_rgb(&amber);
+        assert!(
+            r == 1. && g < 0.4 && b < 0.1,
+            "linear amber, alpha ignored: {r} {g} {b}"
         );
     }
 
