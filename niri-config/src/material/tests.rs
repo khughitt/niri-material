@@ -378,6 +378,44 @@ fn ring_beam_noise_defaults_off_bounds_and_inherits() {
 }
 
 #[test]
+fn key_light_accent_defaults_off_bounds_and_inherits() {
+    let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
+    assert_eq!(
+        parsed.materials[0]
+            .resolve()
+            .response(None)
+            .key_light_accent,
+        0.,
+        "off unless asked: the key light keeps its configured colour"
+    );
+
+    let parsed = parse_files(&[(
+            "config.kdl",
+            r#"material "tg" { glass {}; response "default" { key-light-accent 0.4; }; response "still" {}; response "bare" { key-light-accent 0; }; }"#,
+        )])
+        .unwrap();
+    let m = parsed.materials[0].resolve();
+    assert_eq!(m.response(None).key_light_accent, 0.4);
+    assert_eq!(
+        m.response(Some("still")).key_light_accent,
+        0.4,
+        "inherits from default"
+    );
+    assert_eq!(m.response(Some("bare")).key_light_accent, 0.);
+
+    for line in ["key-light-accent 1.5;", "key-light-accent -0.1;"] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+        )]);
+        assert!(
+            err.contains("value must be between 0 and 1"),
+            "{line}: {err}"
+        );
+    }
+}
+
+#[test]
 fn accent_tint_defaults_off_bounds_and_inherits() {
     let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
     let d = parsed.materials[0].resolve().response(None);

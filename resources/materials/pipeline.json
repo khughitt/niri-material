@@ -420,8 +420,11 @@
         "key-light-azimuth",
         "ior"
       ],
-      "responses": [],
-      "animated": false
+      "responses": [
+        "key-light-accent",
+        "accent"
+      ],
+      "animated": true
     },
     {
       "id": "reflection",
@@ -467,13 +470,16 @@
         "bevel",
         "bevel-profile"
       ],
-      "responses": [],
+      "responses": [
+        "key-light-accent",
+        "accent"
+      ],
       "optic": {
         "name": "edge-highlight",
         "hook": "specular",
         "program": "material"
       },
-      "animated": false
+      "animated": true
     },
     {
       "id": "iridescence",

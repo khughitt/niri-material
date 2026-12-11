@@ -519,7 +519,7 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_ring_color", self.signal.ring_color),
             Uniform::new("mat_sig_ring_accent", self.signal.ring_accent),
             Uniform::new("mat_light_ior", g.light_ior as f32),
-            Uniform::new("mat_key_light_color", frame::key_light_rgb(g)),
+            Uniform::new("mat_key_light_color", self.glass_signal.key_light),
             Uniform::new(
                 "mat_key_light_dir",
                 frame::key_light_direction(g.key_light_azimuth),
@@ -1123,7 +1123,8 @@ mod tests {
     /// fields that drive it. A flash impulse boosts fringing, distortion and
     /// the tap count; a ripple impulse raises jelly activity, which drives the
     /// ripple normal and scales the ring glow; accent presence re-tints,
-    /// and colours a sweep that carries no accent of its own.
+    /// colours the key light where a response asks for it, and colours a
+    /// sweep that carries no accent of its own.
     #[test]
     fn pipeline_signal_driven_stages_are_declared() {
         use niri_config::material::pipeline::STAGES;
@@ -1204,6 +1205,16 @@ mod tests {
         assert_ne!(present.attenuation_color, absent.attenuation_color);
         declared("tint", &["accent", "accent-tint"]);
         declared("reflection", &["accent", "accent-tint"]);
+
+        let taken = ResolvedResponse {
+            key_light_accent: 1.,
+            ..Default::default()
+        };
+        let absent = glass_signal_inputs(&accent_frame(Some([1., 0.133, 0.]), 0.), &glass, &taken);
+        let present = glass_signal_inputs(&accent_frame(Some([1., 0.133, 0.]), 1.), &glass, &taken);
+        assert_ne!(present.key_light, absent.key_light);
+        declared("glint", &["accent", "key-light-accent"]);
+        declared("edge-highlight", &["accent", "key-light-accent"]);
 
         // A sweep with no accent of its own borrows the frame's accent scaled
         // by presence, so its colour follows the accent signal frame to frame.

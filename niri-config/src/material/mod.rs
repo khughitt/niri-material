@@ -304,6 +304,8 @@ pub struct Response {
     #[knuffel(child, unwrap(argument))]
     pub accent_tint: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
+    pub key_light_accent: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
     pub ring_beam_speed: Option<FloatOrInt<0, 5000>>,
     #[knuffel(child, unwrap(argument))]
     pub ring_beam_noise: Option<FloatOrInt<0, 1>>,
@@ -353,6 +355,7 @@ pub fn response_fields() -> &'static [&'static str] {
         "ring-rest",
         "ring-accent",
         "accent-tint",
+        "key-light-accent",
         "ring-beam-speed",
         "ring-beam-noise",
         "ring-beam-noise-hz",
@@ -402,6 +405,9 @@ pub struct ResolvedResponse {
     /// Independent of `accent`, which governs the band
     /// (docs/materials/glass-optics.md#accent-tint).
     pub accent_tint: f64,
+    /// How far the key light takes the signal accent's hue, 0–1; zero is off
+    /// and leaves `key-light-color` alone (docs/materials/glass-optics.md#key-light).
+    pub key_light_accent: f64,
     pub focus: FocusResponse,
     /// Filament base color; alpha is ignored.
     pub ring_color: Color,
@@ -444,6 +450,7 @@ impl Default for ResolvedResponse {
             ring_rest: 1.,
             ring_accent: 1.,
             accent_tint: 0.,
+            key_light_accent: 0.,
             focus: FocusResponse::RingLight,
             ring_color: Color::from_rgba8_unpremul(0xcc, 0xcc, 0xff, 0xff),
             ring_beam_speed: 300.,
@@ -484,6 +491,9 @@ impl ResolvedResponse {
             ring_rest: response.ring_rest.map_or(base.ring_rest, |x| x.0),
             ring_accent: response.ring_accent.map_or(base.ring_accent, |x| x.0),
             accent_tint: response.accent_tint.map_or(base.accent_tint, |x| x.0),
+            key_light_accent: response
+                .key_light_accent
+                .map_or(base.key_light_accent, |x| x.0),
             focus: response.focus.unwrap_or(base.focus),
             ring_color: response.ring_color.unwrap_or(base.ring_color),
             ring_beam_speed: response
