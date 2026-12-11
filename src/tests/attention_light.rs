@@ -242,8 +242,9 @@ fn the_light_follows_a_rounded_corner() {
     // read another corner's radius, would break one of these.
     const SIDE: u16 = 360;
     // Top-left, top-right, bottom-right, bottom-left: each large enough
-    // that a light 12 degrees off the diagonal still lands on its arc.
-    const RADII: [f64; 4] = [120., 90., 100., 110.];
+    // that a light 12 degrees off the diagonal still lands on its arc, and
+    // each at least 25 px from the others, beyond the arc test's slack.
+    const RADII: [f64; 4] = [140., 90., 115., 165.];
     let [tl, tr, br, bl] = RADII;
     let rules =
         format!("geometry-corner-radius {tl} {tr} {br} {bl}\n            clip-to-geometry true");
