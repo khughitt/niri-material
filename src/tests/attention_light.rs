@@ -30,11 +30,17 @@ fn config(glass: &str, response: &str) -> Config {
 
 /// `config` with `rules` added to the window rule.
 fn config_with(glass: &str, response: &str, rules: &str) -> Config {
-    // A tight light unless the case sets its own, so the fall-off fits the window.
+    // A round light, 24 px soft and full across the rim, unless the case
+    // sets its own: these cases pin the light's mechanics, not its defaults.
     let softness = if response.contains("attention-softness") {
         ""
     } else {
         "attention-softness 24"
+    };
+    let width = if response.contains("attention-width") {
+        ""
+    } else {
+        "attention-width 0"
     };
     Config::parse_mem(&format!(
         r##"
@@ -65,6 +71,7 @@ fn config_with(glass: &str, response: &str, rules: &str) -> Config {
                 accent "none"
                 focus "none"
                 {softness}
+                {width}
                 {response}
             }}
         }}
@@ -631,8 +638,8 @@ const SHEET_CASES: &[SheetCase] = &[
         frames: 96,
     },
     SheetCase {
-        name: "soft-3",
-        response: "attention-softness 3",
+        name: "round-3",
+        response: "attention-width 0; attention-softness 3",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,
@@ -664,15 +671,7 @@ const SHEET_CASES: &[SheetCase] = &[
     },
     SheetCase {
         name: "streak-12",
-        response: "attention-width 3; attention-softness 12",
-        motion: SignalMotion::Breathe,
-        accent: AMBER,
-        period_ms: 4000,
-        frames: 96,
-    },
-    SheetCase {
-        name: "streak-24",
-        response: "attention-width 3; attention-softness 24",
+        response: "attention-softness 12",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,
@@ -680,23 +679,23 @@ const SHEET_CASES: &[SheetCase] = &[
     },
     SheetCase {
         name: "streak-48",
-        response: "attention-width 3; attention-softness 48",
+        response: "attention-softness 48",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,
         frames: 96,
     },
     SheetCase {
-        name: "soft-24",
-        response: "attention-softness 24",
+        name: "round-48",
+        response: "attention-width 0; attention-softness 48",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,
         frames: 96,
     },
     SheetCase {
-        name: "soft-96",
-        response: "attention-softness 96",
+        name: "round-96",
+        response: "attention-width 0; attention-softness 96",
         motion: SignalMotion::Breathe,
         accent: AMBER,
         period_ms: 4000,

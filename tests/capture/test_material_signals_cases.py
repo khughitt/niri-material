@@ -145,7 +145,6 @@ class MaterialSignalsCasesTest(unittest.TestCase):
                 (['pilot'], {'CASES': 'focus-none-toggle'}, 'FAIL: case focus-none-toggle requires prerequisite toggle-control earlier in CASES'),
                 (['pilot'], {'CASES': 'focus-none-toggle toggle-control'}, 'FAIL: case focus-none-toggle requires prerequisite toggle-control earlier in CASES'),
                 (['pilot'], {'CASES': 'idle-resume'}, 'FAIL: case idle-resume requires prerequisite demand-pulse earlier in CASES'),
-                (['matrix'], {'CASES': 'reduced-flash'}, 'FAIL: case reduced-flash requires prerequisite demand-pulse earlier in CASES'),
                 (['matrix'], {'CASES': 'slowdown'}, 'FAIL: case slowdown requires prerequisite demand-pulse earlier in CASES'),
                 (['matrix'], {'CASES': 'ten-breathe'}, 'FAIL: case ten-breathe requires prerequisite demand-breathe earlier in CASES'),
                 (['matrix'], {'CASES': 'ten-flash'}, 'FAIL: case ten-flash requires prerequisite demand-flash earlier in CASES'),

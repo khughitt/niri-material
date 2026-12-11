@@ -56,14 +56,16 @@ class AttentionLightSheetTest(unittest.TestCase):
 
     def test_labels_decode_the_one_setting_a_row_changes(self):
         self.assertEqual(describe(row(), False),
-                         'defaults: softness 48 px, no width, intensity 1, travel 0.25, rate 1')
-        self.assertEqual(describe(row(response='attention-softness 96'), False), 'softness 96 px, no width')
-        self.assertEqual(describe(row(response='attention-width 3; attention-softness 12'), False),
-                         'width 3 px, softness 12 px')
+                         'defaults: width 3 px, softness 24 px, intensity 1, travel 0.25, rate 1')
+        self.assertEqual(describe(row(response='attention-softness 96'), False), 'softness 96 px')
+        self.assertEqual(describe(row(response='attention-width 0; attention-softness 96'), False),
+                         'no width, softness 96 px')
+        self.assertEqual(describe(row(response='attention-width 2; attention-softness 2'), False),
+                         'width 2 px, softness 2 px')
         self.assertEqual(describe(row(response='attention-travel 0.5'), False), 'travel 0.5 of the perimeter')
         self.assertEqual(describe(row(accent=None), False), "no accent: the key light's colour")
         self.assertEqual(describe(row(motion='Pulse'), False),
-                         'defaults: softness 48 px, no width, intensity 1, travel 0.25, rate 1; Pulse')
+                         'defaults: width 3 px, softness 24 px, intensity 1, travel 0.25, rate 1; Pulse')
         self.assertEqual(describe(row(), True), "today's rim-orbit (Breathe), the control")
 
     def test_a_clip_steps_each_row_at_its_own_cadence(self):

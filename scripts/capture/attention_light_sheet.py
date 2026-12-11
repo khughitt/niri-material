@@ -46,7 +46,7 @@ CELL = (432, 240)      # a still's cell, px: a 1:1 crop, or a third of it enlarg
 HEAD_W, PAD = 170, 8
 LEVELS_QUESTION = 'Attention light at rest: what does a window show at each signal level, and over an opaque window?'
 QUESTION = 'Attention light: which light should mark a window that asks for attention, how long along the rim and how wide across it?'
-DEFAULTS = 'defaults: softness 48 px, no width, intensity 1, travel 0.25, rate 1'
+DEFAULTS = 'defaults: width 3 px, softness 24 px, intensity 1, travel 0.25, rate 1'
 
 
 def font(size, bold=False):
@@ -71,8 +71,8 @@ def describe(row, control):
             'attention-rate': 'rate {}'}
     sets = dict(line.split() for line in row['response'].split(';') if line.strip())
     parts = [fmt.format(sets[key]) for key, fmt in keys.items() if key in sets]
-    if 'attention-softness' in sets and 'attention-width' not in sets:
-        parts.append('no width')
+    if sets.get('attention-width') == '0':
+        parts[0] = 'no width'
     if row['accent'] is None:
         parts.append("no accent: the key light's colour")
     text = ', '.join(parts) or DEFAULTS
@@ -239,7 +239,7 @@ def levels(dump, cases, centre, size, out):
     legend = ('A window whose signal holds still (a static motion, or any motion once input has been idle) keeps this '
               'light where the key light strikes the rim, for as long as the signal lasts. Look at whether Active and '
               'Notice are welcome as a standing mark, and whether the bevel alone is enough over an opaque window. '
-              '1:1, the proposed defaults, an amber accent, the sheet\'s terminal glass; the window is translucent in every cell but the last.')
+              '1:1, the defaults, an amber accent, the sheet\'s terminal glass; the window is translucent in every cell but the last.')
     draw.multiline_text((strip_w // 2, strip.height - legend_h // 2), wrap(legend, strip_w // 8), font=font(13),
                         fill=DIM, anchor='mm', align='center')
     strip.save(os.path.join(out, 'attention-light-levels.png'))

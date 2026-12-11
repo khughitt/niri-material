@@ -41,7 +41,8 @@ One timer per window at its next expiry (`next_deadline`) runs `advance`.
 `attention "rim-orbit"`, a light with nothing to animate: any motion becomes
 `Static` when `attention-intensity` is 0 or the level is `Quiet`, and a
 `Breathe` or `Pulse` also when `attention-rate` or `attention-travel` is 0
-(the light it would move is held still). Each impulse maps to its
+or the policy is `reduced` (the light it would move is held still). Each
+impulse maps to its
 `ping`, `done` or `error` response; `none` drops it, policy `off` drops all
 of them, and `reduced` turns `flash` into `sweep`. Level and accent pass
 through unchanged, so an idle or motion-off window keeps its static
@@ -76,8 +77,8 @@ blocks. A material with no response blocks gets this built-in `default`:
 | `attention-rate` | 0, or 0.01–4 swings per motion period | 1 |
 | `attention-travel` | 0–1 of the face's perimeter | 0.25 |
 | `attention-intensity` | 0–3 | 1.0 |
-| `attention-softness` | 1–512 logical px | 48 logical px |
-| `attention-width` | 0–64 logical px | 0 (full across the rim) |
+| `attention-softness` | 1–512 logical px | 24 logical px |
+| `attention-width` | 0–64 logical px | 3 logical px (0: full across the rim) |
 | `ping` | `ripple`, `flash`, `sweep`, `none` | `ripple` |
 | `done` | `ripple`, `flash`, `sweep`, `none` | `sweep` |
 | `error` | `ripple`, `flash`, `sweep`, `none` | `flash` |
@@ -202,21 +203,25 @@ the motion static.
 The light rests where the key light strikes the rim: `key-light-azimuth`
 picks the point, the face corner the light comes from for a diagonal azimuth
 and the middle of that edge for a square one (the default 315 is the
-top-left corner). It is one Gaussian of the distance from that point, so it
-fades along the rim and into the glass alike with no line and no hard end.
-Across the rim it is full, cut at the window's outer edge, unless
-`attention-width` narrows it to a band on the rim's middle. It takes the signal's accent, or the
+top-left corner). Along the rim it is one Gaussian of the distance from
+that point, so it fades with no line and no hard end. Across the rim
+`attention-width` holds it to a band on the rim's middle, a thin streak by
+default; at width `0` it is full across the rim, cut at the window's outer
+edge, and fades into the glass as it does along the rim. It takes the signal's accent, or the
 `key-light-color` when the signal has none, crossfading with the accent's
 presence; its brightness follows the signal's level: full for `Demand`, two
 thirds for `Notice`, a third for `Active`, and none for `Quiet`. Every
 signal above `Quiet` shows it, and one that holds still keeps it at rest for
 as long as the signal lasts. The glow is part of the glass, under the
-window's content: translucent content shows it reaching into the face, and
-an opaque client leaves it on the bevel alone.
+window's content: at width `0` translucent content shows it reaching into
+the face, and an opaque client leaves it on the bevel alone.
 
 Under a `Breathe` or `Pulse` signal the light travels the rim: it swings
 both ways from its rest point and back once per period. A `Flash` blinks it
-where it rests, and a `Static` signal leaves it resting. The fields:
+where it rests, and a `Static` signal leaves it resting. Under
+`signal { motion "reduced" }` it rests whatever the signal's motion, as that
+policy also skips the focus beam: a light that holds still costs no redraws.
+The fields:
 
 - `attention-rate`: swings per period of the signal's motion, so `1` is one
   swing every 4 s under `Breathe` and every 1.2 s under `Pulse`; `0.5` halves
@@ -285,8 +290,9 @@ animations {
 ```
 
 `reduced` and `off` map motion and impulses as
-[Effective signal](#effective-signal) lists; `off` keeps the static accent
-and the level crossfade. `material-signal` is the signal and focus
+[Effective signal](#effective-signal) lists; `reduced` also holds the
+attention light at rest, and `off` keeps the static accent and the level
+crossfade. `material-signal` is the signal and focus
 crossfade, 400 ms `ease-out-cubic` by default, following the normal
 animation configuration including `animations { off }`; `reduced`, `off`
 and `animations { off }` also skip the focus-gain beam.
