@@ -43,7 +43,9 @@ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::resize::ResizeRenderElement;
 use crate::render_helpers::shadow::ShadowRenderElement;
-use crate::render_helpers::signal::{solve, EffectiveSignal, FrameInputs, SignalFingerprint};
+use crate::render_helpers::signal::{
+    solve, EffectiveSignal, FrameInputs, SignalFingerprint, Swing, SwingEase,
+};
 use crate::render_helpers::snapshot::RenderSnapshot;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::xray::{Xray, XrayPos};
@@ -144,6 +146,10 @@ pub struct Tile<W: LayoutElement> {
     signal_crossfade: Option<SignalCrossfade>,
     signal_target: Option<(f32, Option<[f32; 3]>)>,
     signal_frame_cache: RefCell<Option<(EffectiveSignal, FrameInputs)>>,
+    /// The attention light's ease between swings (docs/materials/signals.md#attention-light).
+    swing_ease: Option<SwingEaseAnim>,
+    /// What the light swung to at the last frame: the motion and the swing, `None` at rest.
+    swing_target: Option<(niri_ipc::SignalMotion, Swing)>,
     signal_render_visible: bool,
     /// Whether the swing's footprint was in view at the last `update_render_elements`: what
     /// keeps a running swing on the animation loop, even for a pane whose resting slab is hidden.
@@ -418,6 +424,24 @@ fn crossfade_origin(
         .unwrap_or(CrossfadePoint::settled(0., None))
 }
 
+/// The attention light easing from where it was drawn when its swing changed to
+/// where the new swing puts it.
+#[derive(Debug)]
+struct SwingEaseAnim {
+    anim: Animation,
+    /// The offset drawn when the swing changed, as a share of the perimeter.
+    from: f32,
+}
+
+impl SwingEaseAnim {
+    fn current(&self) -> SwingEase {
+        SwingEase {
+            from: self.from,
+            t: self.anim.clamped_value() as f32,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct FocusCrossfade {
     anim: Animation,
@@ -562,6 +586,8 @@ impl<W: LayoutElement> Tile<W> {
             signal_crossfade: None,
             signal_target: Some((0., None)),
             signal_frame_cache: RefCell::new(None),
+            swing_ease: None,
+            swing_target: None,
             signal_render_visible: false,
             view_swing_visible: false,
             active: false,
@@ -769,8 +795,11 @@ impl<W: LayoutElement> Tile<W> {
     fn signal_for_frame(
         &mut self,
         response: &ResolvedResponse,
+        seed: f32,
     ) -> Option<(EffectiveSignal, FrameInputs)> {
-        use crate::render_helpers::signal::{color_linear, effective, level_value};
+        use crate::render_helpers::signal::{
+            color_linear, eased_swing_offset, effective, level_value, swing_offset,
+        };
 
         let folded = self.window.signal(self.clock.now_unadjusted());
         let eff = folded
@@ -787,7 +816,7 @@ impl<W: LayoutElement> Tile<W> {
                 accent: None,
                 level: niri_ipc::SignalLevel::Quiet,
                 motion: niri_ipc::SignalMotion::Static,
-                sway_rate: None,
+                swing: None,
                 impulses: vec![],
             });
         let target = (level_value(eff.level), eff.accent.map(color_linear));
@@ -815,6 +844,31 @@ impl<W: LayoutElement> Tile<W> {
             self.signal_target = Some(target);
         }
 
+        // Any change to what swings the attention light (its motion gate, the
+        // signal's motion or level, a reloaded rate or travel) eases the light
+        // from where it is drawn to where the new swing puts it, instead of
+        // jumping there.
+        let swing_target = eff.swing.map(|swing| (eff.motion, swing));
+        if self.swing_target != swing_target {
+            let now = self.clock.now_unadjusted();
+            let live = self.swing_target.map_or(0., |(motion, swing)| {
+                swing_offset(motion, Some(swing), now, seed)
+            });
+            let from =
+                eased_swing_offset(live, self.swing_ease.as_ref().map(SwingEaseAnim::current));
+            self.swing_ease = Some(SwingEaseAnim {
+                anim: Animation::new(
+                    self.clock.clone(),
+                    0.,
+                    1.,
+                    0.,
+                    self.options.animations.material_signal.0,
+                ),
+                from,
+            });
+            self.swing_target = swing_target;
+        }
+
         let focus = if response.focus == niri_config::FocusResponse::RingLight {
             self.focus_value()
         } else {
@@ -824,7 +878,12 @@ impl<W: LayoutElement> Tile<W> {
             .focus_crossfade
             .as_ref()
             .is_some_and(|crossfade| !crossfade.anim.is_done());
-        if folded.is_none() && self.signal_crossfade.is_none() && focus <= 0. && !focus_fading {
+        if folded.is_none()
+            && self.signal_crossfade.is_none()
+            && self.swing_ease.is_none()
+            && focus <= 0.
+            && !focus_fading
+        {
             return None;
         }
 
@@ -844,6 +903,7 @@ impl<W: LayoutElement> Tile<W> {
                 tint_chroma: point.tint_chroma,
                 focus,
                 beam: BeamFrame::REST,
+                swing_ease: self.swing_ease.as_ref().map(SwingEaseAnim::current),
             },
         ))
     }
@@ -1179,6 +1239,14 @@ impl<W: LayoutElement> Tile<W> {
         }
 
         if self
+            .swing_ease
+            .as_ref()
+            .is_some_and(|ease| ease.anim.is_done())
+        {
+            self.swing_ease = None;
+        }
+
+        if self
             .focus_crossfade
             .as_ref()
             .is_some_and(|crossfade| crossfade.anim.is_done())
@@ -1241,6 +1309,10 @@ impl<W: LayoutElement> Tile<W> {
                     .signal_crossfade
                     .as_ref()
                     .is_some_and(|crossfade| !crossfade.anim.is_done())
+                    || self
+                        .swing_ease
+                        .as_ref()
+                        .is_some_and(|ease| !ease.anim.is_done())
                     || self
                         .signal_frame_cache
                         .borrow()
@@ -1305,9 +1377,14 @@ impl<W: LayoutElement> Tile<W> {
                 self.focus_beam = None;
             }
         }
+        let seed = self
+            .material
+            .as_ref()
+            .map(|material| material.jelly_seed()[0]);
         let signal = response
             .as_ref()
-            .and_then(|response| self.signal_for_frame(response));
+            .zip(seed)
+            .and_then(|(response, seed)| self.signal_for_frame(response, seed));
         *self.signal_frame_cache.get_mut() = signal;
         self.signal_render_visible = screen_view.is_some_and(|screen_view| {
             self.material.as_ref().is_some_and(|material| {

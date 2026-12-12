@@ -229,6 +229,14 @@ both ways from its rest point and back once per period. A `Flash` blinks it
 where it rests, and a `Static` signal leaves it resting. Under
 `signal { motion "reduced" }` it rests whatever the signal's motion, as that
 policy also skips the focus beam: a light that holds still costs no redraws.
+Whenever what swings it changes, the light eases over
+`animations { material-signal }` from where it is drawn to where the new
+swing puts it, rather than jumping: a stop (idle input, a `Static` or
+`Flash` motion, a level falling to `Quiet`, a reload that sets the rate or
+travel to 0) slides it straight back to rest, a start lifts it off rest
+onto its swing, and a change of motion, rate or travel moves it onto the new
+swing. The ease is finite and runs on the animation loop; a light that
+fades out with its level eases home as it fades.
 The fields:
 
 - `attention-rate`: swings per period of the signal's motion, so `1` is one
@@ -265,7 +273,8 @@ The key light's glint and edge highlight do not move with a signal: they
 keep the configured direction, and take the accent's colour only under
 `key-light-accent`. `src/tests/attention_light.rs`
 renders the rest point for every side, the walk round a rounded corner, the
-fade, the seam-free corner, the band a width keeps and the travel; `sheet_frames` there and
+fade, the seam-free corner, the band a width keeps, the travel and the ease
+to and from rest; `sheet_frames` there and
 `scripts/capture/attention_light_sheet.py` produce the owner's comparison
 sheet, the strip of levels and the clips ([captures.md](captures.md#attention-light-sheet)).
 
@@ -339,14 +348,16 @@ output's view (`slab_in_view`). Tiles report
 during rendering, so a hidden workspace or an output that is off reports
 nothing. Each output keeps the earliest report (`SignalTicks`) and
 `arm_signal_timer` arms one timer for it after each render. Finite motion,
-the crossfades, live impulses, the focus beam and the tilt, runs on the
-animation loop while the band is visible and stops when it ends.
+the crossfades, the attention light's ease between swings, live impulses,
+the focus beam and the tilt, runs on the animation loop while the band is
+visible and stops when it ends.
 
 The input gate is `signal { idle-after-ms }`. Input, a session resume and an
 unlock count as activity; idle inhibitors and client damage do not; a
 compositor that never receives input still goes idle. Once idle:
 
-- sustained attention motion is `Static`: level and accent stay lit;
+- sustained attention motion is `Static`: level and accent stay lit, and a
+  travelling attention light eases back to its rest point;
 - the shared optic timeline holds (`OpticTimeline` in `src/activity.rs`), so
   an Aurora keeps its phase and requests no deadline even on an unfocused,
   signal-free window;
