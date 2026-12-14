@@ -43,6 +43,7 @@ the whole tree and is never scoped by class.
 | Workspace IPC field | `niri-ipc/`, `src/ipc/`, `src/layout/workspace.rs` | D | carried | submitted #4147 |
 | Material pass ordering hook | `src/render_helpers/blur.rs`, `effect_buffer.rs` | B | seam | unfiled |
 | Tile material state | `src/layout/tile.rs` | B | fork-only | — |
+| Stale X11 lock reclaim | `src/utils/xwayland/mod.rs` | B | seam | unfiled |
 | Test front door and timing | `justfile`, `tools/` | C | fork-only | — |
 
 Posture is `seam`, `fork-only`, or `carried`. Status tracks seam candidates through
@@ -56,7 +57,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-242 paths differ: 59 class B (seam), 161 class A (fork-only), 22 class C (scaffolding).
+245 paths differ: 60 class B (seam), 163 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -134,6 +135,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |
 | `src/tests/mod.rs` | B | M | +15/-0 |
+| `src/utils/xwayland/mod.rs` | B | M | +166/-10 |
 | `src/window/mapped.rs` | B | M | +58/-0 |
 | `src/window/mod.rs` | B | M | +36/-2 |
 | `tools/README.md` | C | A | - |

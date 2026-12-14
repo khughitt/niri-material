@@ -33,11 +33,12 @@ if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT")" ]; then
 fi
 mkdir -p "$OUT"
 ROOT=$(git rev-parse --show-toplevel)
+. "$ROOT/scripts/capture/niri-stop-lib.sh"
 # One short, unique runtime dir per run: nested niri panics on long socket
 # paths, and concurrent runs must never share or delete each other's sockets.
 RT=$(mktemp -d "$XDG_RUNTIME_DIR/gos.XXXXXX")
 RUN=$(basename "$RT")
-HOST=$RUN-host; WESTON_PID=; NIRI_PID=; CAP_PID=; GPU_CLOCK_PID=; SUB_RUN=
+HOST=$RUN-host; WESTON_PID=; NIRI_PID=; NIRI_IPC_BIN=; CAP_PID=; GPU_CLOCK_PID=; SUB_RUN=
 CAPTURE_GPU_CLOCKS=${CAPTURE_GPU_CLOCKS:-0}
 case "$CAPTURE_GPU_CLOCKS" in 0|1) ;; *) echo 'CAPTURE_GPU_CLOCKS must be 0 or 1' >&2; exit 2 ;; esac
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -62,7 +63,7 @@ cleanup() {
     local rc=$?
     if [ -n "$CAP_PID" ]; then kill "$CAP_PID" 2>/dev/null || true; wait "$CAP_PID" 2>/dev/null || true; fi
     if [ -n "$GPU_CLOCK_PID" ]; then kill "$GPU_CLOCK_PID" 2>/dev/null || true; wait "$GPU_CLOCK_PID" 2>/dev/null || true; fi
-    if [ -n "$NIRI_PID" ]; then kill "$NIRI_PID" 2>/dev/null || true; wait "$NIRI_PID" 2>/dev/null || true; fi
+    if [ -n "$NIRI_PID" ]; then stop_niri_instance "$NIRI_PID" "${NIRI_IPC_BIN:-${NIRI:-}}" "${NIRI_SOCKET:-}"; NIRI_PID=; NIRI_SOCKET=; NIRI_IPC_BIN=; fi
     stop_weston || rc=1
     remove_runtime_dir || rc=1
     capture_meta release "$OUT" || rc=1
@@ -98,7 +99,8 @@ capture_identity() {   # NIRI_TRACY is unset for fixtures that measure the insta
     local clocks=()
     [ "$CAPTURE_GPU_CLOCKS" = 0 ] || clocks=(--config gpu-clock-sampling=100ms)
     capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" ${NIRI_TRACY:+--binary "$NIRI_TRACY"} \
-        --input "$ROOT/scripts/capture/glass-optic-smoke-lib.sh" --input "$0" "${clocks[@]}" "$@" \
+        --input "$ROOT/scripts/capture/glass-optic-smoke-lib.sh" \
+        --input "$ROOT/scripts/capture/niri-stop-lib.sh" --input "$0" "${clocks[@]}" "$@" \
         || fail "identity refused"
 }
 # The previous launch's GPU work can hold P5 for a moment after its niri exits;
@@ -246,6 +248,7 @@ layout {
 }
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-m" "fill" "-i" "$WALL"
 $TOP_EXTRA
 material "gos-probe" {
@@ -284,6 +287,7 @@ layout {
 }
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-m" "fill" "-i" "$WALL"
 window-rule {
     match app-id="^gos-probe$"
@@ -310,6 +314,7 @@ start_nested() {   # $1 niri, $2 config, $3 sub-run name (defaults to the config
     "$1" validate -c "$2" || fail "config $2 does not validate with $1"
     XDG_RUNTIME_DIR=$RT WAYLAND_DISPLAY=$HOST RUST_LOG=$NIRI_RENDERER_LOG "$1" -c "$2" >> "$OUT/niri.log" 2>&1 &
     NIRI_PID=$!
+    NIRI_IPC_BIN=${NIRI:-$1}
     for _ in $(seq 100); do ls "$RT"/niri.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
     NIRI_SOCKET=$(ls -t "$RT"/niri.*.sock | head -1) || fail "no niri socket"
     export NIRI_SOCKET
@@ -317,7 +322,8 @@ start_nested() {   # $1 niri, $2 config, $3 sub-run name (defaults to the config
     verify_renderer "$SUB_RUN" "$OUT/niri.log" "$niri_from" "$OUT/weston.log" "$weston_from"
 }
 stop_nested() {
-    kill "$NIRI_PID" 2>/dev/null || true; wait "$NIRI_PID" 2>/dev/null || true; NIRI_PID=
+    stop_niri_instance "$NIRI_PID" "${NIRI_IPC_BIN:-${NIRI:-}}" "${NIRI_SOCKET:-}"
+    NIRI_PID=; NIRI_SOCKET=; NIRI_IPC_BIN=
     stop_weston
     rm -f "$RT"/niri.*.sock "$RT/$HOST"; sleep 0.5
     finish_sub_run

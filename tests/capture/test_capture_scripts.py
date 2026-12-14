@@ -22,7 +22,7 @@ glass-aurora-smoke.sh glass-edge-compare.py glass-edge-sheet.sh glass-iridescenc
 glass-key-light-sheet.sh
 glass-noise-layers-smoke.sh glass-noise-site-smoke.sh glass-optic-smoke-lib.sh
 glass-parameter-sweep.sh glass-render-order-metrics.py glass-render-order-smoke.sh
-hidden-window-attribution.sh idle-inhibit-client.c material-signals-cases.sh
+hidden-window-attribution.sh idle-inhibit-client.c material-signals-cases.sh niri-stop-lib.sh
 noctalia-glass-palette.py noctalia-surfaces.sh noise-layers-bins.py noise-layers-cost.sh
 noise-placement-cost.sh optic-settling-smoke.sh ring-motion-clips.sh session-lock-client.c
 swing-measured-sheet.py vdrag.py view-tilt-cost.sh view_tilt_cost_zones.py view-tilt-sheet.py vt-lib.sh warp-calibration.py

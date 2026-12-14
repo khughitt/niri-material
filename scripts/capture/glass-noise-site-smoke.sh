@@ -138,6 +138,7 @@ prefer-no-csd
 layout { gaps 40; background-color "transparent"; default-column-width { proportion 0.4; }; focus-ring { off; }; border { off; }; shadow { off; }; }
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-m" "fill" "-i" "$RING_WALL"
 blur { passes 3; offset 3; noise 0; saturation 1; }
 material "gos-probe" {

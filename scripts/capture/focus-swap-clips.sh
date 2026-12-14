@@ -66,10 +66,7 @@ ms_sleep() { sleep "$(awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }')"; }
 
 stop_nested() {
     if [ -n "$NIRI_PID" ]; then
-        if [ -S "$NIRI_SOCKET" ]; then msg action quit --skip-confirmation >/dev/null 2>&1 || true; fi
-        for _ in $(seq 50); do pid_running "$NIRI_PID" || break; sleep 0.1; done
-        if pid_running "$NIRI_PID"; then kill "$NIRI_PID" 2>/dev/null || true; fi
-        wait "$NIRI_PID" 2>/dev/null || true
+        stop_niri_instance "$NIRI_PID" "$NIRI" "${NIRI_SOCKET:-}"
         NIRI_PID=; NIRI_SOCKET=
     fi
     if [ -n "$UNIT" ]; then
@@ -137,6 +134,7 @@ window-rule { match app-id="^kitty$" is-active=true; material "$active"; }
 window-rule { match app-id="^kitty$" is-active=false; material "$inactive"; }
 layout { focus-ring { off; }; gaps 34; }
 hotkey-overlay { skip-at-startup; }
+xwayland-satellite { off; }
 signal { idle-after-ms 0; }
 spawn-at-startup "swaybg" "-i" "$CHECKER"
 spawn-at-startup $(kdl_args "${KITTY[@]}")
@@ -159,7 +157,7 @@ clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
 capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
-    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$ROOT/scripts/capture/niri-stop-lib.sh" --input "$0" \
     --input "$OUT/pair.kdl" --input "$OUT/same.kdl" --input "$OUT/seed.kdl" \
     --input "$OUT/beam.kdl" || fail "identity refused"
 

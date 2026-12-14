@@ -268,7 +268,10 @@ ATTENTION_LIGHT_DUMP=<dir> just test-one -p niri --run-ignored only \
     -E 'test(/tests::attention_light::sheet_frames/)'
 ```
 
-Support files: `vt-lib.sh` (verified `chvt` switching), `clip-lib.sh` (the
+Support files: `vt-lib.sh` (verified `chvt` switching), `niri-stop-lib.sh`
+(clean IPC `action quit` shutdown with bounded `TERM`/`KILL` fallback and
+dead-PID `/tmp/.X*-lock` and `/tmp/.X11-unix/X*` cleanup; generated harness
+configs also set `xwayland-satellite { off; }`), `clip-lib.sh` (the
 side-effect-free helpers the three clip fixtures source: launch-local log
 slicing, renderer verification and the post-build load wait; each fixture
 keeps its own lifecycle), `idle-inhibit-client.c`
