@@ -87,10 +87,7 @@ stop_nested() {
         kill "$BURST_PID" 2>/dev/null || true; wait "$BURST_PID" 2>/dev/null || true; BURST_PID=
     fi
     if [ -n "$NIRI_PID" ]; then
-        if [ -S "$NIRI_SOCKET" ]; then msg action quit --skip-confirmation >/dev/null 2>&1 || true; fi
-        for _ in $(seq 50); do pid_running "$NIRI_PID" || break; sleep 0.1; done
-        if pid_running "$NIRI_PID"; then kill "$NIRI_PID" 2>/dev/null || true; fi
-        wait "$NIRI_PID" 2>/dev/null || true
+        stop_niri_instance "$NIRI_PID" "$NIRI" "${NIRI_SOCKET:-}"
         NIRI_PID=; NIRI_SOCKET=
     fi
     if [ -n "$UNIT" ]; then
@@ -139,6 +136,7 @@ material "tg" { glass { ${GLASS:-bevel 10;} }; response "default" { ring-beam-sp
 window-rule { match app-id="^kitty$"; material "tg"; }
 layout { focus-ring { off; }; gaps 24; }
 hotkey-overlay { skip-at-startup; }
+xwayland-satellite { off; }
 signal { idle-after-ms 0; }
 spawn-at-startup "swaybg" "-i" "$CHECKER"
 spawn-at-startup "kitty" $KITTY_OPTS "--hold" "true"
@@ -161,7 +159,7 @@ clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
 capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
-    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$ROOT/scripts/capture/niri-stop-lib.sh" --input "$0" \
     --input "$OUT/beam.kdl" --input "$OUT/beam-gap16.kdl" --input "$OUT/beam-fast.kdl" \
     --input "$OUT/beam-wander.kdl" --input "$OUT/beam-decay.kdl" --input "$OUT/beam-bevel0.kdl" \
     --input "$OUT/tilt-swing.kdl" --input "$OUT/tilt-swing-beam.kdl" --input "$OUT/tilt-swing-slow.kdl" \

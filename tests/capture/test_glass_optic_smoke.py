@@ -339,6 +339,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                              r'--fixture test --owner-pid [0-9]+ --tool weston --tool kitty --tool tracy=0\.13\.1$')
             self.assertEqual(identity, f'identity {out} --source /source --binary /bin/niri '
                              '--input /source/scripts/capture/glass-optic-smoke-lib.sh '
+                             '--input /source/scripts/capture/niri-stop-lib.sh '
                              '--input test --config preset=aurora')
 
 

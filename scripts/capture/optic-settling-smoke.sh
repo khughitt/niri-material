@@ -110,7 +110,14 @@ on_exit() {
     # starts (timeout, chvt, capture-meta) keep default signal handling.
     trap - EXIT
     trap : INT TERM HUP
-    for pid in "$SLEEP_PID" "$CAP_PID" "$EXPORT_PID" "$BG_PID" "$PROBE_PID" "$OTHER_PID" "$INHIBIT_PID" "$CAST_PID" "$LOCK_PID" "$NIRI_PID" "$BUS_PID" "$WESTON_PID"; do
+    for pid in "$SLEEP_PID" "$CAP_PID" "$EXPORT_PID" "$BG_PID" "$PROBE_PID" "$OTHER_PID" "$INHIBIT_PID" "$CAST_PID" "$LOCK_PID"; do
+        [ -z "$pid" ] || reap "$pid"
+    done
+    if [ -n "$NIRI_PID" ]; then
+        stop_niri_instance "$NIRI_PID" "${NIRI_IPC_BIN:-${NIRI:-}}" "${NIRI_SOCKET:-}"
+        NIRI_PID=; NIRI_SOCKET=; NIRI_IPC_BIN=
+    fi
+    for pid in "$BUS_PID" "$WESTON_PID"; do
         [ -z "$pid" ] || reap "$pid"
     done
     remove_runtime_dir || rc=1
@@ -477,6 +484,7 @@ start_drm() {   # $1 niri, $2 config, $3 sub-run name
         XDG_RUNTIME_DIR="$RT" RUST_LOG="$NIRI_RENDERER_LOG" DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" \
         PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR" "$1" -c "$2" >> "$OUT/niri.log" 2>&1 &
     NIRI_PID=$!
+    NIRI_IPC_BIN=${NIRI:-$1}
     for _ in $(seq 100); do
         compgen -G "$RT/niri.*.sock" > /dev/null && break
         kill -0 "$NIRI_PID" 2>/dev/null || fail 'DRM niri exited (see niri.log)'
@@ -491,8 +499,9 @@ start_drm() {   # $1 niri, $2 config, $3 sub-run name
     verify_renderer "$SUB_RUN" "$OUT/niri.log" "$niri_from"
 }
 stop_drm() {
-    # A niri that ignores TERM holds the device and the VT: KILL after reap's bound.
-    reap "$NIRI_PID"; NIRI_PID=
+    # Prefer clean IPC quit; a niri that ignores quit and TERM holds the device and VT until KILL.
+    stop_niri_instance "$NIRI_PID" "${NIRI_IPC_BIN:-${NIRI:-}}" "${NIRI_SOCKET:-}"
+    NIRI_PID=; NIRI_SOCKET=; NIRI_IPC_BIN=
     [ -z "$BUS_PID" ] || reap "$BUS_PID"
     BUS_PID=
     rm -f "$RT"/niri.*.sock "$RT/bus"; sleep 0.5

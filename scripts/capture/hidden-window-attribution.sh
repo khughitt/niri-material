@@ -64,6 +64,7 @@ layout {
 }
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-m" "fill" "-i" "$WALL"
 material "hwa-probe" {
     glass {

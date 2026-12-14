@@ -160,6 +160,7 @@ write_signal_config() {   # $1 = path, remaining args = extra KDL lines
         cat <<EOF
 material "tg" { glass {}; response "default" { ring-beam-speed 0; }; }
 window-rule { match app-id="^kitty$"; material "tg"; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-i" "$CHECKER"
 spawn-at-startup "kitty" $KITTY_OPTS "--hold" "true"
 EOF
@@ -183,6 +184,7 @@ write_idle_config() {   # $1 = path, $2 = idle-after-ms, remaining = extra KDL l
 
 write_no_material_config() {   # $1 = path
     cat > "$1" <<EOF
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-i" "$CHECKER"
 spawn-at-startup "kitty" $KITTY_OPTS "--hold" "true"
 layout { focus-ring { off; }; }
