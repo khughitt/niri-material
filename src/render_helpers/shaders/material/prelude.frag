@@ -917,11 +917,10 @@ Frag buildFrag(vec2 v, vec2 p, out float coverage) {
     f.faceHalf = g_face_half;
     f.faceRadii = g_face_r;
     f.perturbed = f.structural;
-    // Misses return initialized fields, with no optical work.
+    // Misses return initialized fields; main calls setFragOptics after noise_behind
+    // so att, fresnel and cosine are not held live across the noise register peak.
     f.cosine = 0.0;
     f.fresnel = 0.0;
     f.att = vec3(0.0);
-    if (coverage > 0.0)
-        setFragOptics(f);
     return f;
 }

@@ -71,6 +71,10 @@ void main() {
         sampled = saturation_behind(sampled, f);
         sampled = noise_behind(sampled, f);
 
+        // Compute structural cosine, Fresnel and Beer-Lambert transmittance
+        // after noise_behind so they do not cross its register-pressure peak.
+        setFragOptics(f);
+
         vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);
 
         vec3 within = ring_light(f);

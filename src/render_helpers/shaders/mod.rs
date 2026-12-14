@@ -904,6 +904,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn material_pipeline_frag_optics_run_after_noise_behind() {
+        for view in [false, true] {
+            let source = variant(&material_source(), view);
+            let build_frag = strip_comments(
+                source
+                    .split_once("Frag buildFrag(")
+                    .expect("buildFrag definition")
+                    .1
+                    .split_once("// ---- noise core\n")
+                    .expect("noise core after prelude")
+                    .0,
+            );
+            assert!(
+                hook_calls(&build_frag, "setFragOptics(").is_empty(),
+                "buildFrag (view {view}) must not call setFragOptics before noise_behind"
+            );
+            let main = main_body(view);
+            let calls = hook_calls(&main, "setFragOptics(");
+            assert_eq!(
+                calls.len(),
+                1,
+                "main (view {view}) must call setFragOptics once, found {}",
+                calls.len()
+            );
+            let noise = hook_calls(&main, "noise_behind(")[0];
+            let tint = hook_calls(&main, "tint_colour(")[0];
+            assert!(
+                noise < calls[0] && calls[0] < tint,
+                "setFragOptics (view {view}) must run after noise_behind and before tint_colour"
+            );
+        }
+    }
+
     fn assert_fixed_stage(name: &str, call: &str) {
         let source = material_source();
         let marker = format!("// ---- fixed stage: {name}\n");
