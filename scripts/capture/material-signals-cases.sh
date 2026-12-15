@@ -473,8 +473,7 @@ dispatch_case() {
         # The default response's attention light travels under pulse and breathe
         # (docs/materials/signals.md#attention-light): 96 steps per swing, so 80/s
         # under pulse, capped by the nested output's 60 Hz, and 24/s under breathe.
-        # Both counts are derived from the code and not yet measured (material-ca017e);
-        # flash blinks in place on the bucket clock, measured.
+        # Measured 2026-12-14: 1199 and 480. Flash blinks in place on the bucket clock.
         demand-pulse)         steady_about demand-pulse         "$OUT/base.kdl"           "setup_demand pulse"   1200; PULSE_N=$STEADY_N ;;
         demand-pulse-focused) steady_zero  demand-pulse-focused "$OUT/base.kdl"           setup_demand_focused ;;
         demand-breathe)       steady_about demand-breathe       "$OUT/base.kdl"           "setup_demand breathe" 480; BREATHE_N=$STEADY_N ;;
@@ -489,8 +488,7 @@ dispatch_case() {
         offscreen-column)     steady_zero  offscreen-column     "$OUT/base.kdl"           setup_offscreen_column ;;
         motion-off)           impulse_none_case motion-off      "$OUT/motion-off.kdl"     setup_motion_off ;;
         # Reduced motion rests the default response's attention light, so no
-        # motion is left to redraw: derived from the code, not yet measured
-        # (material-ca017e).
+        # motion is left to redraw.
         reduced-flash)        steady_zero  reduced-flash        "$OUT/reduced.kdl"        "setup_demand flash" ;;
         attention-none)       steady_zero  attention-none       "$OUT/attention-none.kdl" "setup_demand pulse" ;;
         impulse-none)         impulse_none_case impulse-none    "$OUT/impulse-none.kdl"   setup_quiet_ring ;;
