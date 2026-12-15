@@ -127,7 +127,9 @@ their older names. Define one function for each hook the optic uses:
 | `post` | `vec3 <name>_post(vec3 color, Frag f)` | `color` |
 
 `behind` transforms the averaged linear backdrop once, outside the tap loop,
-before attenuation. Saturation and noise encode internally to preserve their
+before attenuation. `f.cosine`, `f.fresnel` and `f.att` are zero in `normal`
+and `behind` hooks: `setFragOptics` sets them after the last `behind` call.
+Saturation and noise encode internally to preserve their
 sRGB formulas and return linear light; neutral returns before conversion.
 `within` adds attenuated interior light at its refracted landing point and
 therefore owns remaining-path attenuation. `emissive` is surface-only light:

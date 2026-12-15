@@ -301,7 +301,8 @@ pub fn highlight_weight(structural: DVec3, perturbed: DVec3, light: DVec2, rough
     tilt * ggx_peak_ratio(perturbed.dot(h).max(0.), highlight_alpha(roughness))
 }
 
-/// Schlick's Fresnel term from `ior` at `cosine` (clamped to [0, 1]); mirrors `main.frag`.
+/// Schlick's Fresnel term from `ior` at `cosine` (clamped to [0, 1]); mirrors
+/// `setFragOptics` in `prelude.frag`.
 pub fn schlick(cosine: f64, ior: f64) -> f64 {
     let f0 = (ior - 1.) / (ior + 1.);
     let f0 = f0 * f0;

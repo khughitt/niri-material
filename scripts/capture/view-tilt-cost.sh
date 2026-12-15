@@ -161,7 +161,7 @@ probe=$(msg "$NIRI" -j windows | jq -r '.[] | select(.app_id=="gos-probe") | .id
 other=$(msg "$NIRI" -j windows | jq -r '.[] | select(.app_id=="gos-other") | .id')
 sleep 1.5
 reload_marker "$cfg"
-# Six gains at 3 s end near 23 s of the 30 s trace; a gain that overruns fails here.
+# Six gains at 3 s end near 23 s, inside the trace (CAPTURE_SECONDS, at least 30 s); a gain that overruns fails here.
 start=$(now_ns)
 for i in $(seq 1 "$GAINS"); do
     t0=$((start + (i - 1) * 3000000000))

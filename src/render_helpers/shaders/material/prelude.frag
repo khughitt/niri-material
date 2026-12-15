@@ -100,6 +100,7 @@ struct Frag {
     vec2 seed;         // framebuffer seed, snapped to whole pixels during a view tilt
     vec3 structural;   // the slab's normal
     vec3 perturbed;    // after distortion and jelly ripple
+    // setFragOptics sets the next three after the behind hooks; they are zero before it.
     float cosine;      // clamped cosine of the viewing angle at the structural normal
     float fresnel;     // Schlick at the structural normal
     vec3 att;          // body transmittance along the structural ray

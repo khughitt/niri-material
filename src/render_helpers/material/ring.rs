@@ -283,7 +283,7 @@ pub fn beam_frame(
 }
 
 /// The head at arc position `s`: a Gaussian of the circular distance to
-/// `head`, gated by the cutoff `env`. Mirrors main.frag.
+/// `head`, gated by the cutoff `env`. Mirrors ring.frag.
 pub fn head_term(s: f32, head: f32, env: f32, perimeter: f32) -> f32 {
     let sigma = BEAM_HEAD_SIGMA;
     let d = (head - s + perimeter / 2.).rem_euclid(perimeter) - perimeter / 2.;
@@ -292,7 +292,7 @@ pub fn head_term(s: f32, head: f32, env: f32, perimeter: f32) -> f32 {
 
 /// The tail `behind` px behind the head, of length `tail`: zero at the
 /// head, zero with zero slope at `tail`. Every factor is evaluated inside
-/// the branch so nothing overflows at rest. Mirrors main.frag.
+/// the branch so nothing overflows at rest. Mirrors ring.frag.
 pub fn tail_term(behind: f32, tail: f32) -> f32 {
     if behind > 0. && behind < tail {
         let taper = 1. - behind / tail;
