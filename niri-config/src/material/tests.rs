@@ -234,6 +234,37 @@ fn focus_response_fields_parse_and_default() {
 }
 
 #[test]
+fn key_light_resolves_and_defaults_to_white_from_the_top_left() {
+    let written = do_parse(
+        r##"material "sun" { glass { key-light-color "#ffb060"; key-light-azimuth 270; }; }"##,
+    );
+    let glass = written.materials[0].resolve().glass;
+    assert_eq!(
+        glass.key_light_color,
+        Color::from_rgba8_unpremul(0xff, 0xb0, 0x60, 0xff)
+    );
+    assert_eq!(glass.key_light_azimuth, 270.);
+
+    let omitted = do_parse(r#"material "plain" { glass {}; }"#);
+    let glass = omitted.materials[0].resolve().glass;
+    assert_eq!(
+        glass.key_light_color,
+        Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff)
+    );
+    assert_eq!(glass.key_light_azimuth, 315.);
+}
+
+#[test]
+fn key_light_azimuth_rejects_values_outside_a_turn() {
+    for value in ["-1", "361"] {
+        let err = do_parse_err(&format!(
+            "material \"sun\" {{ glass {{ key-light-azimuth {value}; }}; }}\n"
+        ));
+        assert!(err.contains("value must be between 0 and 360"), "{err}");
+    }
+}
+
+#[test]
 fn ring_width_must_be_positive_but_may_be_fractional() {
     let err = parse_files_err(&[(
         "config.kdl",
@@ -343,6 +374,44 @@ fn ring_beam_noise_defaults_off_bounds_and_inherits() {
             &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
         )]);
         assert!(err.contains(message), "{line}: {err}");
+    }
+}
+
+#[test]
+fn key_light_accent_defaults_off_bounds_and_inherits() {
+    let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
+    assert_eq!(
+        parsed.materials[0]
+            .resolve()
+            .response(None)
+            .key_light_accent,
+        0.,
+        "off unless asked: the key light keeps its configured colour"
+    );
+
+    let parsed = parse_files(&[(
+            "config.kdl",
+            r#"material "tg" { glass {}; response "default" { key-light-accent 0.4; }; response "still" {}; response "bare" { key-light-accent 0; }; }"#,
+        )])
+        .unwrap();
+    let m = parsed.materials[0].resolve();
+    assert_eq!(m.response(None).key_light_accent, 0.4);
+    assert_eq!(
+        m.response(Some("still")).key_light_accent,
+        0.4,
+        "inherits from default"
+    );
+    assert_eq!(m.response(Some("bare")).key_light_accent, 0.);
+
+    for line in ["key-light-accent 1.5;", "key-light-accent -0.1;"] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+        )]);
+        assert!(
+            err.contains("value must be between 0 and 1"),
+            "{line}: {err}"
+        );
     }
 }
 
@@ -986,6 +1055,8 @@ fn material_parses_full_glass_block() {
             noise: ResolvedNoise::default(),
             saturation: ResolvedSaturation::default(),
             light_ior: 6.,
+            key_light_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
+            key_light_azimuth: 315.,
         }
     );
 }
@@ -2086,4 +2157,94 @@ fn material_signals_retained_case_fixtures_validate() {
         Duration::from_millis(5000)
     );
     assert_eq!(parsed["idle-5s"].signal.motion, SignalMotionPolicy::Full);
+}
+
+#[test]
+fn attention_rate_is_zero_or_a_rate_a_clock_can_hold() {
+    // A rate just above 0 gives a swing of years, past what a deadline can carry.
+    for rate in ["0.001", "1e-19"] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{}}; response "slow" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )]);
+        assert!(
+            err.contains("attention-rate must be 0 or at least 0.01"),
+            "{rate}: {err}"
+        );
+    }
+    for rate in ["0", "0.01", "4"] {
+        parse_files(&[(
+            "config.kdl",
+            &format!(
+                r#"material "tg" {{ glass {{}}; response "default" {{ attention-rate {rate}; }}; }}"#
+            ),
+        )])
+        .unwrap();
+    }
+}
+
+#[test]
+fn attention_light_keys_default_bound_and_inherit() {
+    let parsed = parse_files(&[("config.kdl", r#"material "tg" { glass {}; }"#)]).unwrap();
+    let d = parsed.materials[0].resolve().response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness,
+            d.attention_width
+        ),
+        (1., 0.25, 1., 24., 3.)
+    );
+
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-rate 0.5; attention-travel 0.1; attention-intensity 2; attention-softness 96; }; response "still" { attention-rate 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    let d = m.response(None);
+    assert_eq!(
+        (
+            d.attention_rate,
+            d.attention_travel,
+            d.attention_intensity,
+            d.attention_softness
+        ),
+        (0.5, 0.1, 2., 96.)
+    );
+    let still = m.response(Some("still"));
+    assert_eq!(still.attention_rate, 0.);
+    assert_eq!(still.attention_softness, 96., "inherits from default");
+    let parsed = parse_files(&[(
+        "config.kdl",
+        r#"material "tg" { glass {}; response "default" { attention-width 3; }; response "wide" { attention-width 0; }; }"#,
+    )])
+    .unwrap();
+    let m = parsed.materials[0].resolve();
+    assert_eq!(m.response(None).attention_width, 3.);
+    assert_eq!(m.response(Some("wide")).attention_width, 0.);
+
+    for (line, range) in [
+        ("attention-rate 4.5;", "0 and 4"),
+        ("attention-rate -1;", "0 and 4"),
+        ("attention-travel 1.5;", "0 and 1"),
+        ("attention-intensity 3.5;", "0 and 3"),
+        ("attention-softness 0;", "1 and 512"),
+        ("attention-softness 513;", "1 and 512"),
+        ("attention-width -1;", "0 and 64"),
+        ("attention-width 65;", "0 and 64"),
+    ] {
+        let err = parse_files_err(&[(
+            "config.kdl",
+            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+        )]);
+        assert!(
+            err.contains(&format!("value must be between {range}")),
+            "{line}: {err}"
+        );
+    }
 }

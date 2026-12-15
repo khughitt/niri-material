@@ -411,12 +411,17 @@
       "id": "glint",
       "site": "specular",
       "scope": "material",
-      "owns": [],
+      "owns": [
+        "key-light-color",
+        "key-light-azimuth"
+      ],
       "reads": [
+        "key-light-color",
+        "key-light-azimuth",
         "ior"
       ],
       "responses": [
-        "attention",
+        "key-light-accent",
         "accent"
       ],
       "animated": true
@@ -459,12 +464,15 @@
       ],
       "reads": [
         "edge-highlight",
+        "key-light-color",
+        "key-light-azimuth",
         "roughness",
         "bevel",
         "bevel-profile"
       ],
       "responses": [
-        "attention"
+        "key-light-accent",
+        "accent"
       ],
       "optic": {
         "name": "edge-highlight",
@@ -501,6 +509,26 @@
         "ping",
         "done",
         "error",
+        "accent"
+      ],
+      "animated": true
+    },
+    {
+      "id": "attention-light",
+      "site": "emissive",
+      "scope": "material",
+      "owns": [],
+      "reads": [
+        "key-light-color",
+        "key-light-azimuth"
+      ],
+      "responses": [
+        "attention",
+        "attention-rate",
+        "attention-travel",
+        "attention-intensity",
+        "attention-softness",
+        "attention-width",
         "accent"
       ],
       "animated": true

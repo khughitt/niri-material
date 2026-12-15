@@ -97,7 +97,8 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_sig_accent", UniformType::_4f),
         UniformName::new("mat_sig_level", UniformType::_1f),
         UniformName::new("mat_sig_breath", UniformType::_1f),
-        UniformName::new("mat_sig_light", UniformType::_3f),
+        UniformName::new("mat_sig_attention", UniformType::_3f),
+        UniformName::new("mat_sig_attention_light", UniformType::_3f),
         UniformName::new("mat_sig_impulse_env", UniformType::_4f),
         UniformName::new("mat_sig_impulse_prog", UniformType::_4f),
         UniformName::new("mat_sig_impulse_rgb0", UniformType::_3f),
@@ -111,6 +112,8 @@ pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
         UniformName::new("mat_sig_ring_color", UniformType::_3f),
         UniformName::new("mat_sig_ring_accent", UniformType::_1f),
         UniformName::new("mat_light_ior", UniformType::_1f),
+        UniformName::new("mat_key_light_color", UniformType::_3f),
+        UniformName::new("mat_key_light_dir", UniformType::_2f),
         UniformName::new("mat_bevel_profile", UniformType::_1f),
     ];
     names.extend(optics::fixed_uniform_names());
@@ -986,13 +989,13 @@ mod tests {
     }
 
     #[test]
-    fn material_pipeline_stage_boundaries_accent_mix() {
-        assert_fixed_stage("accent-mix", "accent_mix_specular(");
+    fn material_pipeline_stage_boundaries_sweeps() {
+        assert_fixed_stage("sweeps", "sweeps_light(");
     }
 
     #[test]
-    fn material_pipeline_stage_boundaries_sweeps() {
-        assert_fixed_stage("sweeps", "sweeps_light(");
+    fn material_pipeline_stage_boundaries_attention_light() {
+        assert_fixed_stage("attention-light", "attention_light_light(");
     }
 
     /// Uniform names that are not parameters: slab geometry, jelly and signal
@@ -1031,6 +1034,7 @@ mod tests {
             "mat_aurora_color_a" | "mat_aurora_color_b" => vec!["aurora color"],
             "mat_distortion_scale" => vec!["distortion scale="],
             "mat_edge_highlight_alpha" => vec!["roughness"],
+            "mat_key_light_dir" => vec!["key-light-azimuth"],
             _ => Vec::new(),
         }
     }

@@ -23,6 +23,8 @@ sudo pacman -S base-devel wayland wayland-protocols
 sudo pacman -S git cmake
 # Real-TTY lane: the screencast consumer and monitor dimming.
 sudo pacman -S gst-plugin-pipewire python-gobject ddcutil
+# Owner sheets and clips built offline from rendered frames.
+sudo pacman -S python-pillow python-numpy ffmpeg
 ```
 
 `wlrctl` (the virtual-pointer stimulus) is in the AUR, not the official

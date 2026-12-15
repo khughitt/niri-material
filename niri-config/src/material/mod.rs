@@ -274,6 +274,16 @@ pub struct Response {
     pub accent: Option<AccentResponse>,
     #[knuffel(child, unwrap(argument, str))]
     pub attention: Option<AttentionResponse>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_rate: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_travel: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_intensity: Option<FloatOrInt<0, 3>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_softness: Option<FloatOrInt<1, 512>>,
+    #[knuffel(child, unwrap(argument))]
+    pub attention_width: Option<FloatOrInt<0, 64>>,
     #[knuffel(child, unwrap(argument, str))]
     pub ping: Option<ImpulseResponse>,
     #[knuffel(child, unwrap(argument, str))]
@@ -293,6 +303,8 @@ pub struct Response {
     pub ring_accent: Option<FloatOrInt<0, 3>>,
     #[knuffel(child, unwrap(argument))]
     pub accent_tint: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub key_light_accent: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
     pub ring_beam_speed: Option<FloatOrInt<0, 5000>>,
     #[knuffel(child, unwrap(argument))]
@@ -330,6 +342,11 @@ pub fn response_fields() -> &'static [&'static str] {
     &[
         "accent",
         "attention",
+        "attention-rate",
+        "attention-travel",
+        "attention-intensity",
+        "attention-softness",
+        "attention-width",
         "ping",
         "done",
         "error",
@@ -338,6 +355,7 @@ pub fn response_fields() -> &'static [&'static str] {
         "ring-rest",
         "ring-accent",
         "accent-tint",
+        "key-light-accent",
         "ring-beam-speed",
         "ring-beam-noise",
         "ring-beam-noise-hz",
@@ -356,6 +374,20 @@ pub fn response_fields() -> &'static [&'static str] {
 pub struct ResolvedResponse {
     pub accent: AccentResponse,
     pub attention: AttentionResponse,
+    /// Swings of the attention light per period of the signal's motion; zero
+    /// holds it still (docs/materials/signals.md#attention-light).
+    pub attention_rate: f64,
+    /// How far the light swings, end to end, as a fraction of the face's
+    /// perimeter.
+    pub attention_travel: f64,
+    /// Brightness scale of the attention light, 0–3; zero is no light.
+    pub attention_intensity: f64,
+    /// The light's Gaussian radius along the rim, px, and into the face too
+    /// while `attention_width` is zero.
+    pub attention_softness: f64,
+    /// The light's Gaussian radius across the rim, px, centred on the rim's
+    /// middle; zero leaves it unconfined, full across the rim.
+    pub attention_width: f64,
     pub ping: ImpulseResponse,
     pub done: ImpulseResponse,
     pub error: ImpulseResponse,
@@ -374,6 +406,9 @@ pub struct ResolvedResponse {
     /// Independent of `accent`, which governs the band
     /// (docs/materials/glass-optics.md#accent-tint).
     pub accent_tint: f64,
+    /// How far the key light takes the signal accent's hue, 0–1; zero is off
+    /// and leaves `key-light-color` alone (docs/materials/glass-optics.md#key-light).
+    pub key_light_accent: f64,
     pub focus: FocusResponse,
     /// Filament base color; alpha is ignored.
     pub ring_color: Color,
@@ -402,6 +437,11 @@ impl Default for ResolvedResponse {
         Self {
             accent: AccentResponse::Ring,
             attention: AttentionResponse::RimOrbit,
+            attention_rate: 1.,
+            attention_travel: 0.25,
+            attention_intensity: 1.,
+            attention_softness: 24.,
+            attention_width: 3.,
             ping: ImpulseResponse::Ripple,
             done: ImpulseResponse::Sweep,
             error: ImpulseResponse::Flash,
@@ -411,6 +451,7 @@ impl Default for ResolvedResponse {
             ring_rest: 1.,
             ring_accent: 1.,
             accent_tint: 0.,
+            key_light_accent: 0.,
             focus: FocusResponse::RingLight,
             ring_color: Color::from_rgba8_unpremul(0xcc, 0xcc, 0xff, 0xff),
             ring_beam_speed: 300.,
@@ -429,6 +470,19 @@ impl ResolvedResponse {
         Self {
             accent: response.accent.unwrap_or(base.accent),
             attention: response.attention.unwrap_or(base.attention),
+            attention_rate: response.attention_rate.map_or(base.attention_rate, |x| x.0),
+            attention_travel: response
+                .attention_travel
+                .map_or(base.attention_travel, |x| x.0),
+            attention_intensity: response
+                .attention_intensity
+                .map_or(base.attention_intensity, |x| x.0),
+            attention_softness: response
+                .attention_softness
+                .map_or(base.attention_softness, |x| x.0),
+            attention_width: response
+                .attention_width
+                .map_or(base.attention_width, |x| x.0),
             ping: response.ping.unwrap_or(base.ping),
             done: response.done.unwrap_or(base.done),
             error: response.error.unwrap_or(base.error),
@@ -438,6 +492,9 @@ impl ResolvedResponse {
             ring_rest: response.ring_rest.map_or(base.ring_rest, |x| x.0),
             ring_accent: response.ring_accent.map_or(base.ring_accent, |x| x.0),
             accent_tint: response.accent_tint.map_or(base.accent_tint, |x| x.0),
+            key_light_accent: response
+                .key_light_accent
+                .map_or(base.key_light_accent, |x| x.0),
             focus: response.focus.unwrap_or(base.focus),
             ring_color: response.ring_color.unwrap_or(base.ring_color),
             ring_beam_speed: response
@@ -579,6 +636,13 @@ pub struct Glass {
     /// slab twice and is scattered, so its path is exaggerated.
     #[knuffel(child, unwrap(argument))]
     pub light_ior: Option<FloatOrInt<1, 12>>,
+    /// Colour of the key light the Fresnel glint and the edge highlight
+    /// reflect (docs/materials/glass-optics.md#key-light).
+    #[knuffel(child)]
+    pub key_light_color: Option<Color>,
+    /// The side the key light comes from, degrees clockwise from up.
+    #[knuffel(child, unwrap(argument))]
+    pub key_light_azimuth: Option<FloatOrInt<0, 360>>,
 }
 
 /// A material definition with every parameter resolved to a final value.
@@ -629,6 +693,11 @@ pub struct ResolvedGlass {
     pub noise: optics::noise::ResolvedNoise,
     pub saturation: optics::saturation::ResolvedSaturation,
     pub light_ior: f64,
+    /// Key-light colour; alpha is ignored. White is neutral.
+    pub key_light_color: Color,
+    /// The side the key light comes from, degrees clockwise from up; 315 is
+    /// the top left.
+    pub key_light_azimuth: f64,
 }
 
 impl Default for ResolvedGlass {
@@ -659,6 +728,8 @@ impl Default for ResolvedGlass {
             noise: optics::noise::ResolvedNoise::default(),
             saturation: optics::saturation::ResolvedSaturation::default(),
             light_ior: 6.,
+            key_light_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+            key_light_azimuth: 315.,
         }
     }
 }
@@ -765,6 +836,20 @@ pub fn core_params() -> Vec<params::ParamSpec> {
             read: Some(|g| Some(g.light_ior)),
         },
         ParamSpec {
+            node: "key-light-color",
+            kind: ParamKind::Color {
+                default: d.key_light_color,
+            },
+            write: |v| format!("key-light-color \"{v}\""),
+            read: None,
+        },
+        ParamSpec {
+            node: "key-light-azimuth",
+            kind: ParamKind::float::<FloatOrInt<0, 360>>(d.key_light_azimuth, "degrees"),
+            write: |v| format!("key-light-azimuth {v}"),
+            read: Some(|g| Some(g.key_light_azimuth)),
+        },
+        ParamSpec {
             node: "offset-x",
             kind: ParamKind::float::<FloatOrInt<-64, 64>>(d.offset_x, "logical px"),
             write: |v| format!("offset-x {v}"),
@@ -843,6 +928,8 @@ impl Material {
                 noise: optics::noise::resolve(&g.noise),
                 saturation: optics::saturation::resolve(g.saturation),
                 light_ior: g.light_ior.map_or(d.light_ior, |x| x.0),
+                key_light_color: g.key_light_color.unwrap_or(d.key_light_color),
+                key_light_azimuth: g.key_light_azimuth.map_or(d.key_light_azimuth, |x| x.0),
             },
             responses,
         }
@@ -850,10 +937,10 @@ impl Material {
 
     /// Checks the cross-parameter rule and each optic's validation rules.
     ///
-    /// `material_frame` derives the uniform inflation as
-    /// `bevel - max(|offset-x|, |offset-y|)`. A negative inflation would put
-    /// the slab inside the window on one side, which has no meaning, so the
-    /// offsets are bounded by the bevel rather than clamped silently.
+    /// `offset-x` and `offset-y` are bounded by `bevel` so a pane shift never
+    /// exceeds the bevel width; `material_frame` inflates the slab uniformly by
+    /// `max(bevel - max(|offset-x|, |offset-y|), coverage_inflate)` so the slab
+    /// still covers the whole window geometry and corners.
     pub(crate) fn validate(&self) -> Result<(), String> {
         // Optic rules run before resolution: `resolve` relies on them.
         if let Some(aurora) = &self.glass.aurora {
@@ -890,6 +977,15 @@ impl Material {
             .any(|(_, response)| response.ring_width <= 0.)
         {
             return Err(String::from("ring-width must be positive"));
+        }
+        // A swing lasts a motion period over the rate; below this a deadline
+        // on it is longer than a clock can carry.
+        if resolved
+            .responses
+            .iter()
+            .any(|(_, response)| response.attention_rate > 0. && response.attention_rate < 0.01)
+        {
+            return Err(String::from("attention-rate must be 0 or at least 0.01"));
         }
         if self
             .responses

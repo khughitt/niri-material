@@ -46,6 +46,7 @@ set -euo pipefail
 
 NIRI=${NIRI:-niri}
 SCRIPTS=$(dirname "$(realpath "$0")")
+. "$SCRIPTS/niri-stop-lib.sh"
 CASES=${CASES:-matched remap hue-quiet hue-strong}
 ACCENT=${ACCENT:-#e5533c}
 ACCENT2=${ACCENT2:-#3cc6e5}
@@ -75,7 +76,10 @@ stop_case() {
     fi
     stop_pid "$DBUS_PID"; DBUS_PID=
     # Stopping niri ends the probe terminal it spawned.
-    stop_pid "$NIRI_PID"; NIRI_PID=
+    if [ -n "$NIRI_PID" ]; then
+        stop_niri_instance "$NIRI_PID" "$NIRI" "${NIRI_SOCKET:-}"
+        NIRI_PID=; NIRI_SOCKET=
+    fi
     stop_pid "$WESTON_PID"; WESTON_PID=
     rm -f "$RT"/wayland-* "$RT"/niri.*.sock "$RT"/noctalia-* "$RT/$HOST"
 }
@@ -161,6 +165,7 @@ write_niri_config() {   # $1 case, $2 path
 prefer-no-csd
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 $anims
 layout {
     gaps 40

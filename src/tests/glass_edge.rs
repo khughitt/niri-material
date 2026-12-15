@@ -209,22 +209,25 @@ fn window_rects(f: &mut Fixture) -> Vec<Rectangle<f64, Logical>> {
         .collect()
 }
 
-/// The face and slab at rest, from the window, as `slabSurface`'s comment
-/// derives them: the face is the window narrowed on both axes by
-/// 2 * max(|offset-x|, |offset-y|) and moved by the offset; the slab is the
-/// face grown by the bevel. Integer bevels and offsets only: the code
-/// applies ceil and round, which this does not repeat.
+/// The face and slab at rest, from the window via `material_frame` at scale 1.
 fn face_and_slab(look: Look, w: Rectangle<f64, Logical>) -> ([f64; 4], [f64; 4]) {
     let (ox, oy) = look.offset;
-    let m = ox.abs().max(oy.abs());
+    let glass = niri_config::ResolvedGlass {
+        bevel: look.bevel,
+        offset_x: ox,
+        offset_y: oy,
+        ..Default::default()
+    };
+    let frame = crate::render_helpers::material::material_frame(w, w, &glass, 1.);
+    let s = frame.slab;
+    let c = f64::from(frame.chamfer);
     let face = [
-        w.loc.x + m + ox,
-        w.loc.y + m + oy,
-        w.size.w - 2. * m,
-        w.size.h - 2. * m,
+        s.loc.x + c,
+        s.loc.y + c,
+        s.size.w - 2. * c,
+        s.size.h - 2. * c,
     ];
-    let b = look.bevel;
-    let slab = [face[0] - b, face[1] - b, face[2] + 2. * b, face[3] + 2. * b];
+    let slab = [s.loc.x, s.loc.y, s.size.w, s.size.h];
     (face, slab)
 }
 

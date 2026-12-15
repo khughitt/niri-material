@@ -507,6 +507,10 @@ mod tests {
             )),
             "COEFF_FLOOR {COEFF_FLOOR} differs from prelude.frag"
         );
+        assert!(
+            glint.contains("return mat_key_light_color * (f.fresnel * (0.15 + 0.85 * facing));"),
+            "glint.frag lacks key-light specular formula"
+        );
         for line in [
             "vec3 specular = glint_light(f);",
             "vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);",

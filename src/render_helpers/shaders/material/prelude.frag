@@ -2,6 +2,7 @@
 // The noise core and registered stages follow it in the material program.
 
 const float PI = 3.14159265358979;
+const float HALF_PI = 1.57079632679490;
 
 varying vec2 niri_v_coords;
 uniform vec2 niri_size;
@@ -42,7 +43,8 @@ uniform float mat_jelly_ripple;
 uniform vec4 mat_sig_accent;
 uniform float mat_sig_level;
 uniform float mat_sig_breath;
-uniform vec3 mat_sig_light;
+uniform vec3 mat_sig_attention;
+uniform vec3 mat_sig_attention_light;
 uniform vec4 mat_sig_impulse_env;
 uniform vec4 mat_sig_impulse_prog;
 uniform vec3 mat_sig_impulse_rgb0;
@@ -56,6 +58,8 @@ uniform vec4 mat_sig_focus;
 uniform vec3 mat_sig_ring_color;
 uniform float mat_sig_ring_accent;
 uniform float mat_light_ior;
+uniform vec3 mat_key_light_color;
+uniform vec2 mat_key_light_dir;
 uniform float mat_bevel_profile;
 #ifdef MATERIAL_VIEW
 // The rigid tilt (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt): 1 while a swing
@@ -356,17 +360,18 @@ void slabFrame(out float chamfer) {
     vec2 inner_center = center + mat_jelly_move;
 
     // `mat_corner_radius` is fitted to the *window*, but neither SDF box is
-    // the window: the inner face is the window narrowed on both axes by
-    // 2 * max(|offset-x|, |offset-y|), then translated by the offset
-    // (defaults, 100 px window: slab 112, inner face 88). Refit to the box
+    // the window: `material_frame` inflates the slab uniformly by at least
+    // `bevel - max(|offset-x|, |offset-y|)` and at least the corner+AA
+    // coverage minimum, then translates it by the offset; the inner face is
+    // that slab narrowed by `chamfer` on every side (which can still be
+    // narrower than the window). Refit to the box
     // actually being drawn. The reduction is proportional across all four
     // corners, never per-corner clamping, which would shrink a large radius
     // whose neighbour is small.
     // Fit against whichever box binds harder. Jelly scales `inner_half`
     // while `half_ext` stays fixed, so a positive resize can leave the inner
-    // face wider than (outer - 2 * chamfer): at the 112/88 geometry a
-    // full-flex resize reaches an inner edge near 90.4, and 90.4 + 2 * 12
-    // overflows the 112 px outer edge. Constraining the *inner* radius by
+    // face wider than (outer - 2 * chamfer): a full-flex resize can push the
+    // inner face past `half_ext - chamfer`. Constraining the *inner* radius by
     // both keeps `outer = inner + chamfer` exactly true, which the bevel
     // normal below depends on — it takes its slope from the height field
     // between the inner and outer boundaries, so a separately fitted outer
@@ -422,17 +427,18 @@ void slabSurface(vec2 p, out float coverage, out vec3 normal, out float outerDis
     vec2 inner_center = center + mat_jelly_move;
 
     // `mat_corner_radius` is fitted to the *window*, but neither SDF box is
-    // the window: the inner face is the window narrowed on both axes by
-    // 2 * max(|offset-x|, |offset-y|), then translated by the offset
-    // (defaults, 100 px window: slab 112, inner face 88). Refit to the box
+    // the window: `material_frame` inflates the slab uniformly by at least
+    // `bevel - max(|offset-x|, |offset-y|)` and at least the corner+AA
+    // coverage minimum, then translates it by the offset; the inner face is
+    // that slab narrowed by `chamfer` on every side (which can still be
+    // narrower than the window). Refit to the box
     // actually being drawn. The reduction is proportional across all four
     // corners, never per-corner clamping, which would shrink a large radius
     // whose neighbour is small.
     // Fit against whichever box binds harder. Jelly scales `inner_half`
     // while `half_ext` stays fixed, so a positive resize can leave the inner
-    // face wider than (outer - 2 * chamfer): at the 112/88 geometry a
-    // full-flex resize reaches an inner edge near 90.4, and 90.4 + 2 * 12
-    // overflows the 112 px outer edge. Constraining the *inner* radius by
+    // face wider than (outer - 2 * chamfer): a full-flex resize can push the
+    // inner face past `half_ext - chamfer`. Constraining the *inner* radius by
     // both keeps `outer = inner + chamfer` exactly true, which the bevel
     // normal below depends on — it takes its slope from the height field
     // between the inner and outer boundaries, so a separately fitted outer
@@ -923,4 +929,86 @@ Frag buildFrag(vec2 v, vec2 p, out float coverage) {
     f.fresnel = 0.0;
     f.att = vec3(0.0);
     return f;
+}
+
+// Arc position along the beam line (the face box shrunk by `gap`), clockwise
+// from the end of the top-left arc, and the line's perimeter. A projection:
+// valid for any q, chamfer points included. Mirrors ring.rs `arc_position`.
+float arcPosition(Frag f, vec2 q, float gap, out float perimeter) {
+    vec2 h = f.faceHalf - vec2(gap);
+    vec4 r = max(f.faceRadii - vec4(gap), vec4(0.0));     // TL, TR, BR, BL
+    perimeter = 4.0 * (h.x + h.y) - (2.0 - HALF_PI) * (r.x + r.y + r.z + r.w);
+    vec2 d = q - f.faceCenter;
+    float top = 2.0 * h.x - r.x - r.y;
+    float right = 2.0 * h.y - r.y - r.z;
+    float bottom = 2.0 * h.x - r.z - r.w;
+    float left = 2.0 * h.y - r.w - r.x;
+    float afterTop = top + r.y * HALF_PI;
+    float afterRight = afterTop + right + r.z * HALF_PI;
+    float afterBottom = afterRight + bottom + r.w * HALF_PI;
+    if (d.x > h.x - r.y && d.y < -h.y + r.y) {
+        float a = clamp(atan(d.y + h.y - r.y, d.x - h.x + r.y), -HALF_PI, 0.0);
+        return top + r.y * (a + HALF_PI);
+    }
+    if (d.x > h.x - r.z && d.y > h.y - r.z) {
+        float a = clamp(atan(d.y - h.y + r.z, d.x - h.x + r.z), 0.0, HALF_PI);
+        return afterTop + right + r.z * a;
+    }
+    if (d.x < -h.x + r.w && d.y > h.y - r.w) {
+        float a = clamp(atan(d.y - h.y + r.w, d.x + h.x - r.w), HALF_PI, PI);
+        return afterRight + bottom + r.w * (a - HALF_PI);
+    }
+    if (d.x < -h.x + r.x && d.y < -h.y + r.x) {
+        float a = atan(d.y + h.y - r.x, d.x + h.x - r.x);
+        if (a > 0.0) a -= 2.0 * PI;
+        a = clamp(a, -PI, -HALF_PI);
+        return afterBottom + left + r.x * (a + PI);
+    }
+    vec2 toEdge = h - abs(d);
+    if (toEdge.y <= toEdge.x) {
+        if (d.y < 0.0) return clamp(d.x + h.x - r.x, 0.0, top);
+        return afterRight + clamp(h.x - r.z - d.x, 0.0, bottom);
+    }
+    if (d.x > 0.0) return afterTop + clamp(d.y + h.y - r.y, 0.0, right);
+    // the left edge starts where the bottom-left arc ends, at y = h − r.w
+    return afterBottom + clamp(h.y - r.w - d.y, 0.0, left);
+}
+
+// The point of the beam line at arc position `s`, relative to the face
+// centre: the inverse of arcPosition, walking the same eight pieces. `s`
+// wraps at the perimeter.
+vec2 arcPoint(Frag f, float s, float gap) {
+    vec2 h = f.faceHalf - vec2(gap);
+    vec4 r = max(f.faceRadii - vec4(gap), vec4(0.0));     // TL, TR, BR, BL
+    float perimeter = 4.0 * (h.x + h.y) - (2.0 - HALF_PI) * (r.x + r.y + r.z + r.w);
+    s = mod(s, perimeter);
+    float top = 2.0 * h.x - r.x - r.y;
+    if (s < top) return vec2(-h.x + r.x + s, -h.y);
+    s -= top;
+    if (s < r.y * HALF_PI) {
+        float a = s / r.y - HALF_PI;
+        return vec2(h.x - r.y, -h.y + r.y) + r.y * vec2(cos(a), sin(a));
+    }
+    s -= r.y * HALF_PI;
+    float right = 2.0 * h.y - r.y - r.z;
+    if (s < right) return vec2(h.x, -h.y + r.y + s);
+    s -= right;
+    if (s < r.z * HALF_PI) {
+        float a = s / r.z;
+        return vec2(h.x - r.z, h.y - r.z) + r.z * vec2(cos(a), sin(a));
+    }
+    s -= r.z * HALF_PI;
+    float bottom = 2.0 * h.x - r.z - r.w;
+    if (s < bottom) return vec2(h.x - r.z - s, h.y);
+    s -= bottom;
+    if (s < r.w * HALF_PI) {
+        float a = s / r.w + HALF_PI;
+        return vec2(-h.x + r.w, h.y - r.w) + r.w * vec2(cos(a), sin(a));
+    }
+    s -= r.w * HALF_PI;
+    float left = 2.0 * h.y - r.w - r.x;
+    if (s < left) return vec2(-h.x, h.y - r.w - s);
+    // The top-left arc; a square corner leaves only rounding error here.
+    float a = (s - left) / max(r.x, 1e-6) + PI;
+    return vec2(-h.x + r.x, -h.y + r.x) + r.x * vec2(cos(a), sin(a));
 }

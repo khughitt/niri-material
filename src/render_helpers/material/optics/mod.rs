@@ -141,13 +141,13 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
         uniforms: &[],
     },
     FixedStage {
-        name: "accent-mix",
-        glsl: include_str!("../../shaders/material/accent_mix.frag"),
+        name: "sweeps",
+        glsl: include_str!("../../shaders/material/sweeps.frag"),
         uniforms: &[],
     },
     FixedStage {
-        name: "sweeps",
-        glsl: include_str!("../../shaders/material/sweeps.frag"),
+        name: "attention-light",
+        glsl: include_str!("../../shaders/material/attention_light.frag"),
         uniforms: &[],
     },
 ];

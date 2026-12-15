@@ -86,9 +86,9 @@ void main() {
         specular = reflection_specular(specular, f);
         specular = edge_highlight_specular(specular, f);
         specular = iridescence_specular(specular, f);
-        specular = accent_mix_specular(specular, f);
 
         vec3 emissive = sweeps_light(f);
+        emissive += attention_light_light(f);
 
         vec3 glassColor = linearToSrgb(transmitted + within + specular + emissive);
         // Post hooks, in OPTICS order (render-pipeline.md stage 9): film grain

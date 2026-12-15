@@ -29,7 +29,7 @@ mod frame;
 
 pub(crate) use self::frame::bevel_depth;
 pub use self::frame::{
-    background_mapping, drawn_area, glass_signal_inputs, jelly_state, material_frame,
+    background_mapping, drawn_area, glass_signal_inputs, jelly_state, material_frame, slab_reach,
     BackgroundMapping, ElementView, GlassSignalFingerprint, GlassSignalInputs, InputFingerprint,
     JellyFingerprint, JellyState, JellyUniforms, MaterialFrame, SignalUniforms,
 };
@@ -491,7 +491,8 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_accent", self.signal.accent),
             Uniform::new("mat_sig_level", self.signal.level),
             Uniform::new("mat_sig_breath", self.signal.breath),
-            Uniform::new("mat_sig_light", self.signal.light),
+            Uniform::new("mat_sig_attention", self.signal.attention),
+            Uniform::new("mat_sig_attention_light", self.signal.attention_light),
             Uniform::new("mat_sig_impulse_env", self.signal.impulse_env),
             Uniform::new("mat_sig_impulse_prog", self.signal.impulse_prog),
             Uniform::new("mat_sig_impulse_rgb0", self.signal.impulse_rgb[0]),
@@ -515,6 +516,11 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_sig_ring_color", self.signal.ring_color),
             Uniform::new("mat_sig_ring_accent", self.signal.ring_accent),
             Uniform::new("mat_light_ior", g.light_ior as f32),
+            Uniform::new("mat_key_light_color", self.glass_signal.key_light),
+            Uniform::new(
+                "mat_key_light_dir",
+                frame::key_light_direction(g.key_light_azimuth),
+            ),
             Uniform::new("mat_bevel_profile", g.bevel_profile as f32),
         ];
         uniforms.extend(optics::fixed_uniform_values(g));
@@ -1115,7 +1121,8 @@ mod tests {
     /// fields that drive it. A flash impulse boosts fringing, distortion and
     /// the tap count; a ripple impulse raises jelly activity, which drives the
     /// ripple normal and scales the ring glow; accent presence re-tints,
-    /// and colours a sweep that carries no accent of its own.
+    /// colours the key light where a response asks for it, and colours a
+    /// sweep that carries no accent of its own.
     #[test]
     fn pipeline_signal_driven_stages_are_declared() {
         use niri_config::material::pipeline::STAGES;
@@ -1142,6 +1149,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            swing: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
@@ -1195,6 +1204,16 @@ mod tests {
         declared("tint", &["accent", "accent-tint"]);
         declared("reflection", &["accent", "accent-tint"]);
 
+        let taken = ResolvedResponse {
+            key_light_accent: 1.,
+            ..Default::default()
+        };
+        let absent = glass_signal_inputs(&accent_frame(Some([1., 0.133, 0.]), 0.), &glass, &taken);
+        let present = glass_signal_inputs(&accent_frame(Some([1., 0.133, 0.]), 1.), &glass, &taken);
+        assert_ne!(present.key_light, absent.key_light);
+        declared("glint", &["accent", "key-light-accent"]);
+        declared("edge-highlight", &["accent", "key-light-accent"]);
+
         // A sweep with no accent of its own borrows the frame's accent scaled
         // by presence, so its colour follows the accent signal frame to frame.
         let mut dim = impulse(niri_config::ImpulseResponse::Sweep);
@@ -1204,7 +1223,7 @@ mod tests {
         bright.presence = 1.;
         let sweep_rgb = |frame: &SignalFrame| {
             let inputs = glass_signal_inputs(frame, &glass, &response);
-            SignalUniforms::from_frame(frame, &inputs, &response).impulse_rgb[0]
+            SignalUniforms::from_frame(frame, &inputs, &glass, &response).impulse_rgb[0]
         };
         assert_ne!(sweep_rgb(&dim), sweep_rgb(&bright));
         declared("sweeps", IMPULSES);

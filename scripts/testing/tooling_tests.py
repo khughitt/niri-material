@@ -29,6 +29,11 @@ LIFECYCLE_PYTHON_SEEDS = (
 
 LIFECYCLE_CLASSES = {'DriverCleanupTests', 'VtLibTests'}
 OPTIONAL_SKIPS = {
+    'tests.capture.test_attention_light_sheet.AttentionLightSheetTest.test_labels_decode_the_one_setting_a_row_changes',
+    'tests.capture.test_attention_light_sheet.AttentionLightSheetTest.test_a_clip_steps_each_row_at_its_own_cadence',
+    'tests.capture.test_attention_light_sheet.AttentionLightSheetTest.test_the_light_is_followed_to_the_end_of_its_swing',
+    'tests.capture.test_attention_light_sheet.AttentionLightSheetTest.test_the_sheet_marks_the_control_and_gives_every_cell_an_id',
+    'tests.capture.test_attention_light_sheet.AttentionLightSheetTest.test_the_levels_strip_marks_the_unsignalled_reference',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_remaining_within_configs_validate_with_retained_candidate',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_positive_face_gate_requires_more_than_one_code',
     'tests.capture.test_glass_optic_smoke.RenderOrderBehindMatrixTest.test_signed_transfer_helpers_reject_black_clipped_and_wrong_solid_output',

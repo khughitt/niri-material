@@ -557,13 +557,14 @@ fn material_out_of_view_waits_for_the_whole_slab_band() {
     let clock = Clock::with_time(Duration::ZERO);
     let tile = focus_tile(niri_config::FocusResponse::None, clock);
     let view = Rectangle::from_size(Size::from((1280., 720.)));
-    let bevel = tile.material.as_ref().unwrap().material().glass.bevel;
+    let glass = &tile.material.as_ref().unwrap().material().glass;
+    let reach = crate::render_helpers::material::slab_reach(glass, tile.scale);
     let w = tile.tile_size().w;
 
-    // Left of the view: the band reaches `bevel` past the tile's right
+    // Left of the view: the band reaches `reach` past the tile's right
     // edge, so the body is out of view only once that edge is too.
     // Two physical pixels of margin (scale 1) cover the slab's rounding.
-    let left = |gap: f64| Point::from((-(w + bevel + gap), 0.));
+    let left = |gap: f64| Point::from((-(w + reach + gap), 0.));
     assert!(!tile.material_out_of_view(left(-1.), view));
     assert!(!tile.material_out_of_view(left(1.5), view));
     assert!(tile.material_out_of_view(left(2.5), view));
@@ -573,7 +574,7 @@ fn material_out_of_view_waits_for_the_whole_slab_band() {
     assert!(!crate::render_helpers::signal::slab_in_view(
         left(2.5),
         tile.tile_size(),
-        bevel,
+        reach,
         view
     ));
 }
@@ -853,8 +854,9 @@ fn the_beam_ends_only_when_a_rendered_frame_sees_the_tail_clear() {
     let view = Rectangle::from_size(Size::from((1280., 720.)));
     tile.update_render_elements(true, true, Some(view), view);
     let (_, p, l) = geometry_of(&tile, 400., 300.);
-    // slab 412 × 312, chamfer 12, gap 8: a 372 × 272 line
-    assert_eq!((p, l), (1288., 322.));
+    // slab 422 × 322 (default bevel 12, offset 6/6 -> inflate 11), chamfer 12, gap 8: a 382 × 282
+    // line
+    assert_eq!((p, l), (1328., 332.));
     let run = (p + l) / 300.;
 
     let first = render_dynamics(&tile, 400., 300.);

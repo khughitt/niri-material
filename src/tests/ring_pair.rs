@@ -825,11 +825,15 @@ fn ring_cap_keeps_one_core() {
             dump(&format!("{}-{tag}-on", glass.name), &on);
             dump(&format!("{}-{tag}-off", glass.name), &off);
             let map = light_map(&on, &off);
-            for (side, samples) in edge_samples(&map, window_rect(&mut f)) {
-                let face_inset = if matches!(side, "left" | "top") {
-                    2. * OFFSET
-                } else {
-                    0.
+            let rect = window_rect(&mut f);
+            let (slab, chamfer, _) = slab_geometry(rect, glass.bevel, OFFSET, OFFSET, 0.0);
+            for (side, samples) in edge_samples(&map, rect) {
+                let face_inset = match side {
+                    "left" => (slab.loc.x + chamfer) - rect.loc.x,
+                    "top" => (slab.loc.y + chamfer) - rect.loc.y,
+                    "right" => (rect.loc.x + rect.size.w) - (slab.loc.x + slab.size.w - chamfer),
+                    "bottom" => (rect.loc.y + rect.size.h) - (slab.loc.y + slab.size.h - chamfer),
+                    _ => unreachable!(),
                 };
                 if let Err(e) = one_core(&samples, face_inset, glass.gap) {
                     failures.push(format!("{} light-ior {light_ior} {side}: {e}", glass.name));
@@ -860,8 +864,10 @@ const MEAS_GAP: f64 = 5.0;
 const MEAS_WIDTH: f64 = 2.6;
 const MEAS_CORNER_RADIUS: f64 = 12.0;
 
-const MEAS_RESP_ON: &str = "ring-beam-speed 0;";
-const MEAS_RESP_OFF: &str = r#"focus "none"; accent "none"; ring-beam-speed 0;"#;
+// `attention "none"` keeps the attention light, which reaches into the face
+// and crossfades with the accent, out of the ring's measurements.
+const MEAS_RESP_ON: &str = r#"attention "none"; ring-beam-speed 0;"#;
+const MEAS_RESP_OFF: &str = r#"attention "none"; focus "none"; accent "none"; ring-beam-speed 0;"#;
 
 fn meas_config(response: &str, jelly_flex: f64, animations: &str) -> Config {
     Config::parse_mem(&format!(
@@ -995,10 +1001,9 @@ fn emissive_lum(e: [f64; 3]) -> f64 {
 
 /// Top-edge mid-span filament core point for `rect` under the measurable glass.
 fn filament_sample_point(rect: Rectangle<f64, Logical>) -> (usize, usize) {
-    let inflate = MEAS_BEVEL - MEAS_OFFSET.abs();
-    let slab_top = rect.loc.y - inflate + MEAS_OFFSET;
+    let (slab, chamfer, _) = slab_geometry(rect, MEAS_BEVEL, MEAS_OFFSET, MEAS_OFFSET, 0.0);
     let x = (rect.loc.x + rect.size.w / 2.0).floor() as usize;
-    let y = (slab_top + MEAS_BEVEL + MEAS_GAP).floor() as usize;
+    let y = (slab.loc.y + chamfer + MEAS_GAP).floor() as usize;
     (x, y)
 }
 
@@ -1021,17 +1026,19 @@ fn slab_geometry(
     offset_y: f64,
     corner_radius: f64,
 ) -> (Rectangle<f64, Logical>, f64, f64) {
-    let inflate = bevel - offset_x.abs().max(offset_y.abs());
-    assert!(inflate >= 0.0, "offset must not exceed bevel");
-    let slab = Rectangle::new(
-        (
-            rect.loc.x - inflate + offset_x,
-            rect.loc.y - inflate + offset_y,
-        )
-            .into(),
-        (rect.size.w + 2.0 * inflate, rect.size.h + 2.0 * inflate).into(),
+    assert!(
+        offset_x.abs().max(offset_y.abs()) <= bevel,
+        "offset must not exceed bevel"
     );
-    let chamfer = bevel.min((slab.size.w.min(slab.size.h) / 2.0 - 1.0).max(0.0));
+    let glass = niri_config::ResolvedGlass {
+        bevel,
+        offset_x,
+        offset_y,
+        ..Default::default()
+    };
+    let frame = crate::render_helpers::material::material_frame(rect, rect, &glass, 1.0);
+    let slab = frame.slab;
+    let chamfer = f64::from(frame.chamfer);
     let radius = corner_radius.min(rect.size.w / 2.0).min(rect.size.h / 2.0);
     let inner_radius = radius
         .min((slab.size.w - 2.0 * chamfer).max(0.0) / 2.0)
@@ -1265,19 +1272,19 @@ fn ring_selectors_choose_accent_and_focus_independently() {
     for (name, resp) in [
         (
             "ring-light",
-            r#"accent "ring"; focus "ring-light"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "ring"; focus "ring-light"; ring-beam-speed 0;"#,
         ),
         (
             "ring-none",
-            r#"accent "ring"; focus "none"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "ring"; focus "none"; ring-beam-speed 0;"#,
         ),
         (
             "none-light",
-            r#"accent "none"; focus "ring-light"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "none"; focus "ring-light"; ring-beam-speed 0;"#,
         ),
         (
             "none-none",
-            r#"accent "none"; focus "none"; ring-beam-speed 0;"#,
+            r#"attention "none"; accent "none"; focus "none"; ring-beam-speed 0;"#,
         ),
     ] {
         reload_meas(&mut f, resp, 0.0, "");

@@ -17,16 +17,19 @@ Coordinates are element-local logical px, y down, +z toward the viewer.
 ## Slab and ray model
 
 The glass is a slab behind the window. `material_frame` inflates the window
-rect by `bevel` less the larger of `|offset-x|` and `|offset-y|` on every side
-(rounded up to physical pixels) and slides it by the offset: that is the
-silhouette, which stays fixed. The face is the silhouette narrowed by the
-chamfer on every side; it trails the jelly, moved by `mat_jelly_move` and
-resized by `mat_jelly_resize`. The chamfer is `bevel`, limited to half the
-slab's smaller side less 1 px, so a window too small for the band renders as
-all face. The window's corner radii are refitted to the face box by one
-proportional reduction (`fitRadii`), and the silhouette's radii are the face's
-plus the chamfer. Coverage falls from 1 to 0 over one physical pixel inside
-the silhouette.
+rect uniformly on every side by the larger of `bevel - max(|offset-x|,
+|offset-y|)` and the corner-and-AA coverage minimum (`coverage_inflate` in
+`frame.rs`, which keeps every point of the window geometry at signed distance
+`<= -1/scale` inside the silhouette for `bevel > 0`, corners included, and is 0
+when `bevel` is 0), rounded up to physical pixels, then slides it by the
+rounded `(offset-x, offset-y)`: that is the silhouette, which stays fixed. The
+face is the silhouette narrowed by the chamfer on every side; it trails the
+jelly, moved by `mat_jelly_move` and resized by `mat_jelly_resize`. The chamfer
+is `bevel`, limited to half the slab's smaller side less 1 px, so a window too
+small for the band renders as all face. The window's corner radii are refitted
+to the face box by one proportional reduction (`fitRadii`), and the
+silhouette's radii are the face's plus the chamfer. Coverage falls from 1 to 0
+over one physical pixel inside the silhouette.
 
 The glass is a height field over the backdrop plane. The orthographic view
 ray, refracted at a normal `n` with `1 / ior`, is `t`; it meets the backdrop
@@ -100,8 +103,57 @@ glass = linearToSrgb((1 - F) * sampled * att + within + specular + emissive)
 
 `within` (ring and aurora light, already inside the glass) is not scaled by
 `1 - F`; it carries its own `att ^ 0.2` factor. The default glint is
-`F * (0.15 + 0.85 * facing)`, where `facing` is how far the structural normal
-points toward the signal light.
+`key-light-color * F * (0.15 + 0.85 * facing)`, where `facing` is how far the
+structural normal points toward the [key light](#key-light).
+
+## Key light
+
+The glint and the edge highlight are reflections of one key light. Its colour
+is `key-light-color`, uploaded in linear light as `mat_key_light_color`, and
+both terms are multiplied by it. Its direction is `key-light-azimuth`, the
+side the light comes from in degrees clockwise from up: 0 is above, 90 the
+right, 315 the top left. `key_light_direction` in `frame.rs` turns the
+azimuth into the vector `mat_key_light_dir` carries, scaled so its larger
+component is 1; the shader normalizes it. The elevation is fixed: the glint
+uses only the direction in the glass plane, and the highlight places the
+light 45 degrees up.
+
+White from the top left is neutral. At those values the vector is `(-1, -1)`
+and the colour `(1, 1, 1)`, the constants the shader used before the
+parameters existed, so neutral glass renders bit for bit as before
+(`the_key_light_direction_points_at_its_azimuth` and
+`the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two
+values; `a_written_neutral_key_light_renders_as_an_omitted_one` in
+`src/tests/key_light.rs` renders a written neutral against an omitted one).
+No signal moves the key light: `attention "rim-orbit"` adds a light
+of its own on the rim, which rests where this vector, scaled by the face's
+half extents, meets the face edge
+([signals.md](signals.md#attention-light)). The 0.15 floor of the
+glint is the same light, so the flat face's faint reflection takes the
+colour too, and the shell match follows it
+([shell-remap.md](shell-remap.md#face-effects)).
+
+A signal can colour it. The response field `key-light-accent` (0–1, off at
+0) turns one window's key light toward its signal accent's hue, on the CPU
+before the upload (`key_light_toward` in `frame.rs`); the shader is
+unchanged:
+
+```text
+w      = min(key-light-accent * presence, 1)
+target = accent / max(accent) * max(key-light-color)
+light  = key-light-color * (1 - w) + target * w
+```
+
+All three are linear RGB. The accent gives hue and saturation only: it is
+scaled to the key light's own strongest channel, so a dark accent does not
+dim the glint and a dim key light stays dim. `presence` is the accent's
+crossfade, so the colour fades in and out with the signal. At weight 0,
+without an accent, or with a black one, the upload is `key-light-color` bit
+for bit (`the_key_light_takes_the_accents_hue_as_far_as_asked` in
+`frame.rs`; `the_key_light_takes_the_accent_only_as_far_as_asked` in
+`src/tests/key_light.rs` renders it). The attention light keeps its own
+rule and the shell's face match keeps the configured colour: shell surfaces
+carry no signal.
 
 ## Reflection
 
@@ -134,16 +186,16 @@ gains an untinted white ramp across the bevel. Neutral at 0.
 
 ## Edge highlight
 
-The `edge-highlight` optic adds a key-light lobe where the bevel's normal
-bisects the view and a light at 45 degrees' elevation in the signal light's
-direction (`H` is 22.5 degrees off vertical). The lobe is GGX with
-`alpha = 0.04 + 0.46 * roughness` (`highlight_alpha`, uploaded as
+The `edge-highlight` optic adds a lobe of the [key light](#key-light), in its
+colour, where the bevel's normal bisects the view and a light at 45 degrees'
+elevation in its direction (`H` is 22.5 degrees off vertical). The lobe is
+GGX with `alpha = 0.04 + 0.46 * roughness` (`highlight_alpha`, uploaded as
 `mat_edge_highlight_alpha`), divided by its peak, so the amount is the peak
 added linear brightness. A `tilt` factor, `smoothstep` of the structural
 normal's tilt against `H`'s, fades it in from a flat surface: a rounded face
 join stays dark, while a planar facet lights uniformly and flashes when its
 slope matches `H` (`R / bevel = 0.414`). It is not multiplied by `F`.
-`attention "rim-orbit"` sways it with the glint. Neutral at 0.
+Neutral at 0.
 `highlight_weight` in `bevel.rs` mirrors it, and
 `the_highlight_shader_names_the_same_formulas` pins the shared lines.
 
@@ -153,9 +205,9 @@ A specular optic defines `vec3 <name>_specular(vec3 specular, Frag f)`.
 It receives the specular light accumulated so far (the glint, then each
 earlier specular optic's result) and returns the new total, so the site is a
 sequence: `reflection` and `edge-highlight` add to it, and `iridescence` hues
-everything before it. `main.frag` calls the hooks in `OPTICS` order, then
-calls `accent_mix_specular`. `Frag` (declared in `prelude.frag`) carries
-the geometry and optical inputs. The specular stages use these fields:
+everything before it. `main.frag` calls the hooks in `OPTICS` order.
+`Frag` (declared in `prelude.frag`) carries the geometry and optical inputs.
+The specular stages use these fields:
 
 | Field | Meaning |
 | --- | --- |

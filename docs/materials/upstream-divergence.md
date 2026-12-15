@@ -43,6 +43,7 @@ the whole tree and is never scoped by class.
 | Workspace IPC field | `niri-ipc/`, `src/ipc/`, `src/layout/workspace.rs` | D | carried | submitted #4147 |
 | Material pass ordering hook | `src/render_helpers/blur.rs`, `effect_buffer.rs` | B | seam | unfiled |
 | Tile material state | `src/layout/tile.rs` | B | fork-only | — |
+| Stale X11 lock reclaim | `src/utils/xwayland/mod.rs` | B | seam | unfiled |
 | Test front door and timing | `justfile`, `tools/` | C | fork-only | — |
 
 Posture is `seam`, `fork-only`, or `carried`. Status tracks seam candidates through
@@ -56,7 +57,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-248 paths differ: 59 class B (seam), 167 class A (fork-only), 22 class C (scaffolding).
+256 paths differ: 60 class B (seam), 174 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -119,7 +120,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/monitor.rs` | B | M | +238/-25 |
 | `src/layout/scrolling.rs` | B | M | +68/-8 |
 | `src/layout/tests.rs` | B | M | +318/-5 |
-| `src/layout/tile.rs` | B | M | +1411/-80 |
+| `src/layout/tile.rs` | B | M | +1494/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
 | `src/niri.rs` | B | M | +410/-1 |
@@ -129,11 +130,12 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/render_helpers/effect_buffer.rs` | B | M | +636/-15 |
 | `src/render_helpers/mod.rs` | B | M | +39/-0 |
 | `src/render_helpers/resize.rs` | B | M | +6/-1 |
-| `src/render_helpers/shaders/mod.rs` | B | M | +767/-1 |
+| `src/render_helpers/shaders/mod.rs` | B | M | +771/-1 |
 | `src/screencasting/mod.rs` | B | M | +1/-0 |
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |
-| `src/tests/mod.rs` | B | M | +14/-0 |
+| `src/tests/mod.rs` | B | M | +16/-0 |
+| `src/utils/xwayland/mod.rs` | B | M | +166/-10 |
 | `src/window/mapped.rs` | B | M | +58/-0 |
 | `src/window/mod.rs` | B | M | +36/-2 |
 | `tools/README.md` | C | A | - |

@@ -30,6 +30,8 @@ OUT=${OUT:?artifact directory}
 BLOCK=${BLOCK:?glass or blur}
 KEY=${KEY:?KDL key to sweep}
 TABLE_ONLY=${TABLE_ONLY:-0}
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/niri-stop-lib.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 is_number() { [[ $1 =~ ^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; }
@@ -190,6 +192,7 @@ layout {
 animations { off; }
 hotkey-overlay { skip-at-startup; }
 config-notification { disable-failed; }
+xwayland-satellite { off; }
 spawn-at-startup "swaybg" "-m" "fill" "-i" "$wall"
 blur {
 KDL
@@ -234,7 +237,7 @@ KDL
 
 # --------------------------------------------------------- nested niri host
 
-WESTON_PID=; NIRI_PID=
+WESTON_PID=; NIRI_PID=; NIRI_SOCKET=
 if [ "$TABLE_ONLY" != 1 ]; then
     NIRI=${NIRI:?niri binary}
     RT=$(mktemp -d "$XDG_RUNTIME_DIR/gps.XXXXXX")
@@ -259,7 +262,7 @@ PY
     }
     cleanup() {
         local rc=$?
-        if [ -n "$NIRI_PID" ]; then kill "$NIRI_PID" 2>/dev/null || true; wait "$NIRI_PID" 2>/dev/null || true; fi
+        if [ -n "$NIRI_PID" ]; then stop_niri_instance "$NIRI_PID" "${NIRI:-}" "${NIRI_SOCKET:-}"; NIRI_PID=; NIRI_SOCKET=; fi
         stop_weston || rc=1
         remove_runtime_dir || rc=1
         exit "$rc"
@@ -288,7 +291,8 @@ start_nested() {   # $1 config
     sleep 1
 }
 stop_nested() {
-    kill "$NIRI_PID" 2>/dev/null || true; wait "$NIRI_PID" 2>/dev/null || true; NIRI_PID=
+    stop_niri_instance "$NIRI_PID" "${NIRI:-}" "${NIRI_SOCKET:-}"
+    NIRI_PID=; NIRI_SOCKET=
     stop_weston
     rm -f "$RT"/niri.*.sock "$RT/$HOST"; sleep 0.5
 }

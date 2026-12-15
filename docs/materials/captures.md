@@ -251,12 +251,36 @@ and completed comparisons through the headless lane's quiet TTY queue.
 
 | Lane | Harnesses in `scripts/capture/` |
 | --- | --- |
-| `pixels` | `glass-edge-sheet.sh`, `glass-noise-layers-smoke.sh` |
+| `pixels` | `glass-edge-sheet.sh`, `glass-key-light-sheet.sh`, `glass-noise-layers-smoke.sh` |
 | `headless` | `glass-aurora-smoke.sh`, `glass-iridescence-smoke.sh`, `glass-noise-site-smoke.sh`, `glass-render-order-smoke.sh`, `noise-layers-cost.sh`, `noise-placement-cost.sh`, `hidden-window-attribution.sh`, `material-signals-cases.sh`, `view-tilt-cost.sh`, `focus-swap-clips.sh`, `drag-lag-clips.sh`, `ring-motion-clips.sh` |
 | `headless` or `dedicated` | `optic-settling-smoke.sh prepare\|pilot\|matrix [--lane headless\|dedicated]`; a `matrix` needs `PILOT_DIR`, and `CASES` limits a development run, which never passes as a pilot |
 | no `capture.json` | `glass-parameter-sweep.sh`, `noctalia-surfaces.sh` |
 
-Support files: `vt-lib.sh` (verified `chvt` switching), `clip-lib.sh` (the
+### Attention light sheet
+
+The attention light's sheet and clips use no lane: the frames are rendered on
+a frozen clock by the `#[ignore]`d test `sheet_frames` in
+`src/tests/attention_light.rs`, so a row steps exactly as the compositor
+would redraw it. `ATTENTION_LIGHT_DUMP=<dir>` names the frame directory;
+`ATTENTION_LIGHT_ROWS=control` writes only the control rows, for a checkout
+of the revision the sheet compares against (the test file is copied into it),
+and a comma-separated list of row names writes those rows alone.
+`scripts/capture/attention_light_sheet.py <dump> <out> [--control <dump>]`
+then writes the labelled stills (each row at rest and at the end of its
+swing, at real size and 3x; without a control the `default` row is the
+marked baseline), the strip of levels (the light at rest at each signal
+level and over an opaque window) and the clips; it needs Pillow, numpy and
+ffmpeg.
+
+```sh
+ATTENTION_LIGHT_DUMP=<dir> just test-one -p niri --run-ignored only \
+    -E 'test(/tests::attention_light::sheet_frames/)'
+```
+
+Support files: `vt-lib.sh` (verified `chvt` switching), `niri-stop-lib.sh`
+(clean IPC `action quit` shutdown with bounded `TERM`/`KILL` fallback and
+dead-PID `/tmp/.X*-lock` and `/tmp/.X11-unix/X*` cleanup; generated harness
+configs also set `xwayland-satellite { off; }`), `clip-lib.sh` (the
 side-effect-free helpers the three clip fixtures source: launch-local log
 slicing, renderer verification and the post-build load wait; each fixture
 keeps its own lifecycle), `idle-inhibit-client.c`

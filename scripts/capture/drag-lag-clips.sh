@@ -60,10 +60,7 @@ stop_nested() {
         kill "$VDRAG_PID" 2>/dev/null || true; wait "$VDRAG_PID" 2>/dev/null || true; VDRAG_PID=
     fi
     if [ -n "$NIRI_PID" ]; then
-        if [ -S "$NIRI_SOCKET" ]; then msg action quit --skip-confirmation >/dev/null 2>&1 || true; fi
-        for _ in $(seq 50); do pid_running "$NIRI_PID" || break; sleep 0.1; done
-        if pid_running "$NIRI_PID"; then kill "$NIRI_PID" 2>/dev/null || true; fi
-        wait "$NIRI_PID" 2>/dev/null || true
+        stop_niri_instance "$NIRI_PID" "$NIRI" "${NIRI_SOCKET:-}"
         NIRI_PID=; NIRI_SOCKET=
     fi
     if [ -n "$UNIT" ]; then
@@ -107,6 +104,7 @@ window-rule { match app-id="^(kitty|vdrag)$"; material "tg"; }
 window-rule { match app-id="^vdrag$"; open-floating ${FLOAT:-false}; }
 layout { focus-ring { off; }; gaps 24; }
 hotkey-overlay { skip-at-startup; }
+xwayland-satellite { off; }
 signal { idle-after-ms 0; }
 spawn-at-startup "swaybg" "-i" "$CHECKER"
 spawn-at-startup "kitty" "-o" "cursor_blink_interval=0" "-o" "background_opacity=0.6" "--hold" "true"
@@ -122,7 +120,7 @@ clip_await_load
 capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basename "$0")" \
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
 capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
-    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$0" --input "$VDRAG" \
+    --input "$ROOT/scripts/capture/clip-lib.sh" --input "$ROOT/scripts/capture/niri-stop-lib.sh" --input "$0" --input "$VDRAG" \
     --input "$OUT/tiled.kdl" --input "$OUT/floating.kdl" || fail "identity refused"
 
 # --- nested instance ---------------------------------------------------------

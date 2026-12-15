@@ -7,6 +7,8 @@
 # launch, teardown, release) and owns `capture_meta` and `fail`, which the
 # helpers below call at use time.
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/niri-stop-lib.sh"
+
 # $1 = log path; prints its size in bytes, 0 when absent. Both niri.log and
 # weston.log are appended across launches, so a launch records its offsets
 # before starting the compositor.

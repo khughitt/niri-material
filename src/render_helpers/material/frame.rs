@@ -107,6 +107,10 @@ pub struct GlassSignalInputs {
     /// `attenuation-color` after the accent tint (docs/materials/glass-optics.md#accent-tint);
     /// the configured color, bit for bit, when untinted.
     pub attenuation_color: [f32; 4],
+    /// The key light's colour after it takes the accent's hue
+    /// (docs/materials/glass-optics.md#key-light); `key-light-color`, bit for
+    /// bit, when it takes none.
+    pub key_light: [f32; 3],
     pub samples: u8,
     pub impulses: [ImpulseFrame; 4],
 }
@@ -118,6 +122,7 @@ impl GlassSignalInputs {
             chromatic_aberration: glass.chromatic_aberration,
             distortion: glass.distortion,
             attenuation_color: glass.attenuation_color.to_array_unpremul(),
+            key_light: key_light_rgb(glass),
             samples: tap_count(glass.anisotropic_blur, glass.chromatic_aberration),
             impulses: Default::default(),
         }
@@ -161,6 +166,11 @@ pub fn glass_signal_inputs(
             glass.attenuation_distance,
             frame.tint_chroma,
             response.accent_tint * f64::from(frame.presence),
+        ),
+        key_light: key_light_toward(
+            key_light_rgb(glass),
+            frame.accent,
+            response.key_light_accent as f32 * frame.presence,
         ),
         samples: tap_count(glass.anisotropic_blur, chromatic_aberration),
         impulses,
@@ -263,13 +273,61 @@ pub struct JellyUniforms {
     pub time: f32,
 }
 
+/// The direction toward the key light for `azimuth` degrees clockwise from
+/// up, element-local with y down, scaled so its larger component is 1; the
+/// shader normalizes it. At the neutral 315 that is the diagonal `[-1, -1]`
+/// exactly, so neutral glass renders bit for bit as it did before the
+/// parameter existed (docs/materials/glass-optics.md#key-light). Scaled by
+/// the face's half extents it is also the rim point the attention light
+/// rests at: the corner for a diagonal light, an edge's middle for a square one.
+pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
+    let (sin, cos) = azimuth.to_radians().sin_cos();
+    let (x, y) = (sin as f32, -cos as f32);
+    let scale = x.abs().max(y.abs());
+    [x / scale, y / scale]
+}
+
+/// The key light's colour as the shader multiplies it into the glint and the
+/// edge highlight: linear RGB, alpha ignored. The neutral white is exactly 1
+/// in every channel, the factor the shader had before the parameter existed.
+pub fn key_light_rgb(glass: &ResolvedGlass) -> [f32; 3] {
+    color_linear(glass.key_light_color)
+}
+
+/// The key light turned toward the signal accent's hue by `weight`
+/// (`key-light-accent × presence`). The accent gives its hue and saturation
+/// only: it is scaled to the key light's own strongest channel, so a dark
+/// accent does not dim the glint and a dim key light stays dim. Weight 0, no
+/// accent and a black accent return `key` bit for bit.
+pub fn key_light_toward(key: [f32; 3], accent: Option<[f32; 3]>, weight: f32) -> [f32; 3] {
+    let Some(accent) = accent else { return key };
+    let peak = accent[0].max(accent[1]).max(accent[2]);
+    if weight <= 0. || peak < 1e-6 {
+        return key;
+    }
+    let strength = key[0].max(key[1]).max(key[2]);
+    let w = weight.min(1.);
+    // Exact at both ends: the configured colour at 0, the accent's at 1.
+    [0, 1, 2].map(|i| key[i] * (1. - w) + accent[i] / peak * strength * w)
+}
+
+/// The attention light's linear gain at full level and intensity 1: half of
+/// full white, art-directed like the sweep's.
+pub const ATTENTION_BASE: f32 = 0.5;
+
 /// Uniform values for the signal responses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalUniforms {
     pub accent: [f32; 4],
     pub level: f32,
     pub breath: f32,
-    pub light: [f32; 3],
+    /// The attention light (docs/materials/signals.md#attention-light): its
+    /// centre's offset from where the key light strikes the rim, as a signed
+    /// fraction of the face's perimeter, its Gaussian radius along the rim
+    /// and its radius across it, px; a zero radius across is unconfined.
+    pub attention: [f32; 3],
+    /// The attention light's colour times its gain, linear RGB; zero is no light.
+    pub attention_light: [f32; 3],
     pub impulse_env: [f32; 4],
     pub impulse_prog: [f32; 4],
     pub impulse_rgb: [[f32; 3]; 4],
@@ -292,7 +350,12 @@ impl SignalUniforms {
             accent: [0.; 4],
             level: 0.,
             breath: 0.,
-            light: [-1., -1., 0.],
+            attention: [
+                0.,
+                response.attention_softness as f32,
+                response.attention_width as f32,
+            ],
+            attention_light: [0.; 3],
             impulse_env: [0.; 4],
             impulse_prog: [0.; 4],
             impulse_rgb: [[0.; 3]; 4],
@@ -318,15 +381,19 @@ impl SignalUniforms {
     pub fn from_frame(
         frame: &SignalFrame,
         glass_signal: &GlassSignalInputs,
+        glass: &ResolvedGlass,
         response: &niri_config::ResolvedResponse,
     ) -> Self {
-        let light = if response.attention == niri_config::AttentionResponse::RimOrbit {
-            let base = -3. * std::f32::consts::FRAC_PI_4;
-            let sway = frame.level * std::f32::consts::FRAC_PI_2 * (2. * frame.breath - 1.) / 2.;
-            let angle = base + sway;
-            [angle.cos(), angle.sin(), frame.level]
+        // The attention light: the key light's colour, or the accent's as far
+        // as it is present, at a gain the level, the intensity and a flash set.
+        let attention_light = if response.attention == niri_config::AttentionResponse::RimOrbit {
+            let key = key_light_rgb(glass);
+            let accent = frame.accent.unwrap_or(key);
+            let gain =
+                ATTENTION_BASE * response.attention_intensity as f32 * frame.level * frame.blink;
+            [0, 1, 2].map(|i| (key[i] + (accent[i] - key[i]) * frame.presence) * gain)
         } else {
-            [-1., -1., 0.]
+            [0.; 3]
         };
         let mut impulse_rgb = [[0.; 3]; 4];
         let mut impulse_env = [0.; 4];
@@ -348,7 +415,12 @@ impl SignalUniforms {
             },
             level: frame.level,
             breath: frame.breath,
-            light,
+            attention: [
+                frame.swing,
+                response.attention_softness as f32,
+                response.attention_width as f32,
+            ],
+            attention_light,
             impulse_env,
             impulse_prog,
             impulse_rgb,
@@ -412,6 +484,7 @@ pub struct GlassSignalFingerprint {
     chromatic_q: i32,
     distortion_q: i32,
     attenuation_q: [i32; 3],
+    key_light_q: [i32; 3],
     samples: u8,
 }
 
@@ -429,6 +502,7 @@ impl GlassSignalFingerprint {
             distortion_q: (glass_signal.distortion * 1024.).round() as i32,
             attenuation_q: [0, 1, 2]
                 .map(|i| (glass_signal.attenuation_color[i] * 1024.).round() as i32),
+            key_light_q: glass_signal.key_light.map(|v| (v * 1024.).round() as i32),
             samples: glass_signal.samples,
         }
     }
@@ -444,26 +518,69 @@ fn uv_rect(inner: Rectangle<f64, Logical>, area: Rectangle<f64, Logical>) -> [f3
     ]
 }
 
+/// Minimum uniform inflation so the slab silhouette covers every point of the
+/// window geometry (corners included) with full anti-aliased coverage
+/// (`d <= -eps`) whenever `bevel > 0`.
+///
+/// For far-side slab margins `m_x = inflate - ox`, `m_y = inflate - oy` and
+/// outer corner radius `r_inner + chamfer` (with `r_inner <= r_win` and
+/// `chamfer <= bevel`), containing the window's rounded rectangle inside
+/// `{p : sd_slab(p) <= -eps}` reduces — independently of all four corner
+/// radii — to `m_x >= eps`, `m_y >= eps`, and
+/// `max(delta - (m_x - eps), 0)^2 + max(delta - (m_y - eps), 0)^2 <= delta^2`,
+/// where `delta = (bevel - eps).max(0)`.
+fn coverage_inflate(bevel: f64, ox: f64, oy: f64, eps: f64) -> f64 {
+    if bevel <= 0. {
+        return 0.;
+    }
+    let delta = (bevel - eps).max(0.);
+    let diff = (ox - oy).abs();
+    if diff >= delta {
+        ox.max(oy) + eps
+    } else {
+        let half_diff = 0.5 * diff;
+        bevel + 0.5 * (ox + oy) - (0.5 * delta * delta - half_diff * half_diff).sqrt()
+    }
+}
+
+/// Physical-pixel-aligned uniform inflation and translation for `glass`.
+fn slab_inflate_and_offset(glass: &ResolvedGlass, scale: f64) -> (f64, Point<f64, Logical>) {
+    let ceil = |v: f64| (v * scale).ceil() / scale;
+    let round = |v: f64| (v * scale).round() / scale;
+
+    let offset = Point::<f64, Logical>::from((round(glass.offset_x), round(glass.offset_y)));
+    let base_inflate = glass.bevel - glass.offset_x.abs().max(glass.offset_y.abs());
+    let aa = if glass.bevel > 0. { 1. / scale } else { 0. };
+    let cover = coverage_inflate(glass.bevel, offset.x.abs(), offset.y.abs(), aa);
+    let inflate = ceil(base_inflate.max(cover));
+    (inflate, offset)
+}
+
+/// Maximum distance the resting slab extends past the window geometry on any
+/// side, in logical px. Used by visibility/culling checks (`slab_in_view`) as a
+/// superset of the drawn slab.
+pub fn slab_reach(glass: &ResolvedGlass, scale: f64) -> f64 {
+    let (inflate, offset) = slab_inflate_and_offset(glass, scale);
+    inflate + offset.x.abs().max(offset.y.abs())
+}
+
 /// Computes the element frame for a window at `win_geo` whose rendered
 /// texture covers `tex_geo` (both absolute logical rects).
 ///
-/// The slab is the window rect inflated by `bevel - max(|offset-x|,
-/// |offset-y|)` on every side, then slid by (`offset-x`, `offset-y`), so the
-/// chamfer spans the whole widest visible band. The inflation is aligned to
-/// physical pixels the way Shadow's is, so the element geometry and damage
-/// stay exact.
+/// The slab is the window rect inflated uniformly by at least
+/// `bevel - max(|offset-x|, |offset-y|)` and at least the corner-and-AA
+/// coverage minimum (`coverage_inflate`), rounded up to physical pixels, then
+/// slid by the rounded (`offset-x`, `offset-y`). That preserves the pane shift
+/// while guaranteeing the whole window geometry (corners included) sits inside
+/// full slab coverage. The inflation is aligned to physical pixels the way
+/// Shadow's is, so the element geometry and damage stay exact.
 pub fn material_frame(
     win_geo: Rectangle<f64, Logical>,
     tex_geo: Rectangle<f64, Logical>,
     glass: &ResolvedGlass,
     scale: f64,
 ) -> MaterialFrame {
-    let ceil = |v: f64| (v * scale).ceil() / scale;
-    let round = |v: f64| (v * scale).round() / scale;
-
-    let offset_max = glass.offset_x.abs().max(glass.offset_y.abs());
-    let inflate = ceil(glass.bevel - offset_max);
-    let offset = Point::<f64, Logical>::from((round(glass.offset_x), round(glass.offset_y)));
+    let (inflate, offset) = slab_inflate_and_offset(glass, scale);
     let slab = Rectangle::new(
         win_geo.loc - Point::from((inflate, inflate)) + offset,
         win_geo.size + Size::from((inflate * 2., inflate * 2.)),
@@ -644,6 +761,8 @@ pub(super) fn accent_frame(
         accent,
         level: 1. / 3.,
         breath: 0.,
+        swing: 0.,
+        blink: 1.,
         impulses: Default::default(),
         presence,
         tint_chroma: accent.map(crate::render_helpers::signal::accent_chroma),
@@ -848,19 +967,19 @@ mod tests {
 
         let frame = material_frame(win, win, &glass, 1.);
 
-        // inflate = 12 - 6 = 6, then slid by 6: the slab's top-left lands on
-        // the window's top-left and the band is entirely right/bottom.
+        // Coverage minimum at bevel 12, offset (6, 6), scale 1 (aa = 1):
+        // 12 + 6 - sqrt(11^2 / 2) = 10.222 -> ceil = 11, then slid by (6, 6),
+        // leaving +5 margin on top/left (clearing the outer corner arc + AA)
+        // and +17 on right/bottom while keeping the exact (6, 6) center shift.
         assert_eq!(
             frame.area,
-            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+            Rectangle::new(Point::new(95., 45.), Size::new(222., 122.))
         );
         assert_eq!(frame.chamfer, 12.);
     }
 
     #[test]
-    fn material_frame_defaults_match_the_pre_change_geometry() {
-        // Pins the re-parameterization: the shipped defaults
-        // produce exactly the frame the old lip 6 / shift 6 constants did.
+    fn material_frame_defaults_cover_window_with_shipped_shift() {
         let glass = ResolvedGlass::default();
         let win = Rectangle::new(Point::new(100., 50.), Size::new(200., 100.));
 
@@ -868,28 +987,196 @@ mod tests {
 
         assert_eq!(
             frame.area,
-            Rectangle::new(Point::new(100., 50.), Size::new(212., 112.))
+            Rectangle::new(Point::new(95., 45.), Size::new(222., 122.))
         );
         assert_eq!(frame.chamfer, 12.);
+        assert_eq!(slab_reach(&glass, 1.), 17.);
     }
 
     #[test]
     fn material_frame_clamps_the_chamfer_on_a_tiny_window() {
-        let tiny = Rectangle::new(Point::new(0., 0.), Size::new(8., 8.));
+        let tiny = Rectangle::new(Point::new(0., 0.), Size::new(4., 4.));
         let mut glass = ResolvedGlass::default();
         glass.bevel = 12.;
 
         // Zero offset inflates by the whole bevel, so the slab always grows
-        // faster than the band: 8x8 becomes 32x32, half 16, cap 15. The clamp
-        // is unreachable this way no matter how large the bevel gets.
+        // faster than the band: 4x4 becomes 28x28, half 14, cap 13 >= 12.
         glass.offset_x = 0.;
         glass.offset_y = 0.;
         assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 12.);
 
-        // Offsetting by the full bevel drops the inflation to zero, so the
-        // slab stays 8x8: half is 4 and the band the shader draws is 3.
-        glass.offset_x = 12.;
-        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 3.);
+        // A moderate offset (3, 3) still uses base inflate = 9 (exceeding the
+        // coverage minimum 7.22), so 4x4 becomes 22x22: half is 11 and the
+        // band the shader draws clamps to 10.
+        glass.offset_x = 3.;
+        glass.offset_y = 3.;
+        assert_eq!(material_frame(tiny, tiny, &glass, 1.).chamfer, 10.);
+    }
+
+    /// Mirrors `fitRadii` in `prelude.frag` (CSS corner-overlap fitting).
+    fn fit_radii(r: [f64; 4], half_ext: DVec2) -> [f64; 4] {
+        let edge = 2. * half_ext;
+        let k = (edge.x / (r[0] + r[1]).max(1e-6))
+            .min(edge.x / (r[3] + r[2]).max(1e-6))
+            .min(edge.y / (r[0] + r[3]).max(1e-6))
+            .min(edge.y / (r[1] + r[2]).max(1e-6))
+            .min(1.);
+        r.map(|v| v * k)
+    }
+
+    #[test]
+    fn slab_always_covers_the_whole_window_geometry() {
+        use super::super::bevel::sd_rounded_box;
+
+        let check_case = |win: Rectangle<f64, Logical>,
+                          glass: &ResolvedGlass,
+                          radii: [f64; 4],
+                          scale: f64| {
+            let frame = material_frame(win, win, glass, scale);
+            let slab_half = DVec2::new(frame.slab.size.w / 2., frame.slab.size.h / 2.);
+            let slab_center = DVec2::new(
+                frame.slab.loc.x + slab_half.x,
+                frame.slab.loc.y + slab_half.y,
+            );
+            let win_half = DVec2::new(win.size.w / 2., win.size.h / 2.);
+            let win_center = DVec2::new(win.loc.x + win_half.x, win.loc.y + win_half.y);
+
+            // Pane shift is preserved: the slab center still translates by the rounded offset.
+            let expected_shift = DVec2::new(
+                (glass.offset_x * scale).round() / scale,
+                (glass.offset_y * scale).round() / scale,
+            );
+            let got_shift = slab_center - win_center;
+            assert!(
+                    (got_shift - expected_shift).length() < 1e-9,
+                    "shift lost for bevel={} off=({}, {}) scale={scale}: got {got_shift}, want {expected_shift}",
+                    glass.bevel,
+                    glass.offset_x,
+                    glass.offset_y
+                );
+
+            // Fit window corner radii to the window (as the tile passes `mat_corner_radius`),
+            // then to the slab face box (as `slabSurface` does).
+            let win_r = fit_radii(radii, win_half);
+            let chamfer = f64::from(frame.chamfer);
+            let inner_r = fit_radii(win_r, slab_half - DVec2::splat(chamfer));
+            let outer_r = inner_r.map(|r| r + chamfer);
+
+            // For bevel > 0, require full coverage (`d <= -1/scale`, i.e. `coverage == 1`)
+            // across the entire window rounded box; for bevel == 0, `d <= 0`.
+            let max_d = if glass.bevel > 0. { -1. / scale } else { 0. };
+
+            // Check straight-edge midpoints and dense samples along all four corner arcs.
+            let mut worst = f64::NEG_INFINITY;
+            let mut worst_pt = DVec2::ZERO;
+            let mut sample = |p: DVec2| {
+                let d = sd_rounded_box(p - slab_center, slab_half, outer_r);
+                if d > worst {
+                    worst = d;
+                    worst_pt = p;
+                }
+            };
+
+            // Midpoints of the four window edges.
+            sample(win_center + DVec2::new(-win_half.x, 0.));
+            sample(win_center + DVec2::new(win_half.x, 0.));
+            sample(win_center + DVec2::new(0., -win_half.y));
+            sample(win_center + DVec2::new(0., win_half.y));
+
+            // All four corners: TL (r[0]), TR (r[1]), BR (r[2]), BL (r[3]).
+            let corners = [
+                (DVec2::new(-1., -1.), win_r[0]),
+                (DVec2::new(1., -1.), win_r[1]),
+                (DVec2::new(1., 1.), win_r[2]),
+                (DVec2::new(-1., 1.), win_r[3]),
+            ];
+            for (sign, r) in corners {
+                let arc_center = win_center + sign * (win_half - DVec2::splat(r));
+                for i in 0..=32 {
+                    let a = std::f64::consts::FRAC_PI_2 * f64::from(i) / 32.;
+                    let p = arc_center + sign * DVec2::new(a.cos() * r, a.sin() * r);
+                    sample(p);
+                }
+            }
+
+            // Also verify physical pixel centers inside the window's rounded box
+            // along a band near each edge.
+            let px = 1. / scale;
+            let x0 = (win.loc.x * scale).floor() as i64;
+            let x1 = ((win.loc.x + win.size.w) * scale).ceil() as i64;
+            let y0 = (win.loc.y * scale).floor() as i64;
+            let y1 = ((win.loc.y + win.size.h) * scale).ceil() as i64;
+            let margin_px = 40i64;
+            for iy in y0..y1 {
+                let near_y = iy < y0 + margin_px || iy >= y1 - margin_px;
+                for ix in x0..x1 {
+                    if !near_y && ix >= x0 + margin_px && ix < x1 - margin_px {
+                        continue;
+                    }
+                    let p = DVec2::new((ix as f64 + 0.5) * px, (iy as f64 + 0.5) * px);
+                    if sd_rounded_box(p - win_center, win_half, win_r) <= 0. {
+                        sample(p);
+                    }
+                }
+            }
+
+            assert!(
+                worst <= max_d + 1e-9,
+                "window point {worst_pt} outside slab coverage (d={worst:.4} > {max_d:.4}) \
+                     for bevel={} off=({}, {}) radii={radii:?} scale={scale} slab={:?}",
+                glass.bevel,
+                glass.offset_x,
+                glass.offset_y,
+                frame.slab
+            );
+        };
+
+        let win = Rectangle::new(Point::new(100., 80.), Size::new(200., 120.));
+
+        // 1. Live prism.kdl case from material-b8f1a9 (bevel 14, offset -4/-8, radius 20).
+        let live = ResolvedGlass {
+            bevel: 14.,
+            offset_x: -4.,
+            offset_y: -8.,
+            ..ResolvedGlass::default()
+        };
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            check_case(win, &live, [20.; 4], scale);
+        }
+
+        // 2. Sweep of bevels, offsets up to bevel (both signs, both axes), corner radii (sharp,
+        //    uniform, stadium, asymmetric), and integer + fractional scales.
+        let radii_cases: [[f64; 4]; 6] = [
+            [0.; 4],
+            [8.; 4],
+            [20.; 4],
+            [60.; 4],
+            [0., 20., 0., 20.],
+            [20., 0., 12., 4.],
+        ];
+        let win_frac = Rectangle::new(Point::new(100.4, 80.8), Size::new(180., 110.));
+        for bevel in [0., 0.5, 6., 12., 14.] {
+            let fracs: &[f64] = if bevel == 0. {
+                &[0.]
+            } else {
+                &[-1., -0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75, 1.]
+            };
+            for &fx in fracs {
+                for &fy in fracs {
+                    let glass = ResolvedGlass {
+                        bevel,
+                        offset_x: bevel * fx,
+                        offset_y: bevel * fy,
+                        ..ResolvedGlass::default()
+                    };
+                    for &radii in &radii_cases {
+                        check_case(win, &glass, radii, 1.);
+                    }
+                    check_case(win_frac, &glass, [20., 0., 12., 4.], 1.25);
+                    check_case(win_frac, &glass, [20.; 4], 1.5);
+                }
+            }
+        }
     }
 
     #[test]
@@ -932,6 +1219,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            swing: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
@@ -982,40 +1271,6 @@ mod tests {
     }
 
     #[test]
-    fn rim_light_only_moves_under_rim_orbit() {
-        use niri_config::{AttentionResponse, ResolvedResponse};
-
-        use crate::render_helpers::signal::SignalFrame;
-
-        let frame = SignalFrame {
-            accent: Some([1., 0.5, 0.]),
-            level: 1.,
-            breath: 1.,
-            impulses: Default::default(),
-            presence: 1.,
-            tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
-            focus: 0.,
-            beam: BeamFrame::REST,
-        };
-        let g = glass_signal_inputs(
-            &frame,
-            &ResolvedGlass::default(),
-            &niri_config::ResolvedResponse::default(),
-        );
-        let mut r = ResolvedResponse::default();
-        for (attention, moves) in [
-            (AttentionResponse::RimOrbit, true),
-            (AttentionResponse::RingPulse, false),
-            (AttentionResponse::None, false),
-        ] {
-            r.attention = attention;
-            let u = SignalUniforms::from_frame(&frame, &g, &r);
-            let quiet = SignalUniforms::quiet(&r).light;
-            assert_eq!(u.light != quiet, moves, "{attention:?}");
-        }
-    }
-
-    #[test]
     fn glass_signal_inputs_leaves_sweep_alone() {
         use niri_config::ImpulseResponse as R;
 
@@ -1025,6 +1280,8 @@ mod tests {
             accent: None,
             level: 0.,
             breath: 0.,
+            swing: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.,
             tint_chroma: None,
@@ -1115,6 +1372,8 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
+            swing: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.25,
             tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
@@ -1130,7 +1389,7 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.accent,
             [1., 0.5, 0., 0.25],
@@ -1139,12 +1398,21 @@ mod tests {
         assert_eq!(u.focus, [1., 1234.5, 0.5, 1.], "focus, head, env, decay");
         assert_eq!(u.ring, [8., 2.6, 1., 1.]);
         r.ring_rest = 0.;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring[3], 0.);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).ring[3],
+            0.
+        );
         r.ring_accent = 0.;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).ring_accent, 0.);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).ring_accent,
+            0.
+        );
 
         r.focus = FocusResponse::None;
-        assert_eq!(SignalUniforms::from_frame(&frame, &g, &r).response[2], 0);
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r).response[2],
+            0
+        );
 
         // All four accent/focus selector combinations reach the shader independently.
         use niri_config::AccentResponse;
@@ -1156,7 +1424,7 @@ mod tests {
         ] {
             r.accent = accent;
             r.focus = focus;
-            let u = SignalUniforms::from_frame(&frame, &g, &r);
+            let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
             assert_eq!([u.response[0], u.response[2]], want, "{accent:?} {focus:?}");
         }
     }
@@ -1172,6 +1440,8 @@ mod tests {
             accent: Some([1., 0.5, 0.]),
             level: 0.,
             breath: 0.,
+            swing: 0.,
+            blink: 1.,
             impulses: Default::default(),
             presence: 0.5,
             tint_chroma: Some(crate::render_helpers::signal::accent_chroma([1., 0.5, 0.])),
@@ -1195,7 +1465,7 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.impulse_rgb[0],
             [0.5, 0.25, 0.],
@@ -1214,7 +1484,7 @@ mod tests {
             &ResolvedGlass::default(),
             &niri_config::ResolvedResponse::default(),
         );
-        let u = SignalUniforms::from_frame(&frame, &g, &r);
+        let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
         assert_eq!(
             u.impulse_rgb[0],
             [1., 1., 1.],
@@ -1223,37 +1493,293 @@ mod tests {
     }
 
     #[test]
-    fn the_signal_light_is_never_vertical() {
-        // The glint and edge-highlight normalize the light's xy.
-        for attention in [
-            niri_config::AttentionResponse::None,
-            niri_config::AttentionResponse::RimOrbit,
-        ] {
-            let r = niri_config::ResolvedResponse {
-                attention,
-                ..niri_config::ResolvedResponse::default()
+    fn the_neutral_key_light_uploads_exact_white() {
+        // The colour multiplies the glint and the highlight, so anything but
+        // exactly 1 would shift neutral glass from the build before.
+        assert_eq!(key_light_rgb(&ResolvedGlass::default()), [1.; 3]);
+        let amber = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0x9a, 0x3c, 0x40),
+            ..ResolvedGlass::default()
+        };
+        let [r, g, b] = key_light_rgb(&amber);
+        assert!(
+            r == 1. && g < 0.4 && b < 0.1,
+            "linear amber, alpha ignored: {r} {g} {b}"
+        );
+    }
+
+    #[test]
+    fn the_key_light_takes_the_accents_hue_as_far_as_asked() {
+        use niri_config::ResolvedResponse;
+
+        let sun = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0xd9, 0xa0, 0xff),
+            ..ResolvedGlass::default()
+        };
+        let configured = key_light_rgb(&sun);
+        let at = |glass: &ResolvedGlass, accent, presence, share| {
+            let response = ResolvedResponse {
+                key_light_accent: share,
+                ..Default::default()
             };
-            for level in [0., 0.5, 1.] {
-                for breath in [0., 0.5, 1.] {
-                    let frame = SignalFrame {
-                        accent: None,
-                        level,
-                        breath,
-                        impulses: Default::default(),
-                        presence: 0.,
-                        tint_chroma: None,
-                        focus: 0.,
-                        beam: BeamFrame::REST,
-                    };
-                    let g = glass_signal_inputs(&frame, &ResolvedGlass::default(), &r);
-                    let [x, y, _] = SignalUniforms::from_frame(&frame, &g, &r).light;
-                    assert!(
-                        x.hypot(y) >= 0.99,
-                        "{attention:?} {level} {breath}: ({x}, {y})"
-                    );
-                }
+            glass_signal_inputs(&accent_frame(accent, presence), glass, &response).key_light
+        };
+        // A dim blue: the key light takes its hue, never its darkness.
+        let blue = Some([0.05, 0.1, 0.5]);
+
+        // Off, absent, or with nothing to take, the upload is the configured
+        // colour bit for bit.
+        assert_eq!(GlassSignalInputs::quiet(&sun).key_light, configured);
+        assert_eq!(at(&sun, blue, 1., 0.), configured, "off");
+        assert_eq!(at(&sun, blue, 0., 1.), configured, "accent absent");
+        assert_eq!(at(&sun, None, 1., 1.), configured, "no accent");
+        assert_eq!(
+            at(&sun, Some([0.; 3]), 1., 1.),
+            configured,
+            "a black accent"
+        );
+        assert_eq!(
+            at(&ResolvedGlass::default(), blue, 1., 0.),
+            [1.; 3],
+            "the neutral white stays exactly 1"
+        );
+
+        // Fully taken: the accent scaled to the key light's strongest channel.
+        assert_eq!(at(&sun, blue, 1., 1.), [0.1, 0.2, 1.]);
+        // Half way, by the share or by presence alike.
+        let half = [0, 1, 2].map(|i| (configured[i] + [0.1, 0.2, 1.][i]) / 2.);
+        for mixed in [at(&sun, blue, 1., 0.5), at(&sun, blue, 0.5, 1.)] {
+            for i in 0..3 {
+                assert!((mixed[i] - half[i]).abs() < 1e-6, "{mixed:?} {half:?}");
             }
         }
+
+        // A dim key light stays dim under the accent.
+        let dim = ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xbc, 0xbc, 0xbc, 0xff),
+            ..ResolvedGlass::default()
+        };
+        let strength = key_light_rgb(&dim)[0];
+        let lit = at(&dim, blue, 1., 1.);
+        assert!(strength < 0.6, "{strength}");
+        assert_eq!(lit[2], strength);
+        assert!((lit[0] - 0.1 * strength).abs() < 1e-6, "{lit:?}");
+    }
+
+    #[test]
+    fn a_key_light_that_takes_the_accent_commits_damage() {
+        use niri_config::ResolvedResponse;
+
+        let glass = ResolvedGlass::default();
+        let at = |presence| {
+            let r = ResolvedResponse {
+                key_light_accent: 1.,
+                ..Default::default()
+            };
+            let frame = accent_frame(Some([1., 0.133, 0.]), presence);
+            GlassSignalFingerprint::quantize(&glass_signal_inputs(&frame, &glass, &r))
+        };
+        assert_ne!(at(0.), at(1.));
+        assert_eq!(at(0.5), at(0.5));
+    }
+
+    #[test]
+    fn the_key_light_direction_points_at_its_azimuth() {
+        assert_eq!(
+            key_light_direction(315.),
+            [-1., -1.],
+            "the neutral azimuth is the exact diagonal the shader normalized before the parameter"
+        );
+        for (azimuth, want) in [
+            (0., [0., -1.]),
+            (90., [1., 0.]),
+            (180., [0., 1.]),
+            (270., [-1., 0.]),
+            (360., [0., -1.]),
+            (135., [1., 1.]),
+        ] {
+            let [x, y] = key_light_direction(azimuth);
+            assert!(
+                (x - want[0]).abs() < 1e-6 && (y - want[1]).abs() < 1e-6,
+                "{azimuth}: ({x}, {y})"
+            );
+        }
+    }
+
+    fn attention_frame(level: f32, swing: f32) -> SignalFrame {
+        SignalFrame {
+            accent: None,
+            level,
+            breath: 0.,
+            swing,
+            blink: 1.,
+            impulses: Default::default(),
+            presence: 0.,
+            tint_chroma: None,
+            focus: 0.,
+            beam: BeamFrame::REST,
+        }
+    }
+
+    fn attention_uniforms(
+        frame: &SignalFrame,
+        glass: &ResolvedGlass,
+        response: &niri_config::ResolvedResponse,
+    ) -> SignalUniforms {
+        let g = glass_signal_inputs(frame, glass, response);
+        SignalUniforms::from_frame(frame, &g, glass, response)
+    }
+
+    #[test]
+    fn the_attention_light_is_lit_only_under_rim_orbit() {
+        use niri_config::{AttentionResponse, ResolvedResponse};
+
+        let glass = ResolvedGlass::default();
+        let frame = attention_frame(1., 0.5);
+        let mut r = ResolvedResponse::default();
+        for (attention, lit) in [
+            (AttentionResponse::RimOrbit, true),
+            (AttentionResponse::RingPulse, false),
+            (AttentionResponse::None, false),
+        ] {
+            r.attention = attention;
+            let u = attention_uniforms(&frame, &glass, &r);
+            assert_eq!(u.attention_light != [0.; 3], lit, "{attention:?}");
+        }
+        // A window with no signal carries no light.
+        r.attention = AttentionResponse::RimOrbit;
+        assert_eq!(SignalUniforms::quiet(&r).attention_light, [0.; 3]);
+        assert_eq!(
+            attention_uniforms(&attention_frame(0., 0.5), &glass, &r).attention_light,
+            [0.; 3]
+        );
+    }
+
+    #[test]
+    fn the_attention_light_scales_with_level_intensity_and_blink() {
+        let glass = ResolvedGlass::default();
+        let r = niri_config::ResolvedResponse::default();
+        let gain = |frame: &SignalFrame, r: &niri_config::ResolvedResponse| {
+            attention_uniforms(frame, &glass, r).attention_light
+        };
+        // A white key light at full level and intensity 1: the base gain.
+        assert_eq!(gain(&attention_frame(1., 0.), &r), [ATTENTION_BASE; 3]);
+        assert_eq!(
+            gain(&attention_frame(0.5, 0.), &r),
+            [0.5 * ATTENTION_BASE; 3]
+        );
+        let bright = niri_config::ResolvedResponse {
+            attention_intensity: 2.,
+            ..r
+        };
+        assert_eq!(
+            gain(&attention_frame(1., 0.), &bright),
+            [2. * ATTENTION_BASE; 3]
+        );
+        let off = niri_config::ResolvedResponse {
+            attention_intensity: 0.,
+            ..r
+        };
+        assert_eq!(gain(&attention_frame(1., 0.), &off), [0.; 3]);
+        // A flash blinks it: dark on the off half, full on the on half.
+        let blinked = SignalFrame {
+            blink: 0.,
+            ..attention_frame(1., 0.)
+        };
+        assert_eq!(gain(&blinked, &r), [0.; 3]);
+    }
+
+    #[test]
+    fn the_attention_light_takes_the_accent_or_the_key_light_colour() {
+        use crate::render_helpers::signal::color_linear;
+
+        let r = niri_config::ResolvedResponse::default();
+        let amber = niri_config::Color::from_rgba8_unpremul(0xff, 0x9a, 0x3c, 0xff);
+        let lantern = ResolvedGlass {
+            key_light_color: amber,
+            ..ResolvedGlass::default()
+        };
+        let key = color_linear(amber).map(|v| v * ATTENTION_BASE);
+        assert_eq!(
+            attention_uniforms(&attention_frame(1., 0.), &lantern, &r).attention_light,
+            key
+        );
+        // A present accent replaces the key light's colour; a fading one mixes.
+        let accent = [0.1, 0.6, 1.];
+        let with = |presence| SignalFrame {
+            accent: Some(accent),
+            presence,
+            ..attention_frame(1., 0.)
+        };
+        let full = attention_uniforms(&with(1.), &lantern, &r).attention_light;
+        for i in 0..3 {
+            assert!(
+                (full[i] - accent[i] * ATTENTION_BASE).abs() < 1e-6,
+                "{full:?}"
+            );
+        }
+        let half = attention_uniforms(&with(0.5), &lantern, &r).attention_light;
+        for i in 0..3 {
+            let want = 0.5 * (key[i] + accent[i] * ATTENTION_BASE);
+            assert!((half[i] - want).abs() < 1e-6, "{half:?}");
+        }
+    }
+
+    #[test]
+    fn the_attention_light_takes_the_frames_offset_as_it_is() {
+        // The frame's offset already carries the travel and any ease
+        // (`signal::swing_offset`): the uniform must not scale it again.
+        let glass = ResolvedGlass::default();
+        let r = niri_config::ResolvedResponse {
+            attention_travel: 0.3,
+            attention_softness: 64.,
+            attention_width: 3.,
+            ..Default::default()
+        };
+        for offset in [-0.15, 0., 0.075, 0.5] {
+            let u = attention_uniforms(&attention_frame(1., offset), &glass, &r);
+            assert_eq!(u.attention[0], offset, "{u:?}");
+            assert_eq!(u.attention[1..], [64., 3.]);
+        }
+        assert_eq!(SignalUniforms::quiet(&r).attention, [0., 64., 3.]);
+    }
+
+    #[test]
+    fn the_attention_light_shader_reads_the_same_uniforms() {
+        let attention = include_str!("../shaders/material/attention_light.frag");
+        let glint = include_str!("../shaders/material/glint.frag");
+        let main = include_str!("../shaders/material/main.frag");
+        for line in [
+            "float rest = arcPosition(f, f.faceCenter + mat_key_light_dir * f.faceHalf, 0.0, P);",
+            "vec2 centre = f.faceCenter + arcPoint(f, rest + mat_sig_attention.x * P, 0.0);",
+            "float sigma = mat_sig_attention.y;",
+            "float width = min(mat_sig_attention.z, max(f.innerDist - f.outerDist, 0.0) / 6.0);",
+            "float off = 0.5 * (f.innerDist + f.outerDist);",
+            "return mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;",
+        ] {
+            assert!(
+                attention.contains(line),
+                "attention_light.frag lacks `{line}`"
+            );
+        }
+        assert!(main.contains("emissive += attention_light_light(f);"));
+        // The glint keeps the key light's direction and no longer answers a signal.
+        assert!(glint.contains("normalize(mat_key_light_dir)), 0.0);"));
+        assert!(!glint.contains("mat_sig_light"));
+        assert!(!main.contains("mat_sig_light"));
+    }
+
+    #[test]
+    fn the_glint_and_the_highlight_take_the_key_light_colour() {
+        let glint = include_str!("../shaders/material/glint.frag");
+        let line = "return mat_key_light_color * (f.fresnel * (0.15 + 0.85 * facing));";
+        assert!(glint.contains(line), "glint.frag lacks `{line}`");
+        let highlight = include_str!("../shaders/material/edge_highlight.frag");
+        let line = "return specular + mat_key_light_color * (mat_edge_highlight * tilt * lobe);";
+        assert!(
+            highlight.contains(line),
+            "edge_highlight.frag lacks `{line}`"
+        );
     }
 
     #[test]
