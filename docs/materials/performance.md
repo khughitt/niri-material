@@ -172,8 +172,8 @@ Measured:
   when the default response redrew on the bucket clock too. With that light,
   nested at 60 Hz from a TTY with the desktop stopped (2026-12-14): breathe
   24.0/s, one window or ten; pulse 60.0/s, the output's cap, also at
-  `slowdown 3`; flash 16.0/s, and 0 under `motion "reduced"`. After input
-  ended the idle gate, pulse ran for 5.4 s and then stopped.
+  `slowdown 3`; flash 16.0/s, and 0 under `motion "reduced"`. Input woke an
+  idle pulse for 5.4 s, after which it stopped again.
 - c. The run length is `ring.rs`'s `run_length` at the default speed.
   Tracy redraw counts, nested on llvmpipe (2026-09-21): 0 redraws in the
   12 s after a beam run, and 0 for a focused window whose beam had finished.
