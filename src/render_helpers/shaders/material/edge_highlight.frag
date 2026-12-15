@@ -15,16 +15,16 @@ float ggxPeakRatio(float x, float alpha) {
 // is 22.5 degrees off vertical. `tilt` fades it in from a flat surface, which
 // keeps a rounded face join dark at every roughness. Not multiplied by F: it
 // stands for a bright source. bevel.rs mirrors the weight.
-vec3 edge_highlight_specular(vec3 specular, Surface s) {
+vec3 edge_highlight_specular(vec3 specular, Frag f) {
     if (mat_edge_highlight <= 0.0)
         return specular;
     vec3 l = normalize(vec3(normalize(mat_key_light_dir), 1.0));
     vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));
 #ifdef MATERIAL_VIEW
-    if (g_view_on)
-        h = normalize(l + s.view);
+    if (f.viewOn)
+        h = normalize(l + f.view);
 #endif
-    float tilt = smoothstep(0.0, 1.0, (1.0 - s.structural.z) / (1.0 - h.z));
-    float lobe = ggxPeakRatio(max(dot(s.perturbed, h), 0.0), mat_edge_highlight_alpha);
+    float tilt = smoothstep(0.0, 1.0, (1.0 - f.structural.z) / (1.0 - h.z));
+    float lobe = ggxPeakRatio(max(dot(f.perturbed, h), 0.0), mat_edge_highlight_alpha);
     return specular + mat_key_light_color * (mat_edge_highlight * tilt * lobe);
 }

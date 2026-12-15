@@ -2,7 +2,7 @@
 
 use niri_config::Color;
 
-/// The shader's floor on the attenuation coefficient (`main.frag`, stage 4).
+/// The shader's floor on the attenuation coefficient (stage 4).
 const COEFF_FLOOR: f64 = 0.001;
 
 fn luminance(c: [f64; 3]) -> f64 {

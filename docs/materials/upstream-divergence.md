@@ -57,7 +57,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-245 paths differ: 60 class B (seam), 163 class A (fork-only), 22 class C (scaffolding).
+256 paths differ: 60 class B (seam), 174 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -130,11 +130,11 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/render_helpers/effect_buffer.rs` | B | M | +636/-15 |
 | `src/render_helpers/mod.rs` | B | M | +39/-0 |
 | `src/render_helpers/resize.rs` | B | M | +6/-1 |
-| `src/render_helpers/shaders/mod.rs` | B | M | +633/-1 |
+| `src/render_helpers/shaders/mod.rs` | B | M | +771/-1 |
 | `src/screencasting/mod.rs` | B | M | +1/-0 |
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |
-| `src/tests/mod.rs` | B | M | +15/-0 |
+| `src/tests/mod.rs` | B | M | +16/-0 |
 | `src/utils/xwayland/mod.rs` | B | M | +166/-10 |
 | `src/window/mapped.rs` | B | M | +58/-0 |
 | `src/window/mod.rs` | B | M | +36/-2 |

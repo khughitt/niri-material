@@ -1746,27 +1746,34 @@ mod tests {
 
     #[test]
     fn the_attention_light_shader_reads_the_same_uniforms() {
+        let attention = include_str!("../shaders/material/attention_light.frag");
+        let glint = include_str!("../shaders/material/glint.frag");
         let main = include_str!("../shaders/material/main.frag");
         for line in [
-            "float rest = arcPosition(g_face_center + mat_key_light_dir * g_face_half, 0.0, P);",
-            "vec2 centre = g_face_center + arcPoint(rest + mat_sig_attention.x * P, 0.0);",
+            "float rest = arcPosition(f, f.faceCenter + mat_key_light_dir * f.faceHalf, 0.0, P);",
+            "vec2 centre = f.faceCenter + arcPoint(f, rest + mat_sig_attention.x * P, 0.0);",
             "float sigma = mat_sig_attention.y;",
-            "float width = min(mat_sig_attention.z, max(innerDist - slabDist, 0.0) / 6.0);",
-            "float off = 0.5 * (innerDist + slabDist);",
-            "emissive += mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;",
+            "float width = min(mat_sig_attention.z, max(f.innerDist - f.outerDist, 0.0) / 6.0);",
+            "float off = 0.5 * (f.innerDist + f.outerDist);",
+            "return mat_sig_attention_light * exp(-dot(d, d) / (2.0 * sigma * sigma)) * band;",
         ] {
-            assert!(main.contains(line), "main.frag lacks `{line}`");
+            assert!(
+                attention.contains(line),
+                "attention_light.frag lacks `{line}`"
+            );
         }
+        assert!(main.contains("emissive += attention_light_light(f);"));
         // The glint keeps the key light's direction and no longer answers a signal.
-        assert!(main.contains("normalize(mat_key_light_dir)), 0.0);"));
+        assert!(glint.contains("normalize(mat_key_light_dir)), 0.0);"));
+        assert!(!glint.contains("mat_sig_light"));
         assert!(!main.contains("mat_sig_light"));
     }
 
     #[test]
     fn the_glint_and_the_highlight_take_the_key_light_colour() {
-        let main = include_str!("../shaders/material/main.frag");
-        let line = "vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));";
-        assert!(main.contains(line), "main.frag lacks `{line}`");
+        let glint = include_str!("../shaders/material/glint.frag");
+        let line = "return mat_key_light_color * (f.fresnel * (0.15 + 0.85 * facing));";
+        assert!(glint.contains(line), "glint.frag lacks `{line}`");
         let highlight = include_str!("../shaders/material/edge_highlight.frag");
         let line = "return specular + mat_key_light_color * (mat_edge_highlight * tilt * lobe);";
         assert!(

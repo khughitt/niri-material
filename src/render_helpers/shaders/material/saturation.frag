@@ -1,7 +1,7 @@
 // Optic: saturation (render-pipeline.md stage 3a, behind). Neutral at 1.
 uniform float mat_saturation;
 
-vec3 saturation_behind(vec3 color, vec2 fragCoord) {
+vec3 saturation_behind(vec3 color, Frag f) {
     if (mat_saturation == 1.0)
         return color;
     vec3 encoded = linearToSrgb(color);
