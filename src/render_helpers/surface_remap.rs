@@ -493,25 +493,35 @@ mod tests {
 
     #[test]
     fn the_shader_names_the_face_constants() {
-        let frag = include_str!("shaders/material/main.frag");
+        let main = include_str!("shaders/material/main.frag");
+        let glint = include_str!("shaders/material/glint.frag");
+        let prelude = include_str!("shaders/material/prelude.frag");
         // The constants are tied to the shader text, not to a literal.
         assert!(
-            frag.contains(&format!("fresnel * ({SPECULAR_FLOOR} + 0.85 * facing)")),
-            "SPECULAR_FLOOR {SPECULAR_FLOOR} differs from main.frag"
+            glint.contains(&format!("f.fresnel * ({SPECULAR_FLOOR} + 0.85 * facing)")),
+            "SPECULAR_FLOOR {SPECULAR_FLOOR} differs from glint.frag"
         );
         assert!(
-            frag.contains(&format!(
+            prelude.contains(&format!(
                 "clamp(mat_attenuation_color.rgb, vec3({COEFF_FLOOR}), vec3(1.0))"
             )),
-            "COEFF_FLOOR {COEFF_FLOOR} differs from main.frag"
+            "COEFF_FLOOR {COEFF_FLOOR} differs from prelude.frag"
+        );
+        assert!(
+            glint.contains("return mat_key_light_color * (f.fresnel * (0.15 + 0.85 * facing));"),
+            "glint.frag lacks key-light specular formula"
         );
         for line in [
-            "vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));",
-            "vec3 transmitted = sampled * att * (1.0 - fresnel);",
-            "float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);",
-            "float fresnel = f0 + (1.0 - f0) * pow(1.0 - surfaceCosine, 5.0);",
+            "vec3 specular = glint_light(f);",
+            "vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);",
         ] {
-            assert!(frag.contains(line), "main.frag lacks `{line}`");
+            assert!(main.contains(line), "main.frag lacks `{line}`");
+        }
+        for line in [
+            "float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);",
+            "f.fresnel = f0 + (1.0 - f0) * pow(1.0 - f.cosine, 5.0);",
+        ] {
+            assert!(prelude.contains(line), "prelude.frag lacks `{line}`");
         }
     }
 }

@@ -478,7 +478,6 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             Uniform::new("mat_bg_prefilter_mix", bg_texture.mix),
             Uniform::new("mat_backdrop_prefilter_mix", backdrop_texture.mix),
             Uniform::new("mat_ior", g.ior as f32),
-            Uniform::new("mat_scatter", scatter(g.roughness, g.ior)),
             Uniform::new("mat_thickness", g.thickness as f32),
             Uniform::new("mat_attenuation_color", self.glass_signal.attenuation_color),
             Uniform::new("mat_attenuation_distance", g.attenuation_distance as f32),
@@ -487,9 +486,7 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
                 self.glass_signal.chromatic_aberration as f32,
             ),
             Uniform::new("mat_distortion", self.glass_signal.distortion as f32),
-            Uniform::new("mat_distortion_scale", g.distortion_scale as f32),
             Uniform::new("mat_samples", f32::from(self.glass_signal.samples)),
-            Uniform::new("mat_anisotropic_blur", g.anisotropic_blur as f32),
             Uniform::new("mat_jelly_ripple", g.jelly_ripple as f32),
             Uniform::new("mat_sig_accent", self.signal.accent),
             Uniform::new("mat_sig_level", self.signal.level),
@@ -526,6 +523,7 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
             ),
             Uniform::new("mat_bevel_profile", g.bevel_profile as f32),
         ];
+        uniforms.extend(optics::fixed_uniform_values(g));
         uniforms.extend(self.optics.iter().cloned());
         // The view variant only while a swing runs
         // (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt); at

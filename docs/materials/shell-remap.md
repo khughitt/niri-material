@@ -41,7 +41,7 @@ f0   = ((ior - 1) / (ior + 1))^2
 face = backdrop * T * (1 - f0) + key-light-color * 0.15 * f0
 ```
 
-These are `main.frag`'s flat-face terms, and a test fails if the shader's
+These are the material shader's flat-face terms, and a test fails if the shader's
 constants drift from them. The real glass shows its own backdrop, which the
 opaque shell cannot follow, so the match holds only for dark glass: at most
 1% of any backdrop channel may pass, max(T) × (1 - f0) ≤ 0.01

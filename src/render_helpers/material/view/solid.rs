@@ -1389,7 +1389,7 @@ pub(crate) mod tests {
             "float dz = -a * mat_view.y + v.z * mat_view.x;",
             "float da = a * mat_view.x - v.z * mat_view.y;",
             "float dz = a * mat_view.y + v.z * mat_view.x;",
-            "return dq.xy + (exy - g_center) * (zeta / (1.0 - zeta));",
+            "return dq.xy + (exy - center) * (zeta / (1.0 - zeta));",
             "vec3 dir = vec3(rel * mat_view.z, -1.0);",
             "g_tau0 = g_plane_ok ? -oShift.z / g_r.z : 0.0;",
             "g_h0_shift = oShift.xy + g_r.xy * g_tau0;",

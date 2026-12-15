@@ -301,7 +301,8 @@ pub fn highlight_weight(structural: DVec3, perturbed: DVec3, light: DVec2, rough
     tilt * ggx_peak_ratio(perturbed.dot(h).max(0.), highlight_alpha(roughness))
 }
 
-/// Schlick's Fresnel term from `ior` at `cosine` (clamped to [0, 1]); mirrors `main.frag`.
+/// Schlick's Fresnel term from `ior` at `cosine` (clamped to [0, 1]); mirrors
+/// `setFragOptics` in `prelude.frag`.
 pub fn schlick(cosine: f64, ior: f64) -> f64 {
     let f0 = (ior - 1.) / (ior + 1.);
     let f0 = f0 * f0;
@@ -790,8 +791,8 @@ mod tests {
             "return a2 * a2 / (t * t);",
             "vec3 l = normalize(vec3(normalize(mat_key_light_dir), 1.0));",
             "vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));",
-            "float tilt = smoothstep(0.0, 1.0, (1.0 - s.structural.z) / (1.0 - h.z));",
-            "float lobe = ggxPeakRatio(max(dot(s.perturbed, h), 0.0), mat_edge_highlight_alpha);",
+            "float tilt = smoothstep(0.0, 1.0, (1.0 - f.structural.z) / (1.0 - h.z));",
+            "float lobe = ggxPeakRatio(max(dot(f.perturbed, h), 0.0), mat_edge_highlight_alpha);",
         ] {
             assert!(frag.contains(line), "edge_highlight.frag lacks `{line}`");
         }
@@ -895,15 +896,15 @@ mod tests {
     fn the_reflection_shader_names_the_same_formulas() {
         let frag = include_str!("../shaders/material/reflection.frag");
         for line in [
-            "float wr = mat_reflection * smoothstep(0.0, 0.1, s.across);",
+            "float wr = mat_reflection * smoothstep(0.0, 0.1, f.across);",
             "vec2 tangent = vec2(-dir.y, dir.x);",
             "for (int i = -2; i <= 2; ++i) {",
             "vec2 offset = dir * reach + tangent * (float(i) * 0.5 * mat_thickness);",
             "scene /= 5.0;",
-            "float rim = s.across * s.across;",
+            "float rim = f.across * f.across;",
             "vec3 tint = pow(clamp(mat_attenuation_color.rgb, vec3(0.001), vec3(1.0)),",
-            "vec3((1.0 - s.across) * mat_chamfer / mat_attenuation_distance));",
-            "return specular + wr * (s.fresnel + rim * tint) * scene;",
+            "vec3((1.0 - f.across) * mat_chamfer / mat_attenuation_distance));",
+            "return specular + wr * (f.fresnel + rim * tint) * scene;",
         ] {
             assert!(frag.contains(line), "reflection.frag lacks `{line}`");
         }

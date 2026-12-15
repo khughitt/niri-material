@@ -96,7 +96,7 @@ Only pixels where the window is transparent, or in the slab band outside it,
 do glass work. A terminal with a fully transparent background is glass over
 its whole area; a window with an opaque surface pays only on its bevel band.
 
-Texture reads per fragment (*code*: `main.frag`, `prelude.frag`,
+Texture reads per fragment (*code*: `main.frag`, `backdrop_taps.frag`, `prelude.frag`,
 `material/mod.rs::tap_count`):
 
 | Case | Reads | What sets it |

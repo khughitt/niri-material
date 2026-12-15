@@ -2,7 +2,7 @@
 //! which the opaque shell can match it
 //! (docs/materials/shell-remap.md#face-effects).
 //!
-//! The terms mirror `main.frag`'s flat face: reflection and the facing term
+//! The terms mirror the material shader's flat face: reflection and the facing term
 //! vanish there, so the face is the transmitted backdrop plus the specular
 //! floor in the key light's colour. A test in `src/render_helpers/surface_remap.rs` checks the
 //! shader still carries these constants.
@@ -12,7 +12,7 @@ use crate::oklab::{linear_to_srgb, srgb_to_linear};
 
 /// Neutral reference backdrop, linear.
 pub const B_REF: f64 = 0.2;
-/// `main.frag`: `vec3 specular = mat_key_light_color * (fresnel * (0.15 + 0.85 * facing));`.
+/// `glint.frag`: `return mat_key_light_color * (f.fresnel * (0.15 + 0.85 * facing));`.
 pub const SPECULAR_FLOOR: f64 = 0.15;
 /// The shader's floor on the attenuation coefficient.
 pub const COEFF_FLOOR: f64 = 0.001;

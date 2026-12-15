@@ -30,7 +30,7 @@ The focus light at arc position s is
 light(s) = 0.7 * ring-glow * (decay * (head(s) + tail(s)) + 0.2 * ring-rest)
 ```
 
-(`comet`, mirrored by `main.frag`). The resting term is all that remains
+(`comet`, mirrored by `ring.frag`). The resting term is all that remains
 between runs; it is constant, so a lit focused window at rest has a constant
 fingerprint and no deadline. On the chamfer the moving part of the light,
 head and tail, spills outward at a quarter of its strength (`BEAM_SPILL`),
@@ -129,7 +129,7 @@ animations plus the drag lag below, and the size residual of a resize:
   most 0.999. It is computed whatever `jelly-flex` is. The ring's accent and
   focus light are multiplied by 1 + 2 × activity, so the ring brightens up
   to three times during any move, resize or ripple impulse. While activity
-  is above 0 and `jelly-ripple` is set, `main.frag` also perturbs the normal
+  is above 0 and `jelly-ripple` is set, `ripple.frag` also perturbs the normal
   with two octaves of simplex noise moving with time, scaled by
   activity × `jelly-ripple`.
 

@@ -22,6 +22,67 @@ LAUNCH_CALL = re.compile(r'capture_meta (settle|begin)\b|settle_before_launch\b'
 VERIFY_CALL = re.compile(r'capture_meta renderer\b|verify_renderer\b')
 
 
+class ViewTiltCostInputsTest(unittest.TestCase):
+    def test_prebuilt_comparison_requires_both_native_configs_before_preflight(self):
+        script = Path(__file__).resolve().parents[2] / 'scripts/capture/view-tilt-cost.sh'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate, control = root / 'candidate', root / 'control'
+            candidate.mkdir()
+            control.mkdir()
+            for config in (candidate / 'tilt0.kdl', candidate / 'fine.kdl', control / 'tilt0.kdl'):
+                config.touch()
+            env = process_env(root)
+            env.update(
+                VIEW_TILT_COST_A='/bin/true',
+                VIEW_TILT_COST_AB='/bin/true',
+                VIEW_TILT_COST_IPC='/bin/true',
+                VIEW_TILT_COST_A_CONFIGS=str(candidate),
+                VIEW_TILT_COST_B_CONFIGS=str(control),
+            )
+            result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(f'Missing {control / "fine.kdl"}', result.stderr)
+
+
+class CaptureLengthTest(unittest.TestCase):
+    """A launch stall before the first marker must not push the last one past the trace."""
+
+    def capture_seconds(self, prelude):
+        lib = (Path(__file__).resolve().parents[2] /
+               'scripts/capture/glass-optic-smoke-lib.sh').read_text()
+        capture_bg = re.search(r'^capture_bg\(\) \{.*?^}', lib, re.S | re.M).group()
+        with tempfile.TemporaryDirectory() as out:
+            tools = Path(out) / 'tools'
+            tools.mkdir()
+            stub = tools / 'tracy-capture'
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$(dirname "$0")/args"\n')
+            stub.chmod(0o755)
+            result = subprocess.run(
+                ['bash', '-eu', '-c',
+                 'no_timing_on_pixels() { :; }\nfail() { echo "$*" >&2; exit 1; }\n'
+                 + capture_bg + '\nOUT=$1; TOOLS=$2; TRACY_PORT=1; CAPTURE_GPU_CLOCKS=0\n'
+                 + prelude + '\ncapture_bg case; wait "$CAP_PID"; cat "$TOOLS/args"',
+                 'test', out, str(tools)],
+                text=True, capture_output=True, env=process_env(out))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = result.stdout.split()
+            return int(args[args.index('-s') + 1])
+
+    def test_default_trace_stays_thirty_seconds(self):
+        self.assertEqual(self.capture_seconds(''), 30)
+
+    def test_a_lane_can_lengthen_its_trace(self):
+        self.assertEqual(self.capture_seconds('CAPTURE_SECONDS=45'), 45)
+
+    def test_full_view_tilt_cost_run_leaves_room_for_a_launch_stall(self):
+        # 20 damage steps start about 4 s in; launch stalls of 8 s were observed on the reference host.
+        script = (Path(__file__).resolve().parents[2] /
+                  'scripts/capture/view-tilt-cost.sh').read_text()
+        self.assertIn('CAPTURE_SECONDS=$((DAMAGE_STEPS + 25 > 30 ? DAMAGE_STEPS + 25 : 30))',
+                      script)
+
+
 class TraceCoverageTest(unittest.TestCase):
     def count(self, rows):
         lib = (Path(__file__).resolve().parents[2] /
