@@ -413,10 +413,12 @@
       "scope": "material",
       "owns": [
         "key-light-color",
+        "key-light-intensity",
         "key-light-azimuth"
       ],
       "reads": [
         "key-light-color",
+        "key-light-intensity",
         "key-light-azimuth",
         "ior"
       ],
@@ -465,6 +467,7 @@
       "reads": [
         "edge-highlight",
         "key-light-color",
+        "key-light-intensity",
         "key-light-azimuth",
         "roughness",
         "bevel",

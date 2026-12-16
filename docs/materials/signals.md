@@ -185,11 +185,12 @@ crossfade. The arithmetic is in
 [glass-optics.md](glass-optics.md#accent-tint).
 
 `key-light-accent` turns the window's key light toward the accent's hue, so
-the glint and the `edge-highlight` lobe take the signal's colour while one
-is present, again independently of `accent`. It takes hue and saturation
-only and keeps `key-light-color`'s strength; without an accent the key light
-is the configured one, and the colour follows the accent's crossfade. The
-arithmetic is in [glass-optics.md](glass-optics.md#key-light).
+the glint and the `edge-highlight` lobe take the signal's colour while one is
+present, again independently of `accent`. It takes hue and saturation only and
+keeps the key light's strength, `key-light-intensity` included; without an
+accent the key light is the configured one, and the colour follows the
+accent's crossfade. The arithmetic is in
+[glass-optics.md](glass-optics.md#key-light).
 
 **Retired keys.** `ring-sweep-ms`, `ring-inset` and `ring-drift-hz` are
 rejected by name with their replacement
@@ -208,21 +209,23 @@ with a soft light on its rim. `attention "ring-pulse"` breathes the accent's
 light on the band instead, and `attention "none"` shows neither and holds
 the motion static.
 
-The light rests where the key light strikes the rim: `key-light-azimuth`
-picks the point, the face corner the light comes from for a diagonal azimuth
-and the middle of that edge for a square one (the default 315 is the
-top-left corner). Along the rim it is one Gaussian of the distance from
-that point, so it fades with no line and no hard end. Across the rim
-`attention-width` holds it to a band on the rim's middle, a thin streak by
-default; at width `0` it is full across the rim, cut at the window's outer
-edge, and fades into the glass as it does along the rim. It takes the signal's accent, or the
-`key-light-color` when the signal has none, crossfading with the accent's
-presence; its brightness follows the signal's level: full for `Demand`, two
-thirds for `Notice`, a third for `Active`, and none for `Quiet`. On a glass
-with a bevel every signal above `Quiet` shows it, and one that holds still keeps it at rest for
-as long as the signal lasts. The glow is part of the glass, under the
-window's content: at width `0` translucent content shows it reaching into
-the face, and an opaque client leaves it on the bevel alone.
+The light rests where the key light strikes the rim: `key-light-azimuth` picks
+the point, the face corner the light comes from for a diagonal azimuth and the
+middle of that edge for a square one (the default 315 is the top-left corner).
+Along the rim it is one Gaussian of the distance from that point, so it fades
+with no line and no hard end. Across the rim `attention-width` holds it to a
+band on the rim's middle, a thin streak by default; at width `0` it is full
+across the rim, cut at the window's outer edge, and fades into the glass as it
+does along the rim. It takes the signal's accent, or the `key-light-color`
+when the signal has none, crossfading with the accent's presence.
+`key-light-intensity` does not reach it, so a key light switched off leaves it
+lit; its brightness is `attention-intensity` and follows the signal's level:
+full for `Demand`, two thirds for `Notice`, a third for `Active`, and none for
+`Quiet`. On a glass with a bevel every signal above `Quiet` shows it, and one
+that holds still keeps it at rest for as long as the signal lasts. The glow is
+part of the glass, under the window's content: at width `0` translucent
+content shows it reaching into the face, and an opaque client leaves it on the
+bevel alone.
 
 Under a `Breathe` or `Pulse` signal the light travels the rim: it swings
 both ways from its rest point and back once per period. A `Flash` blinks it

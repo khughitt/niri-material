@@ -63,6 +63,7 @@ lengths are logical pixels.
 | `bevel-profile` | float | 1 | 1–8 | — |
 | `light-ior` | float | 6 | 1–12 | — |
 | `key-light-color` | color | `#ffffff` | any color | — |
+| `key-light-intensity` | float | 1 | 0–3 | — |
 | `key-light-azimuth` | float | 315 | 0–360 | degrees |
 | `offset-x` | float | 6 | −64–64 | logical px |
 | `offset-y` | float | 6 | −64–64 | logical px |
@@ -91,16 +92,19 @@ exactly to rest, is in [motion.md](motion.md#jelly).
 paths only; the background taps are unaffected. The light-path index is
 `1 + (ior - 1) * light-ior`.
 
-`key-light-color` and `key-light-azimuth` set the light the Fresnel glint and
-the `edge-highlight` lobe reflect. The azimuth is the side the light comes
-from, in degrees clockwise from up: 0 above, 90 from the right, 180 below,
-270 from the left; 0 and 360 are the same direction. White from the top left
-(315) is neutral and renders exactly as glass did before the parameters.
-A low warm sun is a warm colour from one side (`key-light-color "#ffb060"`,
-`key-light-azimuth 270`). Both terms scale with the colour, so a dark colour
-dims them; the arithmetic is in [glass-optics.md](glass-optics.md#key-light).
-The azimuth also picks where a signal's attention light rests on the rim,
-and the colour is that light's when the signal has no accent
+`key-light-color`, `key-light-intensity` and `key-light-azimuth` set the light
+the Fresnel glint and the `edge-highlight` lobe reflect. The intensity
+multiplies the colour in linear light: 1 is the colour as written, and 0
+switches the key light off, so neither term is drawn. The azimuth is the side
+the light comes from, in degrees clockwise from up: 0 above, 90 from the
+right, 180 below, 270 from the left; 0 and 360 are the same direction. White
+from the top left (315) at intensity 1 is neutral and renders exactly as glass
+did before the parameters. A low warm sun is a warm colour from one side
+(`key-light-color "#ffb060"`, `key-light-azimuth 270`). Both terms scale with
+the colour, so a dark colour dims them; the arithmetic is in
+[glass-optics.md](glass-optics.md#key-light). The azimuth also picks where a
+signal's attention light rests on the rim, and the colour, without the
+intensity, is that light's when the signal has no accent
 ([signals.md](signals.md#attention-light)). The response field
 `key-light-accent` lets a window's signal accent colour its key light
 ([signals.md](signals.md#signal-responses)).
@@ -289,11 +293,13 @@ nothing inherits.
 
 Stage 6. `edge-highlight <amount>` adds a key-light lobe on the bevel where
 its normal bisects the view and a light at 45 degrees' elevation in the key
-light's direction (`key-light-azimuth`), in `key-light-color`. The lobe is GGX, peak-normalized so the
-amount is the peak added linear brightness, and `roughness` widens it. It fades in with the bevel's
-tilt, so a rounded face join stays dark; a planar facet lights uniformly and
-flashes when its slope matches the light's half-angle (`R / bevel = 0.414`).
-Its explicit neutral is 0, and omission is 0; nothing inherits.
+light's direction (`key-light-azimuth`), in `key-light-color` at
+`key-light-intensity`. The lobe is GGX, peak-normalized so the amount is the
+peak added linear brightness at intensity 1, and `roughness` widens it. It
+fades in with the bevel's tilt, so a rounded face join stays dark; a planar
+facet lights uniformly and flashes when its slope matches the light's
+half-angle (`R / bevel = 0.414`). Its explicit neutral is 0, and omission is
+0; nothing inherits.
 
 ### aurora
 

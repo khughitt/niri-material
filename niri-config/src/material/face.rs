@@ -4,8 +4,8 @@
 //!
 //! The terms mirror the material shader's flat face: reflection and the facing term
 //! vanish there, so the face is the transmitted backdrop plus the specular
-//! floor in the key light's colour. A test in `src/render_helpers/surface_remap.rs` checks the
-//! shader still carries these constants.
+//! floor in the key light's colour at its intensity. A test in
+//! `src/render_helpers/surface_remap.rs` checks the shader still carries these constants.
 
 use super::ResolvedGlass;
 use crate::oklab::{linear_to_srgb, srgb_to_linear};
@@ -42,7 +42,7 @@ pub fn face_linear(glass: &ResolvedGlass, backdrop: [f64; 3]) -> [f64; 3] {
     let t = transmittance(glass);
     let f0 = fresnel_f0(glass.ior);
     let [r, g, b, _] = glass.key_light_color.to_array_unpremul();
-    let key = [r, g, b].map(|c| srgb_to_linear(f64::from(c)));
+    let key = [r, g, b].map(|c| srgb_to_linear(f64::from(c)) * glass.key_light_intensity);
     [0, 1, 2].map(|i| backdrop[i] * t[i] * (1. - f0) + key[i] * (SPECULAR_FLOOR * f0))
 }
 
@@ -151,6 +151,22 @@ mod tests {
         assert_eq!(tinted[0], floor);
         assert!((tinted[1] - floor * srgb_to_linear(128. / 255.)).abs() < 1e-9);
         assert_eq!(tinted[2], 0.);
+    }
+
+    #[test]
+    fn the_specular_floor_scales_with_the_key_light_intensity() {
+        let at = |key_light_intensity| {
+            let glass = ResolvedGlass {
+                key_light_intensity,
+                ..live()
+            };
+            face_linear(&glass, [0.; 3])
+        };
+        let floor = SPECULAR_FLOOR * fresnel_f0(1.28);
+        assert_eq!(at(0.), [0.; 3], "no key light, no floor");
+        for channel in at(2.) {
+            assert!((channel - 2. * floor).abs() < 1e-12, "{channel}");
+        }
     }
 
     #[test]

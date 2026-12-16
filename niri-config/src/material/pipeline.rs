@@ -544,8 +544,17 @@ pub static STAGES: &[Stage] = &[
         "glint",
         "specular",
         Scope::Material,
-        &["key-light-color", "key-light-azimuth"],
-        &["key-light-color", "key-light-azimuth", "ior"],
+        &[
+            "key-light-color",
+            "key-light-intensity",
+            "key-light-azimuth",
+        ],
+        &[
+            "key-light-color",
+            "key-light-intensity",
+            "key-light-azimuth",
+            "ior",
+        ],
         KEY_LIGHT_RESPONSES,
         None,
         true,
@@ -578,6 +587,7 @@ pub static STAGES: &[Stage] = &[
         &[
             "edge-highlight",
             "key-light-color",
+            "key-light-intensity",
             "key-light-azimuth",
             "roughness",
             "bevel",
@@ -979,6 +989,8 @@ mod tests {
                 "accent"
             ]
         );
+        // Not the key light's intensity: switching that light off must not hide
+        // a window that wants attention.
         assert_eq!(light.reads, ["key-light-color", "key-light-azimuth"]);
         // The glint and the edge highlight keep the key light's direction; a
         // signal reaches them only through the accent the key light may take.
@@ -986,6 +998,7 @@ mod tests {
             let stage = STAGES.iter().find(|s| s.id == id).unwrap();
             assert_eq!(stage.responses, ["key-light-accent", "accent"], "{id}");
             assert!(stage.animated, "{id}");
+            assert!(stage.reads.contains(&"key-light-intensity"), "{id}");
         }
     }
 
