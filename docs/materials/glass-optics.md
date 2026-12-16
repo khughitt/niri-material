@@ -113,14 +113,15 @@ The glint and the edge highlight are reflections of one key light. Its colour
 is `key-light-color` in linear light times `key-light-intensity`, uploaded as
 `mat_key_light_color` (`key_light_rgb` in `frame.rs`), and both terms are
 multiplied by it. Intensity 0 uploads black, so the glass reflects no key
-light at all: no glint, no highlight, and no hue for iridescence to turn,
-while the glass still withholds the share `F` it does not transmit. Its
-direction is `key-light-azimuth`, the side the light comes from in degrees
-clockwise from up: 0 is above, 90 the right, 315 the top left.
-`key_light_direction` in `frame.rs` turns the azimuth into the vector
-`mat_key_light_dir` carries, scaled so its larger component is 1; the shader
-normalizes it. The elevation is fixed: the glint uses only the direction in
-the glass plane, and the highlight places the light 45 degrees up.
+light at all: no glint and no highlight. What else the edge shows stays: the
+share `F` the glass does not transmit, and the [reflected scene](#reflection),
+which iridescence still hues. Its direction is `key-light-azimuth`, the side
+the light comes from in degrees clockwise from up: 0 is above, 90 the right,
+315 the top left. `key_light_direction` in `frame.rs` turns the azimuth into
+the vector `mat_key_light_dir` carries, scaled so its larger component is 1;
+the shader normalizes it. The elevation is fixed: the glint uses only the
+direction in the glass plane, and the highlight places the light 45 degrees
+up.
 
 White from the top left at intensity 1 is neutral. At those values the vector
 is `(-1, -1)` and the colour `(1, 1, 1)`, the constants the shader used before
