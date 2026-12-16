@@ -212,7 +212,7 @@ mod tests {
         let (two, knight, far) = (2. * c((2, 0)), 4. * c((2, 1)), 4. * c((2, 2)));
         // The comments name the coefficients too, so only code counts, and
         // the whole norm must be there, not the bare literals.
-        let code = NoiseOptic::GLSL
+        let code = include_str!("../../shaders/material/noise_core.frag")
             .lines()
             .map(|line| line.split("//").next().unwrap())
             .collect::<Vec<_>>()
@@ -227,13 +227,13 @@ mod tests {
         );
         assert!(
             code.contains(&expected),
-            "noise.frag's fine branch must carry the value covariance: `{expected}`"
+            "noise_core.frag's fine branch must carry the value covariance: `{expected}`"
         );
         for sums in [
             "float x1 = bx.x * bx.y + bx.y * bx.z + bx.z * bx.w;",
             "float x2 = bx.x * bx.z + bx.y * bx.w;",
         ] {
-            assert!(code.contains(sums), "noise.frag must compute `{sums}`");
+            assert!(code.contains(sums), "noise_core.frag must compute `{sums}`");
         }
 
         // Those sums with those coefficients are w^T C w over the sixteen
