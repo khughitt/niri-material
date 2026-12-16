@@ -640,6 +640,9 @@ pub struct Glass {
     /// reflect (docs/materials/glass-optics.md#key-light).
     #[knuffel(child)]
     pub key_light_color: Option<Color>,
+    /// Multiplier on the key light's colour, in linear light; 0 is no key light.
+    #[knuffel(child, unwrap(argument))]
+    pub key_light_intensity: Option<FloatOrInt<0, 3>>,
     /// The side the key light comes from, degrees clockwise from up.
     #[knuffel(child, unwrap(argument))]
     pub key_light_azimuth: Option<FloatOrInt<0, 360>>,
@@ -695,6 +698,9 @@ pub struct ResolvedGlass {
     pub light_ior: f64,
     /// Key-light colour; alpha is ignored. White is neutral.
     pub key_light_color: Color,
+    /// Multiplier on the key light's colour, in linear light. 1 is neutral, 0
+    /// is no key light.
+    pub key_light_intensity: f64,
     /// The side the key light comes from, degrees clockwise from up; 315 is
     /// the top left.
     pub key_light_azimuth: f64,
@@ -729,6 +735,7 @@ impl Default for ResolvedGlass {
             saturation: optics::saturation::ResolvedSaturation::default(),
             light_ior: 6.,
             key_light_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+            key_light_intensity: 1.,
             key_light_azimuth: 315.,
         }
     }
@@ -844,6 +851,12 @@ pub fn core_params() -> Vec<params::ParamSpec> {
             read: None,
         },
         ParamSpec {
+            node: "key-light-intensity",
+            kind: ParamKind::float::<FloatOrInt<0, 3>>(d.key_light_intensity, "—"),
+            write: |v| format!("key-light-intensity {v}"),
+            read: Some(|g| Some(g.key_light_intensity)),
+        },
+        ParamSpec {
             node: "key-light-azimuth",
             kind: ParamKind::float::<FloatOrInt<0, 360>>(d.key_light_azimuth, "degrees"),
             write: |v| format!("key-light-azimuth {v}"),
@@ -929,6 +942,7 @@ impl Material {
                 saturation: optics::saturation::resolve(g.saturation),
                 light_ior: g.light_ior.map_or(d.light_ior, |x| x.0),
                 key_light_color: g.key_light_color.unwrap_or(d.key_light_color),
+                key_light_intensity: g.key_light_intensity.map_or(d.key_light_intensity, |x| x.0),
                 key_light_azimuth: g.key_light_azimuth.map_or(d.key_light_azimuth, |x| x.0),
             },
             responses,

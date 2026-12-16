@@ -103,34 +103,37 @@ glass = linearToSrgb((1 - F) * sampled * att + within + specular + emissive)
 
 `within` (ring and aurora light, already inside the glass) is not scaled by
 `1 - F`; it carries its own `att ^ 0.2` factor. The default glint is
-`key-light-color * F * (0.15 + 0.85 * facing)`, where `facing` is how far the
-structural normal points toward the [key light](#key-light).
+`key * F * (0.15 + 0.85 * facing)`, where `key` is the colour of the
+[key light](#key-light) at its intensity and `facing` is how far the
+structural normal points toward it.
 
 ## Key light
 
 The glint and the edge highlight are reflections of one key light. Its colour
-is `key-light-color`, uploaded in linear light as `mat_key_light_color`, and
-both terms are multiplied by it. Its direction is `key-light-azimuth`, the
-side the light comes from in degrees clockwise from up: 0 is above, 90 the
-right, 315 the top left. `key_light_direction` in `frame.rs` turns the
-azimuth into the vector `mat_key_light_dir` carries, scaled so its larger
-component is 1; the shader normalizes it. The elevation is fixed: the glint
-uses only the direction in the glass plane, and the highlight places the
-light 45 degrees up.
+is `key-light-color` in linear light times `key-light-intensity`, uploaded as
+`mat_key_light_color` (`key_light_rgb` in `frame.rs`), and both terms are
+multiplied by it. Intensity 0 uploads black, so the glass reflects no key
+light at all: no glint, no highlight, and no hue for iridescence to turn,
+while the glass still withholds the share `F` it does not transmit. Its
+direction is `key-light-azimuth`, the side the light comes from in degrees
+clockwise from up: 0 is above, 90 the right, 315 the top left.
+`key_light_direction` in `frame.rs` turns the azimuth into the vector
+`mat_key_light_dir` carries, scaled so its larger component is 1; the shader
+normalizes it. The elevation is fixed: the glint uses only the direction in
+the glass plane, and the highlight places the light 45 degrees up.
 
-White from the top left is neutral. At those values the vector is `(-1, -1)`
-and the colour `(1, 1, 1)`, the constants the shader used before the
-parameters existed, so neutral glass renders bit for bit as before
+White from the top left at intensity 1 is neutral. At those values the vector
+is `(-1, -1)` and the colour `(1, 1, 1)`, the constants the shader used before
+the parameters existed, so neutral glass renders bit for bit as before
 (`the_key_light_direction_points_at_its_azimuth` and
-`the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two
-values; `a_written_neutral_key_light_renders_as_an_omitted_one` in
-`src/tests/key_light.rs` renders a written neutral against an omitted one).
-No signal moves the key light: `attention "rim-orbit"` adds a light
-of its own on the rim, which rests where this vector, scaled by the face's
-half extents, meets the face edge
-([signals.md](signals.md#attention-light)). The 0.15 floor of the
-glint is the same light, so the flat face's faint reflection takes the
-colour too, and the shell match follows it
+`the_neutral_key_light_uploads_exact_white` in `frame.rs` pin the two values;
+`a_written_neutral_key_light_renders_as_an_omitted_one` in
+`src/tests/key_light.rs` renders a written neutral against an omitted one). No
+signal moves the key light: `attention "rim-orbit"` adds a light of its own on
+the rim, which rests where this vector, scaled by the face's half extents,
+meets the face edge ([signals.md](signals.md#attention-light)). The 0.15 floor
+of the glint is the same light, so the flat face's faint reflection takes the
+colour and the intensity too, and the shell match follows it
 ([shell-remap.md](shell-remap.md#face-effects)).
 
 A signal can colour it. The response field `key-light-accent` (0–1, off at
@@ -140,20 +143,23 @@ unchanged:
 
 ```text
 w      = min(key-light-accent * presence, 1)
-target = accent / max(accent) * max(key-light-color)
-light  = key-light-color * (1 - w) + target * w
+key    = key-light-color * key-light-intensity
+target = accent / max(accent) * max(key)
+light  = key * (1 - w) + target * w
 ```
 
-All three are linear RGB. The accent gives hue and saturation only: it is
-scaled to the key light's own strongest channel, so a dark accent does not
-dim the glint and a dim key light stays dim. `presence` is the accent's
-crossfade, so the colour fades in and out with the signal. At weight 0,
-without an accent, or with a black one, the upload is `key-light-color` bit
-for bit (`the_key_light_takes_the_accents_hue_as_far_as_asked` in
+All colours are linear RGB. The accent gives hue and saturation only: it is
+scaled to the key light's own strongest channel, so a dark accent does not dim
+the glint, a dim key light stays dim and one at intensity 0 stays dark.
+`presence` is the accent's crossfade, so the colour fades in and out with the
+signal. At weight 0, without an accent, or with a black one, the upload is
+`key` bit for bit (`the_key_light_takes_the_accents_hue_as_far_as_asked` in
 `frame.rs`; `the_key_light_takes_the_accent_only_as_far_as_asked` in
-`src/tests/key_light.rs` renders it). The attention light keeps its own
-rule and the shell's face match keeps the configured colour: shell surfaces
-carry no signal.
+`src/tests/key_light.rs` renders it). The attention light keeps its own rule:
+it takes `key-light-color` without the intensity, since it marks a window that
+wants attention and has a brightness of its own
+([signals.md](signals.md#attention-light)), and the shell's face match keeps
+the configured colour: shell surfaces carry no signal.
 
 ## Reflection
 

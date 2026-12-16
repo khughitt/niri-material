@@ -236,13 +236,14 @@ fn focus_response_fields_parse_and_default() {
 #[test]
 fn key_light_resolves_and_defaults_to_white_from_the_top_left() {
     let written = do_parse(
-        r##"material "sun" { glass { key-light-color "#ffb060"; key-light-azimuth 270; }; }"##,
+        r##"material "sun" { glass { key-light-color "#ffb060"; key-light-intensity 0.5; key-light-azimuth 270; }; }"##,
     );
     let glass = written.materials[0].resolve().glass;
     assert_eq!(
         glass.key_light_color,
         Color::from_rgba8_unpremul(0xff, 0xb0, 0x60, 0xff)
     );
+    assert_eq!(glass.key_light_intensity, 0.5);
     assert_eq!(glass.key_light_azimuth, 270.);
 
     let omitted = do_parse(r#"material "plain" { glass {}; }"#);
@@ -251,6 +252,7 @@ fn key_light_resolves_and_defaults_to_white_from_the_top_left() {
         glass.key_light_color,
         Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff)
     );
+    assert_eq!(glass.key_light_intensity, 1.);
     assert_eq!(glass.key_light_azimuth, 315.);
 }
 
@@ -261,6 +263,25 @@ fn key_light_azimuth_rejects_values_outside_a_turn() {
             "material \"sun\" {{ glass {{ key-light-azimuth {value}; }}; }}\n"
         ));
         assert!(err.contains("value must be between 0 and 360"), "{err}");
+    }
+}
+
+#[test]
+fn key_light_intensity_runs_from_off_to_three_times_the_colour() {
+    for (value, want) in [("0", 0.), ("3", 3.)] {
+        let parsed = do_parse(&format!(
+            "material \"sun\" {{ glass {{ key-light-intensity {value}; }}; }}\n"
+        ));
+        assert_eq!(
+            parsed.materials[0].resolve().glass.key_light_intensity,
+            want
+        );
+    }
+    for value in ["-0.1", "3.1"] {
+        let err = do_parse_err(&format!(
+            "material \"sun\" {{ glass {{ key-light-intensity {value}; }}; }}\n"
+        ));
+        assert!(err.contains("value must be between 0 and 3"), "{err}");
     }
 }
 
@@ -1056,6 +1077,7 @@ fn material_parses_full_glass_block() {
             saturation: ResolvedSaturation::default(),
             light_ior: 6.,
             key_light_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
+            key_light_intensity: 1.,
             key_light_azimuth: 315.,
         }
     );

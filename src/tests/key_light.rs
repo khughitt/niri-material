@@ -125,6 +125,7 @@ fn a_written_neutral_key_light_renders_as_an_omitted_one() {
     let (r, _) = renders(
         "",
         &[r##"key-light-color "#ffffff"
+              key-light-intensity 1
               key-light-azimuth 315"##],
     );
     let (px, max) = diff(&r[0], &r[1]);
@@ -140,6 +141,40 @@ fn the_key_light_colour_tints_the_glint_and_the_highlight() {
         red[1] < white[1] && red[2] < white[2],
         "red light dims green and blue on the lit bevel: {red:?} against {white:?}"
     );
+}
+
+#[test]
+fn the_key_light_intensity_scales_the_lit_side_down_to_nothing() {
+    let (r, slab) = renders(
+        "",
+        &[
+            "key-light-intensity 0.5",
+            "key-light-intensity 2",
+            "key-light-intensity 0",
+            r##"key-light-color "#000000""##,
+            "key-light-intensity 0\nkey-light-azimuth 135",
+        ],
+    );
+    let [full, half, double, off, black, off_turned] = &r[..] else {
+        panic!("six renders")
+    };
+    let lum = |p: &[u8]| band_sum(p, slab, -1).iter().sum::<u64>();
+    assert!(
+        lum(off) < lum(half) && lum(half) < lum(full) && lum(full) < lum(double),
+        "{} {} {} {}",
+        lum(off),
+        lum(half),
+        lum(full),
+        lum(double)
+    );
+    // Off leaves no trace of the light: no colour and no direction.
+    for (other, what) in [
+        (black, "a black light"),
+        (off_turned, "a turned dark light"),
+    ] {
+        let (px, max) = diff(off, other);
+        assert_eq!(px, 0, "{what}: {px} px differ, max {max}");
+    }
 }
 
 #[test]

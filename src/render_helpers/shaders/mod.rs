@@ -1034,6 +1034,7 @@ mod tests {
             "mat_aurora_color_a" | "mat_aurora_color_b" => vec!["aurora color"],
             "mat_distortion_scale" => vec!["distortion scale="],
             "mat_edge_highlight_alpha" => vec!["roughness"],
+            "mat_key_light_color" => vec!["key-light-color", "key-light-intensity"],
             "mat_key_light_dir" => vec!["key-light-azimuth"],
             _ => Vec::new(),
         }

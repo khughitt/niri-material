@@ -108,7 +108,7 @@ pub struct GlassSignalInputs {
     /// the configured color, bit for bit, when untinted.
     pub attenuation_color: [f32; 4],
     /// The key light's colour after it takes the accent's hue
-    /// (docs/materials/glass-optics.md#key-light); `key-light-color`, bit for
+    /// (docs/materials/glass-optics.md#key-light); `key_light_rgb`, bit for
     /// bit, when it takes none.
     pub key_light: [f32; 3],
     pub samples: u8,
@@ -288,10 +288,11 @@ pub fn key_light_direction(azimuth: f64) -> [f32; 2] {
 }
 
 /// The key light's colour as the shader multiplies it into the glint and the
-/// edge highlight: linear RGB, alpha ignored. The neutral white is exactly 1
-/// in every channel, the factor the shader had before the parameter existed.
+/// edge highlight: linear RGB times `key-light-intensity`, alpha ignored. The
+/// neutral white is exactly 1 in every channel, the factor the shader had
+/// before the parameters existed; intensity 0 is black, no key light at all.
 pub fn key_light_rgb(glass: &ResolvedGlass) -> [f32; 3] {
-    color_linear(glass.key_light_color)
+    color_linear(glass.key_light_color).map(|v| v * glass.key_light_intensity as f32)
 }
 
 /// The key light turned toward the signal accent's hue by `weight`
@@ -385,9 +386,11 @@ impl SignalUniforms {
         response: &niri_config::ResolvedResponse,
     ) -> Self {
         // The attention light: the key light's colour, or the accent's as far
-        // as it is present, at a gain the level, the intensity and a flash set.
+        // as it is present, at a gain the level, its own intensity and a flash
+        // set. Not the key light's intensity: a dark key light must not hide a
+        // window that wants attention.
         let attention_light = if response.attention == niri_config::AttentionResponse::RimOrbit {
-            let key = key_light_rgb(glass);
+            let key = color_linear(glass.key_light_color);
             let accent = frame.accent.unwrap_or(key);
             let gain =
                 ATTENTION_BASE * response.attention_intensity as f32 * frame.level * frame.blink;
@@ -1506,6 +1509,44 @@ mod tests {
             r == 1. && g < 0.4 && b < 0.1,
             "linear amber, alpha ignored: {r} {g} {b}"
         );
+    }
+
+    #[test]
+    fn the_key_light_upload_scales_with_its_intensity() {
+        use niri_config::ResolvedResponse;
+
+        let sun = |key_light_intensity| ResolvedGlass {
+            key_light_color: niri_config::Color::from_rgba8_unpremul(0xff, 0xd9, 0xa0, 0xff),
+            key_light_intensity,
+            ..ResolvedGlass::default()
+        };
+        let full = key_light_rgb(&sun(1.));
+        assert_eq!(key_light_rgb(&sun(2.)), full.map(|v| v * 2.));
+        assert_eq!(key_light_rgb(&sun(0.)), [0.; 3], "off is black");
+
+        // An accent gives the key light its hue, never light of its own.
+        let response = ResolvedResponse {
+            key_light_accent: 1.,
+            ..Default::default()
+        };
+        let frame = accent_frame(Some([0.05, 0.1, 0.5]), 1.);
+        let lit = |intensity| glass_signal_inputs(&frame, &sun(intensity), &response).key_light;
+        assert_eq!(lit(0.), [0.; 3]);
+        assert_eq!(lit(2.), [0.2, 0.4, 2.]);
+    }
+
+    #[test]
+    fn the_attention_light_ignores_the_key_light_intensity() {
+        let r = niri_config::ResolvedResponse::default();
+        let at = |key_light_intensity| {
+            let glass = ResolvedGlass {
+                key_light_intensity,
+                ..ResolvedGlass::default()
+            };
+            attention_uniforms(&attention_frame(1., 0.), &glass, &r).attention_light
+        };
+        assert_eq!(at(0.), [ATTENTION_BASE; 3]);
+        assert_eq!(at(3.), [ATTENTION_BASE; 3]);
     }
 
     #[test]
