@@ -59,7 +59,7 @@ mod tests {
     fn reflection_guards_a_cancelled_direction() {
         // Review Focus 3: a perturbation can cancel the across-bevel direction.
         let glsl = ReflectionOptic::GLSL;
-        assert!(glsl.contains("vec2 dir = lb > 0.0001 ? bent / lb : s.acrossDir;"));
+        assert!(glsl.contains("vec2 dir = lb > 0.0001 ? bent / lb : f.acrossDir;"));
         assert!(glsl.contains("if (mat_reflection <= 0.0)\n        return specular;"));
     }
 }
