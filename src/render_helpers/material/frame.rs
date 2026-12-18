@@ -398,56 +398,33 @@ impl SignalUniforms {
         } else {
             [0.; 3]
         };
-        let mut impulse_rgb = [[0.; 3]; 4];
-        let mut impulse_env = [0.; 4];
-        let mut impulse_prog = [0.; 4];
-        let mut impulse_resp = [0; 4];
+        // The response's values come from the quiet uniforms; only the
+        // frame's are written here.
+        let mut u = Self::quiet(response);
+        u.accent = {
+            let rgb = frame.accent.unwrap_or([0.; 3]);
+            [rgb[0], rgb[1], rgb[2], frame.presence]
+        };
+        u.level = frame.level;
+        u.breath = frame.breath;
+        u.attention[0] = frame.swing;
+        u.attention_light = attention_light;
         for (slot, impulse) in glass_signal.impulses.iter().enumerate() {
-            impulse_env[slot] = impulse.envelope;
-            impulse_prog[slot] = impulse.progress;
-            impulse_resp[slot] = i32::from(impulse.selector);
-            impulse_rgb[slot] = impulse
+            u.impulse_env[slot] = impulse.envelope;
+            u.impulse_prog[slot] = impulse.progress;
+            u.impulse_resp[slot] = i32::from(impulse.selector);
+            u.impulse_rgb[slot] = impulse
                 .accent
                 .or_else(|| frame.accent.map(|c| c.map(|v| v * frame.presence)))
                 .unwrap_or([1.; 3]);
         }
-        Self {
-            accent: {
-                let rgb = frame.accent.unwrap_or([0.; 3]);
-                [rgb[0], rgb[1], rgb[2], frame.presence]
-            },
-            level: frame.level,
-            breath: frame.breath,
-            attention: [
-                frame.swing,
-                response.attention_softness as f32,
-                response.attention_width as f32,
-            ],
-            attention_light,
-            impulse_env,
-            impulse_prog,
-            impulse_rgb,
-            impulse_resp,
-            response: [
-                response.accent as i32,
-                response.attention as i32,
-                response.focus as i32,
-            ],
-            ring: [
-                response.ring_gap as f32,
-                response.ring_width as f32,
-                response.ring_glow as f32,
-                response.ring_rest as f32,
-            ],
-            focus: [
-                frame.focus,
-                frame.beam.head,
-                frame.beam.env,
-                frame.beam.decay,
-            ],
-            ring_color: color_linear(response.ring_color),
-            ring_accent: response.ring_accent as f32,
-        }
+        u.focus = [
+            frame.focus,
+            frame.beam.head,
+            frame.beam.env,
+            frame.beam.decay,
+        ];
+        u
     }
 }
 
@@ -1430,6 +1407,76 @@ mod tests {
             let u = SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r);
             assert_eq!([u.response[0], u.response[2]], want, "{accent:?} {focus:?}");
         }
+
+        // A response with every field the uniforms read off the default, and a
+        // frame with every dynamic value set. Both paths are spelled out field
+        // by field, so a new field must say which side it comes from: the
+        // active path starts from the quiet one and must not inherit a dynamic
+        // value from it.
+        let r = ResolvedResponse {
+            accent: AccentResponse::None,
+            attention: niri_config::AttentionResponse::RingPulse,
+            focus: FocusResponse::None,
+            attention_softness: 7.,
+            attention_width: 9.,
+            ring_gap: 3.,
+            ring_width: 4.,
+            ring_glow: 2.,
+            ring_rest: 0.5,
+            ring_accent: 0.25,
+            ring_color: niri_config::Color::new_unpremul(0.2, 0.4, 0.6, 1.),
+            ..ResolvedResponse::default()
+        };
+        let quiet = SignalUniforms {
+            accent: [0.; 4],
+            level: 0.,
+            breath: 0.,
+            attention: [0., 7., 9.],
+            attention_light: [0.; 3],
+            impulse_env: [0.; 4],
+            impulse_prog: [0.; 4],
+            impulse_rgb: [[0.; 3]; 4],
+            impulse_resp: [0; 4],
+            response: [0, 2, 0],
+            ring: [3., 4., 2., 0.5],
+            focus: [0.; 4],
+            ring_color: color_linear(r.ring_color),
+            ring_accent: 0.25,
+        };
+        assert_eq!(SignalUniforms::quiet(&r), quiet);
+
+        let mut frame = frame;
+        frame.level = 0.75;
+        frame.breath = 0.5;
+        frame.swing = 0.125;
+        frame.impulses[1] = crate::render_helpers::signal::ImpulseFrame {
+            selector: niri_config::ImpulseResponse::Sweep as u8,
+            envelope: 0.5,
+            progress: 0.25,
+            accent: Some([0., 1., 0.]),
+        };
+        let g = glass_signal_inputs(&frame, &ResolvedGlass::default(), &r);
+        let faded = [0.25, 0.125, 0.];
+        assert_eq!(
+            SignalUniforms::from_frame(&frame, &g, &ResolvedGlass::default(), &r),
+            SignalUniforms {
+                accent: [1., 0.5, 0., 0.25],
+                level: 0.75,
+                breath: 0.5,
+                attention: [0.125, 7., 9.],
+                attention_light: [0.; 3],
+                impulse_env: [0., 0.5, 0., 0.],
+                impulse_prog: [0., 0.25, 0., 0.],
+                impulse_rgb: [faded, [0., 1., 0.], faded, faded],
+                impulse_resp: [0, 3, 0, 0],
+                response: [0, 2, 0],
+                ring: [3., 4., 2., 0.5],
+                focus: [1., 1234.5, 0.5, 1.],
+                ring_color: color_linear(r.ring_color),
+                ring_accent: 0.25,
+            },
+            "the response's values in both paths, the frame's only in the active one"
+        );
     }
 
     #[test]
