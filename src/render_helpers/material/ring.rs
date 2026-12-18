@@ -1,22 +1,31 @@
 //! The ring beam's geometry and envelope
 //! (docs/materials/motion.md#ring-beam). Pure: the tile asks
-//! this for the perimeter and the frame values, the shader mirrors `comet`.
+//! this for the perimeter and the frame values. The shader's mirrors
+//! (`arc_position`, `comet` and its terms and constants) are built for tests
+//! only, which check the shader's formula against them.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::FRAC_PI_2;
+#[cfg(test)]
+use std::f64::consts::PI;
 use std::time::Duration;
 
 /// Gaussian half-width of the head, px.
+#[cfg(test)]
 pub const BEAM_HEAD_SIGMA: f32 = 20.;
 /// Tail brightness just behind the head.
+#[cfg(test)]
 pub const BEAM_TAIL_START: f32 = 0.6;
 /// Tail length as a fraction of the perimeter, and its cap in px.
 pub const BEAM_TAIL_FRACTION: f64 = 0.25;
 pub const BEAM_TAIL_MAX: f64 = 1200.;
 /// Resting glow once the beam has passed.
+#[cfg(test)]
 pub const BEAM_REST: f32 = 0.2;
 /// Edge spill onto the chamfer.
+#[cfg(test)]
 pub const BEAM_SPILL: f32 = 0.25;
 /// Focus light scale (the sweep's 0.7).
+#[cfg(test)]
 pub const BEAM_BASE: f32 = 0.7;
 /// Head fade in and out.
 pub const BEAM_FADE: Duration = Duration::from_millis(300);
@@ -92,6 +101,7 @@ pub fn tail_length(perimeter: f64) -> f64 {
 /// Distance along the beam line of the point nearest `q` (relative to the
 /// face centre, y down), clockwise from the end of the top-left arc.
 /// Mirrors `arcPosition` in prelude.frag; a projection, valid for any `q`.
+#[cfg(test)]
 pub fn arc_position(face: &Face, gap: f64, q: [f64; 2]) -> f64 {
     let Some((h, r)) = beam_line(face, gap) else {
         return 0.;
@@ -284,6 +294,7 @@ pub fn beam_frame(
 
 /// The head at arc position `s`: a Gaussian of the circular distance to
 /// `head`, gated by the cutoff `env`. Mirrors ring.frag.
+#[cfg(test)]
 pub fn head_term(s: f32, head: f32, env: f32, perimeter: f32) -> f32 {
     let sigma = BEAM_HEAD_SIGMA;
     let d = (head - s + perimeter / 2.).rem_euclid(perimeter) - perimeter / 2.;
@@ -293,6 +304,7 @@ pub fn head_term(s: f32, head: f32, env: f32, perimeter: f32) -> f32 {
 /// The tail `behind` px behind the head, of length `tail`: zero at the
 /// head, zero with zero slope at `tail`. Every factor is evaluated inside
 /// the branch so nothing overflows at rest. Mirrors ring.frag.
+#[cfg(test)]
 pub fn tail_term(behind: f32, tail: f32) -> f32 {
     if behind > 0. && behind < tail {
         let taper = 1. - behind / tail;
@@ -309,6 +321,7 @@ pub fn tail_term(behind: f32, tail: f32) -> f32 {
 /// The focus light at arc position `s`: the shader's formula in `f32`, so
 /// its constants are tested here. `glow` scales all of it; `rest` scales
 /// only the resting glow, so the comet keeps its brightness at `rest` 0.
+#[cfg(test)]
 pub fn comet(s: f32, frame: BeamFrame, perimeter: f32, glow: f32, rest: f32) -> f32 {
     let tail = tail_length(f64::from(perimeter)) as f32;
     let moving = head_term(s, frame.head, frame.env, perimeter) + tail_term(frame.head - s, tail);

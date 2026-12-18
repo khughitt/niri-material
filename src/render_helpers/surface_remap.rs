@@ -3,14 +3,15 @@
 //!
 //! `RemapSetup` turns a validated `surface-remap` node and its glass into
 //! source anchors and target families; `RemapUniforms` is what
-//! `surface_remap.frag` receives, and `apply` is that shader's CPU mirror.
+//! `surface_remap.frag` receives, and `apply` is that shader's CPU mirror,
+//! built for tests only.
 
 use niri_config::layer_rule::SurfaceRemap;
 use niri_config::material::face::face_srgb;
 use niri_config::material::ResolvedGlass;
-use niri_config::oklab::{
-    chroma, color_to_oklab, linear_to_oklab, linear_to_srgb, oklab_to_linear, srgb_to_linear,
-};
+use niri_config::oklab::{chroma, color_to_oklab, linear_to_oklab, srgb_to_linear};
+#[cfg(test)]
+use niri_config::oklab::{linear_to_srgb, oklab_to_linear};
 use niri_config::Color;
 
 /// Distance to the family polyline (Oklab) where the remap starts to fade.
@@ -145,12 +146,14 @@ pub struct RemapUniforms {
     pub radii: [f32; 2],
 }
 
+#[cfg(test)]
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
 /// Distance from `p` to the segment `a → b`, and the fraction along it.
+#[cfg(test)]
 fn segment(p: [f32; 3], a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
     let ab = [0, 1, 2].map(|i| b[i] - a[i]);
     let len2: f32 = ab.iter().map(|v| v * v).sum();
@@ -168,10 +171,12 @@ fn segment(p: [f32; 3], a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
     (d, t)
 }
 
+#[cfg(test)]
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 
+#[cfg(test)]
 impl RemapUniforms {
     /// Distance to the family polyline and the interpolated offset there.
     /// Mirrors the remap shader's nearest-anchor search.

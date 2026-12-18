@@ -161,6 +161,7 @@ impl Camera {
     }
 
     /// (R⁻¹ − I) v: the turn by −θ, less the identity. Mirrors `viewUnrotateDelta`.
+    #[cfg(test)]
     pub fn unrotate_delta(&self, v: DVec3) -> DVec3 {
         let a = v.truncate().dot(self.dir);
         let da = a * self.cos_m1 + v.z * self.sin;
@@ -178,6 +179,7 @@ impl Camera {
 
     /// The camera ray through screen point `s` on z = 0, slab-local: origin
     /// `o = s + (R⁻¹ − I)(s − P)` and direction `r = R⁻¹ ((s − P) λ, −1)`, unnormalised.
+    #[cfg(test)]
     pub fn ray(&self, s: DVec2) -> (DVec3, DVec3) {
         let rel = s - self.pivot;
         let o = s.extend(0.) + self.unrotate_delta(rel.extend(0.));
@@ -204,6 +206,7 @@ impl Camera {
 
     /// `toScreen(q) − q.xy` for a slab-local point, exactly zero at the identity. Mirrors
     /// `viewScreenShift`.
+    #[cfg(test)]
     pub fn screen_shift(&self, q: DVec3) -> DVec2 {
         let dq = self.rotate_delta(q - self.pivot.extend(0.));
         let exy = q.truncate() + dq.truncate();
@@ -212,6 +215,7 @@ impl Camera {
     }
 
     /// `toScreen`.
+    #[cfg(test)]
     pub fn to_screen(&self, q: DVec3) -> DVec2 {
         q.truncate() + self.screen_shift(q)
     }
@@ -300,6 +304,7 @@ pub fn seed_basis(projection: &[f32; 9], scale: f64) -> [f32; 4] {
 
 /// Whether a wall with in-plane outward normal `n0`, `h` px from the pivot, faces the camera
 /// under `pose`: D sin|θ| (n₀ · ŝ) > h, with D = κE / w and ŝ = sign(θ) dir.
+#[cfg(test)]
 pub fn wall_faces_camera(pose: &ViewPose, extent: f64, n0: DVec2, h: f64) -> bool {
     if pose.theta == 0. {
         return false;
