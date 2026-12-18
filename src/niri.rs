@@ -2369,9 +2369,7 @@ impl Niri {
 
     /// Replaces the window's deadline timer with one for its next expiry, or removes it.
     pub fn rearm_signal_deadline(&mut self, id: MappedId) {
-        if let Some(token) = self.signal_deadlines.remove(&id) {
-            self.event_loop.remove(token);
-        }
+        self.cancel_signal_deadline(id);
         let deadline = self
             .layout
             .find_window_mut_by(|m| m.id() == id)
@@ -2403,7 +2401,7 @@ impl Niri {
         }
     }
 
-    /// Drops a window's deadline timer; called from every unmap path.
+    /// Drops a window's deadline timer; called from every unmap path and before a rearm.
     pub fn cancel_signal_deadline(&mut self, id: MappedId) {
         if let Some(token) = self.signal_deadlines.remove(&id) {
             self.event_loop.remove(token);
