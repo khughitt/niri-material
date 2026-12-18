@@ -12,7 +12,7 @@ use smithay::utils::{Logical, Rectangle};
 
 use super::client::LayerConfigureProps;
 use super::fixture::Fixture;
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, open, render_at, set_time};
 use crate::render_helpers::RenderTarget;
 
 // Two 320 px windows, three 16 px gaps: 688 px, inside the 800 px output,
@@ -140,15 +140,7 @@ fn fixture_with_layer(look: &Look, layer_h: u16) -> Fixture {
 
     for _ in 0..2 {
         let id = f.add_client();
-        let window = f.client(id).create_window();
-        let surface = window.surface.clone();
-        window.commit();
-        f.roundtrip(id);
-        let window = f.client(id).window(&surface);
-        window.attach_new_shm_buffer(0);
-        window.set_size(W, H);
-        window.ack_last_and_commit();
-        f.double_roundtrip(id);
+        open(&mut f, id, (W, H), 0);
         f.niri_state().update_keyboard_focus();
         f.double_roundtrip(id);
     }

@@ -2,6 +2,7 @@ use fixture::Fixture;
 
 mod client;
 mod fixture;
+mod frozen_clock;
 mod server;
 
 mod accent_tint;

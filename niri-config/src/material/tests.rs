@@ -80,6 +80,16 @@ fn parse_files_err(files: &[(&str, &str)]) -> String {
     format!("{:?}", miette::Report::new(err))
 }
 
+/// The parse error for `line` placed in the default response of an otherwise
+/// empty material `tg`.
+#[track_caller]
+fn response_line_err(line: &str) -> String {
+    parse_files_err(&[(
+        "config.kdl",
+        &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
+    )])
+}
+
 #[test]
 fn signal_block_and_matches_parse() {
     let parsed = parse_files(&[(
@@ -316,10 +326,7 @@ fn retired_ring_keys_are_rejected_with_their_replacements() {
             "ring-inset was replaced by ring-gap; see signals.md",
         ),
     ] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(err.contains(message), "{line}: {err}");
     }
 }
@@ -350,10 +357,7 @@ fn ring_beam_keys_default_bound_and_inherit() {
         ("ring-gap 129;", "value must be between 0 and 128"),
         ("ring-glow 3.5;", "value must be between 0 and 3"),
     ] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(err.contains(message), "{line}: {err}");
     }
 }
@@ -390,10 +394,7 @@ fn ring_beam_noise_defaults_off_bounds_and_inherits() {
         ("ring-beam-noise -0.1;", "value must be between 0 and 1"),
         ("ring-beam-noise-hz 31;", "value must be between 0 and 30"),
     ] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(err.contains(message), "{line}: {err}");
     }
 }
@@ -425,10 +426,7 @@ fn key_light_accent_defaults_off_bounds_and_inherits() {
     assert_eq!(m.response(Some("bare")).key_light_accent, 0.);
 
     for line in ["key-light-accent 1.5;", "key-light-accent -0.1;"] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains("value must be between 0 and 1"),
             "{line}: {err}"
@@ -465,10 +463,7 @@ fn accent_tint_defaults_off_bounds_and_inherits() {
     );
 
     for line in ["accent-tint 1.5;", "accent-tint -0.1;"] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains("value must be between 0 and 1"),
             "{line}: {err}"
@@ -499,10 +494,7 @@ fn ring_accent_defaults_to_today_bounds_and_inherits() {
     );
 
     for line in ["ring-accent 3.5;", "ring-accent -1;"] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains("value must be between 0 and 3"),
             "{line}: {err}"
@@ -533,10 +525,7 @@ fn ring_rest_defaults_to_today_bounds_and_inherits() {
     );
 
     for line in ["ring-rest 3.5;", "ring-rest -1;"] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains("value must be between 0 and 3"),
             "{line}: {err}"
@@ -567,10 +556,7 @@ fn ring_beam_decay_defaults_off_bounds_and_inherits() {
     );
 
     for line in ["ring-beam-decay 20001;", "ring-beam-decay -1;"] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains("value must be between 0 and 20000"),
             "{line}: {err}"
@@ -613,8 +599,7 @@ fn view_tilt_keys_default_off_bound_and_inherit() {
         ("view-distance 1.4;", "value must be between 1.5 and 50"),
         ("view-distance 51;", "value must be between 1.5 and 50"),
     ] {
-        let config = format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#);
-        let err = parse_files_err(&[("config.kdl", &config)]);
+        let err = response_line_err(line);
         assert!(err.contains(message), "{line}: {err}");
     }
 }
@@ -2260,10 +2245,7 @@ fn attention_light_keys_default_bound_and_inherit() {
         ("attention-width -1;", "0 and 64"),
         ("attention-width 65;", "0 and 64"),
     ] {
-        let err = parse_files_err(&[(
-            "config.kdl",
-            &format!(r#"material "tg" {{ glass {{}}; response "default" {{ {line} }}; }}"#),
-        )]);
+        let err = response_line_err(line);
         assert!(
             err.contains(&format!("value must be between {range}")),
             "{line}: {err}"

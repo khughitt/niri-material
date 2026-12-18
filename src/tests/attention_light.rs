@@ -11,8 +11,8 @@ use niri_ipc::{SignalLevel, SignalMotion};
 use smithay::utils::{Logical, Rectangle};
 
 use super::fixture::Fixture;
-use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OPAQUE, OUT_H, OUT_W, TRANSLUCENT};
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, open, render_at, set_time};
+use super::glass_edge::{fixture, BACKDROP, CLEAR, OPAQUE, OUT_H, OUT_W, TRANSLUCENT};
 use crate::niri::SetWindowSignalArgs;
 
 const W: u16 = 640;

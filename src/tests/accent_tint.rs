@@ -7,10 +7,9 @@ use std::time::Duration;
 use niri_config::Config;
 use smithay::backend::renderer::element::Element as _;
 use smithay::utils::{Logical, Rectangle};
-use wayland_client::protocol::wl_surface::WlSurface;
 
-use super::client::ClientId;
-use super::ring_pair::{diff, render_at, set_time, window_rect};
+use super::frozen_clock::{diff, open, render_at, set_time};
+use super::ring_pair::window_rect;
 use super::*;
 use crate::niri::SetWindowSignalArgs;
 use crate::render_helpers::{RenderCtx, RenderTarget};
@@ -109,19 +108,6 @@ fn look_animated(
         "##
     ))
     .unwrap()
-}
-
-pub(super) fn open(f: &mut Fixture, id: ClientId, (w, h): (u16, u16), argb: u32) -> WlSurface {
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(argb);
-    window.set_size(w, h);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
-    surface
 }
 
 /// Sets (`Some`) or clears (`None`) the accent of the `index`th window.
