@@ -17,7 +17,7 @@ use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_lay
 use smithay::utils::{Logical, Point, Rectangle};
 
 use super::client::{ClientId, LayerConfigureProps};
-use super::ring_pair::{render_at, set_time};
+use super::frozen_clock::{open, render_at, set_time};
 use super::*;
 
 const OUT_W: u16 = 1280;
@@ -108,18 +108,6 @@ pub(super) fn wallpaper(f: &mut Fixture, id: ClientId) {
     let layer = f.client(id).layer(&surface);
     layer.attach_new_shm_pattern(OUT_W, OUT_H, checker);
     layer.ack_last_and_commit();
-    f.double_roundtrip(id);
-}
-
-fn open(f: &mut Fixture, id: ClientId) {
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(0);
-    window.set_size(W, H);
-    window.ack_last_and_commit();
     f.double_roundtrip(id);
 }
 
@@ -216,8 +204,8 @@ fn scene(drag: Option<Drag>, material: bool) -> Render {
     f.add_output(1, (OUT_W, OUT_H));
     let id = f.add_client();
     wallpaper(&mut f, id);
-    open(&mut f, id);
-    open(&mut f, id);
+    open(&mut f, id, (W, H), 0);
+    open(&mut f, id, (W, H), 0);
     f.niri_state().update_keyboard_focus();
     f.double_roundtrip(id);
     set_time(&mut f, Duration::ZERO);

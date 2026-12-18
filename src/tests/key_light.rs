@@ -9,8 +9,8 @@ use niri_config::Config;
 use niri_ipc::{SignalLevel, SignalMotion};
 use smithay::utils::{Logical, Rectangle};
 
-use super::glass_edge::{fixture, open, BACKDROP, CLEAR, OUT_W};
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, open, render_at, set_time};
+use super::glass_edge::{fixture, BACKDROP, CLEAR, OUT_W};
 use crate::niri::SetWindowSignalArgs;
 
 const W: u16 = 640;

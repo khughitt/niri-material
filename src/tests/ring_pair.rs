@@ -20,15 +20,13 @@ use std::time::Duration;
 
 use niri_config::Config;
 use niri_ipc::{SignalLevel, SignalMotion, SizeChange};
-use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Logical, Rectangle};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
+use super::frozen_clock::{diff, light_map, open, render_at, set_time};
 use super::*;
-use crate::niri::{OutputRenderElements, SetWindowSignalArgs};
-use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
+use crate::niri::SetWindowSignalArgs;
 
 const OUT_W: u16 = 1280;
 const OUT_H: u16 = 720;
@@ -166,76 +164,9 @@ fn config(glass: &Glass, v: Variant) -> Config {
     .unwrap()
 }
 
-pub(super) fn set_time(f: &mut Fixture, time: Duration) {
-    let niri = f.niri();
-    let now = niri.clock.now();
-    niri.clock.set_unadjusted(now);
-    let _ = niri.clock.now();
-    niri.clock.set_unadjusted(Duration::ZERO);
-    niri.clock.set_rate(1.0);
-    let _ = niri.clock.now();
-    niri.clock.set_unadjusted(time);
-    let _ = niri.clock.now();
-    niri.clock.set_rate(0.0);
-}
-
 fn reload(f: &mut Fixture, glass: &Glass, v: Variant) {
     f.niri_state().reload_config(Ok(config(glass, v)));
     f.niri_state().refresh_and_flush_clients();
-}
-
-/// The output as a screenshot renders it, at `time`, as RGBA bytes.
-pub(super) fn render_at(f: &mut Fixture, time: Duration) -> Vec<u8> {
-    render_through(f, time, RenderTarget::ScreenCapture)
-}
-
-/// The output rendered through `target` at `time`, as RGBA bytes.
-pub(super) fn render_through(f: &mut Fixture, time: Duration, target: RenderTarget) -> Vec<u8> {
-    with_elements_at(f, time, target, |renderer, elements, size, scale| {
-        render_to_vec(
-            renderer,
-            size,
-            scale,
-            Transform::Normal,
-            Fourcc::Abgr8888,
-            elements.iter().rev(),
-        )
-        .unwrap()
-    })
-}
-
-/// The output's render elements through `target` at `time`, handed to `body` with the
-/// renderer and the output's mode size and scale.
-pub(super) fn with_elements_at<T>(
-    f: &mut Fixture,
-    time: Duration,
-    target: RenderTarget,
-    body: impl FnOnce(
-        &mut GlesRenderer,
-        &[OutputRenderElements<GlesRenderer>],
-        Size<i32, Physical>,
-        Scale<f64>,
-    ) -> T,
-) -> T {
-    set_time(f, time);
-    f.niri().advance_animations();
-    let output = f.niri_output(1);
-    let crate::niri::State { backend, niri } = f.niri_state();
-    niri.update_render_elements(Some(&output));
-    let size = output.current_mode().unwrap().size;
-    let scale = Scale::from(output.current_scale().fractional_scale());
-    backend
-        .with_primary_renderer(|renderer| {
-            let ctx = RenderCtx {
-                renderer,
-                target,
-                xray: None,
-                signal_ticks: None,
-            };
-            let elements = niri.render_to_vec(ctx, &output, false);
-            body(renderer, &elements, size, scale)
-        })
-        .unwrap()
 }
 
 /// The window's animated rectangle on the output, in logical px (scale 1).
@@ -253,24 +184,6 @@ fn dump(name: &str, pixels: &[u8]) {
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));
     let file = std::fs::File::create(path).unwrap();
     crate::utils::write_png_rgba8(file, OUT_W.into(), OUT_H.into(), pixels).unwrap();
-}
-
-/// Differing pixels and the largest channel delta.
-pub(super) fn diff(a: &[u8], b: &[u8]) -> (usize, u8) {
-    assert_eq!(a.len(), b.len());
-    let map = light_map(a, b);
-    (
-        map.iter().filter(|&&v| v > 0).count(),
-        map.into_iter().max().unwrap(),
-    )
-}
-
-/// Per pixel, the largest RGB delta between two renders.
-fn light_map(a: &[u8], b: &[u8]) -> Vec<u8> {
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
-        .map(|(pa, pb)| (0..3).map(|c| pa[c].abs_diff(pb[c])).max().unwrap())
-        .collect()
 }
 
 /// Per window edge, the light map on the line through the window centre:
@@ -389,15 +302,7 @@ fn mid_resize_fixture(glass: &Glass) -> (Fixture, ClientId, WlSurface) {
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (OUT_W, OUT_H));
     let id = f.add_client();
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(0);
-    window.set_size(W, H);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
+    let surface = open(&mut f, id, (W, H), 0);
     // The ring lights the focused window; `is_focused` is cached and only
     // `update_keyboard_focus` writes it.
     f.niri_state().update_keyboard_focus();
@@ -922,19 +827,6 @@ fn reload_meas(f: &mut Fixture, response: &str, jelly_flex: f64, animations: &st
     f.niri_state().refresh_and_flush_clients();
 }
 
-fn open_transparent(f: &mut Fixture, id: ClientId, (w, h): (u16, u16)) -> WlSurface {
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(0);
-    window.set_size(w, h);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
-    surface
-}
-
 fn window_rect_by_id(f: &mut Fixture, id: u64) -> Rectangle<f64, Logical> {
     let niri = f.niri();
     let (_, _, workspace) = niri.layout.workspaces().next().unwrap();
@@ -1147,7 +1039,7 @@ fn meas_single_window_fixture(response: &str, animations: &str) -> (Fixture, u64
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (OUT_W, OUT_H));
     let id = f.add_client();
-    open_transparent(&mut f, id, (560, 612));
+    open(&mut f, id, (560, 612), 0);
     f.niri_state().update_keyboard_focus();
     f.niri().refresh_window_rules();
     let win_id = f.niri().layout.windows().next().unwrap().1.id().get();
@@ -1369,8 +1261,8 @@ fn ring_motion_keeps_active_beam_confined_during_move_and_resize() {
         f.niri_state().backend.headless().add_renderer().unwrap();
         f.add_output(1, (OUT_W, OUT_H));
         let id = f.add_client();
-        open_transparent(&mut f, id, (420, 460));
-        open_transparent(&mut f, id, (420, 460));
+        open(&mut f, id, (420, 460), 0);
+        open(&mut f, id, (420, 460), 0);
         let right_id = f.niri().layout.windows().nth(1).unwrap().1.id().get();
         // Start with the left window focused and settled.
         f.niri().layout.focus_left();
@@ -1449,8 +1341,8 @@ fn ring_motion_keeps_active_beam_confined_during_move_and_resize() {
         f.niri_state().backend.headless().add_renderer().unwrap();
         f.add_output(1, (OUT_W, OUT_H));
         let id = f.add_client();
-        open_transparent(&mut f, id, (420, 460));
-        let right_surface = open_transparent(&mut f, id, (420, 460));
+        open(&mut f, id, (420, 460), 0);
+        let right_surface = open(&mut f, id, (420, 460), 0);
         let right_id = f.niri().layout.windows().nth(1).unwrap().1.id().get();
         // Start with the left window focused and settled.
         f.niri().layout.focus_left();

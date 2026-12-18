@@ -12,7 +12,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::client::LayerConfigureProps;
 use super::fixture::Fixture;
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, open, render_at, set_time};
 
 // One large window, so each of the 64 position classes at scale 8 holds
 // about 16 000 face pixels and a 10 % tolerance spans many standard errors.
@@ -94,15 +94,7 @@ fn fixture() -> Fixture {
     f.double_roundtrip(bg);
 
     let id = f.add_client();
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(0);
-    window.set_size(W, H);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
+    open(&mut f, id, (W, H), 0);
     f.niri_state().update_keyboard_focus();
     f.double_roundtrip(id);
 

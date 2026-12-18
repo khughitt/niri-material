@@ -21,10 +21,9 @@ use niri_config::Config;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 use smithay::utils::{Logical, Rectangle};
-use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::{ClientId, LayerConfigureProps};
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, open, render_at, set_time};
 use super::*;
 
 pub(super) const OUT_W: u16 = 1280;
@@ -172,19 +171,6 @@ fn config(glass: &str, response: &str, top: &str) -> Config {
         "##
     ))
     .unwrap()
-}
-
-pub(super) fn open(f: &mut Fixture, id: ClientId, (w, h): (u16, u16), content: u32) -> WlSurface {
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(content);
-    window.set_size(w, h);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
-    surface
 }
 
 pub(super) fn fixture(config: Config) -> Fixture {

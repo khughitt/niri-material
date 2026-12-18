@@ -18,10 +18,8 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use niri_config::Config;
-use wayland_client::protocol::wl_surface::WlSurface;
 
-use super::client::ClientId;
-use super::ring_pair::{diff, render_at, set_time};
+use super::frozen_clock::{diff, focus_gain, open, render_at, set_time};
 use super::*;
 
 const OUT_W: u16 = 2560;
@@ -186,32 +184,6 @@ fn dump(name: &str, pixels: &[u8]) {
 /// A second window, opened after the pane, that holds focus until the gain.
 const OTHER: (u16, u16) = (400, 300);
 
-fn open(f: &mut Fixture, id: ClientId, (w, h): (u16, u16)) -> WlSurface {
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_shm_buffer(CONTENT);
-    window.set_size(w, h);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
-    surface
-}
-
-/// The gain: focus moves left, to the pane opened first. Both columns fit on
-/// the output, so the view does not move. The tile stamps the beam's start
-/// from the clock when its render elements next update, and a client dispatch
-/// would run that on the unfrozen clock, so the first render after the gain,
-/// frozen at its instant, is where the beam starts.
-pub(super) fn gain(f: &mut Fixture) {
-    f.niri().layout.focus_left();
-    f.niri_state().update_keyboard_focus();
-    f.niri().refresh_window_states();
-    f.niri().refresh_layout();
-    f.niri().refresh_window_rules();
-}
-
 /// Renders `pane` under `look` while another window holds focus, through
 /// its focus gain, and at rest. Returns the report and (tag, render) in
 /// order; dumps are named `<prefix><pane>-<tag>`.
@@ -225,8 +197,8 @@ fn sequence(
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (OUT_W, OUT_H));
     let id = f.add_client();
-    open(&mut f, id, (pane.w, pane.h));
-    open(&mut f, id, OTHER);
+    open(&mut f, id, (pane.w, pane.h), CONTENT);
+    open(&mut f, id, OTHER, CONTENT);
     // `is_focused` is cached and only `update_keyboard_focus` writes it; it
     // flags the rules for `refresh_window_rules` (see tests/material.rs).
     f.niri_state().update_keyboard_focus();
@@ -240,7 +212,7 @@ fn sequence(
     let mut renders = Vec::new();
     renders.push(("inactive".to_owned(), render_at(&mut f, Duration::ZERO)));
 
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     for ms in BEAM_MS {
         let pixels = render_at(&mut f, GAIN + Duration::from_millis(ms));
         renders.push((format!("beam-{ms:03}ms"), pixels));
@@ -356,8 +328,8 @@ fn unfocused_at_rest(look: &str, signal: bool) -> Vec<u8> {
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (OUT_W, OUT_H));
     let id = f.add_client();
-    open(&mut f, id, (LARGE.w, LARGE.h));
-    open(&mut f, id, OTHER);
+    open(&mut f, id, (LARGE.w, LARGE.h), CONTENT);
+    open(&mut f, id, OTHER, CONTENT);
     f.niri_state().update_keyboard_focus();
     f.niri().refresh_window_rules();
     set_time(&mut f, Duration::ZERO);

@@ -16,10 +16,11 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::{ClientId, LayerConfigureProps};
+use super::frozen_clock::{
+    diff, focus_gain, render_at, render_through, set_time, with_elements_at,
+};
 use super::glass_edge::{self, renderer_name, BACKDROP};
 pub(super) use super::glass_edge::{CLEAR, OPAQUE, OUT_H, OUT_W, TRANSLUCENT};
-pub(super) use super::ring_look::gain;
-use super::ring_pair::{diff, render_at, render_through, set_time, with_elements_at};
 use super::*;
 use crate::layout::tile::Tile;
 use crate::niri::Niri;
@@ -242,7 +243,7 @@ fn window_ids(f: &mut Fixture) -> Vec<MappedId> {
     f.niri().layout.windows().map(|(_, w)| w.id()).collect()
 }
 
-/// Opens a window as `glass_edge::open` does and returns it with its id. With `subsurface`,
+/// Opens a window as `frozen_clock::open` does and returns it with its id. With `subsurface`,
 /// the window also gets an opaque red subsurface and an xdg window geometry of its own size:
 /// without one, smithay takes the surface tree's bbox, and the window would grow to cover
 /// the subsurface instead of the subsurface lying outside it.
@@ -254,7 +255,7 @@ fn open(
     subsurface: Option<[i32; 4]>,
 ) -> (WlSurface, MappedId) {
     let before = window_ids(f);
-    let surface = glass_edge::open(f, id, (w, h), content);
+    let surface = super::frozen_clock::open(f, id, (w, h), content);
     if let Some([x, y, sw, sh]) = subsurface {
         // Sync mode: the subsurface and the geometry land with the parent's next commit.
         let client = f.client(id);
@@ -278,7 +279,7 @@ fn open(
 pub(super) fn renders(scene: &Scene, pose: Option<ViewPose>, frames: &[Duration]) -> Vec<Vec<u8>> {
     let _hook = PoseHook::set(pose);
     let mut f = fixture(scene);
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     frames.iter().map(|t| render_at(&mut f, *t)).collect()
 }
 
@@ -597,7 +598,7 @@ fn a_swing_settles_to_the_rest_render_and_matches_view_tilt_zero_after() {
 fn after_the_run_nothing_animates_and_the_geometry_returns() {
     let scene = Scene::new(LIVE, SWING);
     let (mut f, pane) = fixture_pane(&scene);
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     let glass = pane_glass(&mut f, pane.window);
     let settle = Duration::from_millis(900);
     // The gain's first frame starts the swing; its direction runs from the other window's
@@ -929,7 +930,7 @@ fn a_close_snapshot_mid_swing_keeps_the_whole_posed_footprint() {
     // compared: the other window takes focus at the close, which changes its own pixels.
     let scene = Scene::new(&grain0(LIVE), SWING);
     let (mut f, pane) = fixture_pane(&scene);
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     let at = GAIN + Duration::from_millis(171);
     render_at(&mut f, GAIN);
     let before = render_at(&mut f, at);
@@ -1206,7 +1207,7 @@ fn a_swing_with_zero_rise_draws_the_mirror_coverage() {
             0.,
             "{name}: the rise must be 0"
         );
-        gain(&mut f);
+        focus_gain(&mut f, GAIN);
         let _probe = SpillHook::set(-2.);
         let mut failures = Vec::new();
         let mut moving = 0;
@@ -1418,7 +1419,7 @@ fn interaction_sequences_finish_at_rest() {
     };
     let (mut f, pane) = fixture_pane(&scene);
     let second = pane.second.unwrap();
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     let mut frames = vec![
         shot(&mut f, pane.window, ms(0)),
         shot(&mut f, pane.window, ms(100)),
@@ -1461,7 +1462,7 @@ fn interaction_sequences_finish_at_rest() {
     let straight = renders(&plain, None, &[ms(0), ms(450), ms(600)]);
     let (mut f, pane) = fixture_pane(&plain);
     let second = pane.second.unwrap();
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     render_at(&mut f, ms(0));
     let started = swing_of(&mut f, pane.window).expect("the gain started a swing");
     render_at(&mut f, ms(100));
@@ -1473,7 +1474,7 @@ fn interaction_sequences_finish_at_rest() {
         None,
         "the second window swung on its focus"
     );
-    gain(&mut f);
+    focus_gain(&mut f, ms(150));
     let again = [render_at(&mut f, ms(450)), render_at(&mut f, ms(600))];
     assert_eq!(
         swing_of(&mut f, pane.window),
@@ -1496,7 +1497,7 @@ fn interaction_sequences_finish_at_rest() {
         after: flat_second(),
         ..Scene::new(&quiet, SWING)
     });
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     let mut frames = vec![
         shot(&mut f, pane.window, ms(0)),
         shot(&mut f, pane.window, ms(100)),
@@ -1543,7 +1544,7 @@ fn interaction_sequences_finish_at_rest() {
 
     // The policy cut: motion "reduced" mid-swing ends it at rest on the next frame.
     let mut f = fixture(&plain);
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     render_at(&mut f, ms(0));
     let peak = render_at(&mut f, ms(100));
     let reduced = Scene {
@@ -1596,7 +1597,7 @@ fn interaction_sequences_finish_at_rest() {
         };
         let (mut f, pane) = fixture_pane(&scene);
         render_at(&mut f, Duration::ZERO);
-        gain(&mut f);
+        focus_gain(&mut f, GAIN);
         render_at(&mut f, ms(0));
         render_at(&mut f, ms(50));
         assert_eq!(swing_of(&mut f, pane.window).is_some(), swings, "{name}");
@@ -1800,7 +1801,7 @@ fn sheet_frame(light: bool, extra: &str, pose: Option<ViewPose>, spill: f32, ms:
     let _hook = PoseHook::set(pose);
     let _spill = SpillHook::set(spill);
     let (mut f, _, _) = sheet_fixture(&sheet_material(light, extra));
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     render_at(&mut f, GAIN);
     render_at(&mut f, GAIN + Duration::from_millis(ms))
 }
@@ -1898,7 +1899,7 @@ fn still_sheet_frames() {
     // The cells' swing direction: the positive lobe lifts the edge along it, which is the
     // advancing edge the crops show.
     let (mut f, pane, second) = sheet_fixture(&sheet_material(false, &middle));
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     render_at(&mut f, GAIN);
     let (_, advancing) = pane_tile(f.niri(), pane)
         .0
@@ -1971,7 +1972,7 @@ fn sheet_geometry(
 ) -> Vec<[Rectangle<i32, Physical>; 2]> {
     let _hook = PoseHook::set(pose);
     let (mut f, pane, second) = sheet_fixture(&sheet_material(false, extra));
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     render_at(&mut f, GAIN);
     times
         .iter()

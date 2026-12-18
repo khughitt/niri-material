@@ -6,9 +6,9 @@ use std::time::Duration;
 use glam::DVec2;
 use niri_ipc::{ImpulseKind, SignalLevel, SignalMotion};
 
-use super::ring_pair::{render_at, set_time};
+use super::frozen_clock::{focus_gain, render_at};
 use super::view_tilt::{
-    fixture_pane, gain, renders, set_nodes, PoseHook, Scene, SpillHook, GAIN, REST, STOCK,
+    fixture_pane, renders, set_nodes, PoseHook, Scene, SpillHook, GAIN, REST, STOCK,
 };
 use crate::render_helpers::material::view::{hooks, ViewPose};
 use crate::window::signal::{parse_accent, SetSlot};
@@ -57,8 +57,7 @@ fn render_active(scene: &Scene, pose: Option<ViewPose>, wall_probe: bool) -> Vec
     let (mut f, pane) = fixture_pane(scene);
     let backdrop = f.add_client();
     super::frost_drag::wallpaper(&mut f, backdrop);
-    set_time(&mut f, GAIN);
-    gain(&mut f);
+    focus_gain(&mut f, GAIN);
     let mapped = f
         .niri()
         .layout
