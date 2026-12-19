@@ -182,7 +182,7 @@ Add an `## Optics` subsection to `material-config.md` stating the stage,
 effect, explicit neutral, and any omission/inheritance rule. Update the stage
 in `render-pipeline.md` and its Prism mapping when one exists.
 
-Run `just test`. Then prove the neutral render, the intended effect, and frame
+Run `just test-full`. Then prove the neutral render, the intended effect, and frame
 cost with a smoke under `scripts/capture/`, built on `glass-optic-smoke-lib.sh`
 as the existing `glass-*-smoke.sh` harnesses are: compare decoded pixels, and
 report the command with its non-zero-on-difference exit status when the change
