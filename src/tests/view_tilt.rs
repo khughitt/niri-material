@@ -1619,6 +1619,93 @@ fn interaction_sequences_finish_at_rest() {
     assert!(black_frames.is_empty(), "black pixels in {black_frames:?}");
 }
 
+/// A swing outlives a focus rule's swap to a material of another shape that cannot swing
+/// itself, with the view programs prepared as the service prepares them, and it draws the same
+/// frames whatever the program cache held before.
+#[test]
+fn a_swing_finishes_on_another_shape_that_cannot_swing_whatever_was_cached() {
+    use crate::render_helpers::shaders::material_programs::{hooks as programs, MaterialShape};
+
+    struct AsInTests;
+    impl Drop for AsInTests {
+        fn drop(&mut self) {
+            programs::view_only_to_swing(false);
+        }
+    }
+    programs::view_only_to_swing(true);
+    let _as_in_tests = AsInTests;
+
+    let ms = |m: u64| GAIN + Duration::from_millis(m);
+    let quiet = grain0(LIVE);
+    // The unfocused material: another shape, and no response that swings.
+    let inactive = |response: &str| {
+        let glass = "backdrop-blur false\n            }";
+        assert_eq!(INACTIVE.matches(glass).count(), 1);
+        INACTIVE.replace(
+            glass,
+            &format!(
+                "backdrop-blur false\n                transmit {{ saturation 1; tint; }}\n            \
+                 }}\n            {response}"
+            ),
+        )
+    };
+    let scene = |response: &str| Scene {
+        after: format!("{}{}", inactive(response), flat_second()),
+        ..Scene::new(&quiet, SWING)
+    };
+    let still = scene("");
+    let shapes: Vec<MaterialShape> = config(&still)
+        .materials
+        .iter()
+        .map(|m| MaterialShape::from_chains(&m.resolve().glass.chains))
+        .collect();
+    assert_ne!(shapes[0], shapes[1], "the swap must change the shape");
+
+    // The gain, the loss 100 ms into the swing, and the frames after it.
+    let run = |f: &mut Fixture, pane: &Pane| {
+        focus_gain(f, GAIN);
+        render_at(f, ms(0));
+        render_at(f, ms(100));
+        assert!(
+            pane_tile(f.niri(), pane.window)
+                .0
+                .view_swing_start()
+                .is_some(),
+            "the gain started no swing"
+        );
+        f.niri().layout.focus_right();
+        f.niri_state().update_keyboard_focus();
+        f.niri().refresh_window_rules();
+        let frames = [ms(171), ms(300), REST].map(|t| shot(f, pane.window, t));
+        assert_eq!(pane_tile(f.niri(), pane.window).0.view_pose(), None);
+        frames
+    };
+
+    // A cache that never held the unfocused shape's view program.
+    let (mut f, pane) = fixture_pane(&still);
+    let cold = run(&mut f, &pane);
+    for (i, at) in [(0, 171), (1, 300)] {
+        assert_ne!(
+            cold[i].1, cold[2].1,
+            "no swing footprint {at} ms after the gain"
+        );
+        assert!(
+            diff(&cold[i].0, &cold[2].0).0 > 0,
+            "the pane is drawn flat {at} ms after the gain"
+        );
+    }
+
+    // One that did: a configuration in which that material swings too ran before this one.
+    let (mut f, pane) = fixture_pane(&scene("response \"default\" { view-tilt 1; }"));
+    f.niri_state().reload_config(Ok(config(&still)));
+    f.niri_state().refresh_and_flush_clients();
+    let warm = run(&mut f, &pane);
+    for (i, (cold, warm)) in cold.iter().zip(&warm).enumerate() {
+        assert_eq!(cold.1, warm.1, "frame {i}: the footprint differs");
+        assert_eq!(diff(&cold.0, &warm.0), (0, 0), "frame {i} differs");
+    }
+}
+
 // The owner's still sheet. The backdrop, the content and their colours are the
 // spike's (69431712:src/tests/tilt_spike.rs), verbatim.
 

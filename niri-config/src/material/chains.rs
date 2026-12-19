@@ -117,6 +117,9 @@ impl StageNode {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChainBlock {
     pub stages: Vec<StageNode>,
+    /// The decoder reported something in the block and read on, so `stages`
+    /// is not what was written. `Chains::resolve` rejects the definition.
+    pub refused: bool,
 }
 
 #[derive(knuffel::Decode)]
@@ -128,7 +131,9 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::Decode<S> for ChainBlock {
         ctx: &mut knuffel::decode::Context<S>,
     ) -> Result<Self, DecodeError<S>> {
         let chain = node.node_name.escape_default().to_string();
+        let mut refused = false;
         if let Some(type_name) = &node.type_name {
+            refused = true;
             ctx.emit_error(DecodeError::unexpected(
                 type_name,
                 "type name",
@@ -136,6 +141,7 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::Decode<S> for ChainBlock {
             ));
         }
         for arg in &node.arguments {
+            refused = true;
             ctx.emit_error(DecodeError::unexpected(
                 &arg.literal,
                 "argument",
@@ -143,6 +149,7 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::Decode<S> for ChainBlock {
             ));
         }
         for key in node.properties.keys() {
+            refused = true;
             ctx.emit_error(DecodeError::unexpected(
                 key,
                 "property",
@@ -161,6 +168,7 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::Decode<S> for ChainBlock {
                 "noise" => {
                     let site = child.properties.keys().find(|key| &****key == "site");
                     if let Some(key) = site {
+                        refused = true;
                         ctx.emit_error(DecodeError::unexpected(
                             key,
                             "property",
@@ -175,18 +183,21 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::Decode<S> for ChainBlock {
                     TintNode::decode_node(child, ctx)?;
                     stages.push(StageNode::Tint);
                 }
-                other => ctx.emit_error(DecodeError::unexpected(
-                    &child.node_name,
-                    "node",
-                    format!(
-                        "unknown colour stage `{}` in `{chain}`; \
-                         the stages are `saturation`, `noise` and `tint`",
-                        other.escape_default()
-                    ),
-                )),
+                other => {
+                    refused = true;
+                    ctx.emit_error(DecodeError::unexpected(
+                        &child.node_name,
+                        "node",
+                        format!(
+                            "unknown colour stage `{}` in `{chain}`; \
+                             the stages are `saturation`, `noise` and `tint`",
+                            other.escape_default()
+                        ),
+                    ));
+                }
             }
         }
-        Ok(Self { stages })
+        Ok(Self { stages, refused })
     }
 }
 
@@ -328,7 +339,7 @@ impl Pending<'_> {
 
     fn explicit_slot(&self) -> Option<u8> {
         match self {
-            Pending::Written(StageNode::Noise(noise)) => noise.slot.map(|slot| slot.0),
+            Pending::Written(StageNode::Noise(noise)) => noise.slot.0.map(|slot| slot.0),
             _ => None,
         }
     }
@@ -341,6 +352,15 @@ fn resolve_with(glass: &Glass, table: &[Placement]) -> Result<Chains, String> {
             .find(|placement| placement.kind == kind)
             .expect("every stage kind has a placement entry")
     };
+
+    // A block the decoder reported on and read on from is not what was
+    // written: the definition is rejected here too, so the checks that run on
+    // accepted materials leave it out.
+    for site in Site::ALL {
+        if written(glass, site).is_some_and(|block| block.refused) {
+            return Err(format!("{}: the block was not read whole", site.name()));
+        }
+    }
 
     for site in Site::ALL {
         let Some(block) = written(glass, site) else {

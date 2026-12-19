@@ -72,8 +72,12 @@ void main() {
         // The chain also computes the structural cosine, Fresnel and
         // Beer-Lambert transmittance (setFragOptics): just before tint, or
         // last when the chain has no tint, so that in the default order they
-        // do not cross the noise stage's register-pressure peak.
-        vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);
+        // do not cross the noise stage's register-pressure peak. The Fresnel
+        // term is read in a statement of its own: the chain call writes it,
+        // and GLSL leaves the order in which a product's operands are
+        // evaluated undefined.
+        vec3 transmitted = chain_transmit(sampled, f);
+        transmitted *= 1.0 - f.fresnel;
 
         vec3 within = ring_light(f);
         within += aurora_light(f);

@@ -232,7 +232,9 @@ set of slots, so no two of their layers have the same pattern. `source` has
 a set of its own: its layer on slot k shares its pattern with a `transmit`
 or `film` layer on slot k, which blur and refraction decorrelate. A slot
 written twice in one set refuses the config (``film: noise slot 1 is already
-used in `transmit` ``).
+used in `transmit` ``). Only an omitted `slot=` is
+automatic: a written `slot=null` is refused like any other value outside 0
+to 3.
 
 `source` grains the output's shared backdrop buffers, so it is one setting
 per output: every material that writes `source` noise must write the same

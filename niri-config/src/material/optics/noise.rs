@@ -93,6 +93,28 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for NoiseSlot {
     }
 }
 
+/// A layer's written `slot=`, or none where the property is omitted. Its own
+/// type because an optional property decodes a written `null` as omitted,
+/// and only an omitted slot is allocated.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SlotPin(pub Option<NoiseSlot>);
+
+impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for SlotPin {
+    fn type_check(
+        type_name: &Option<knuffel::span::Spanned<knuffel::ast::TypeName, S>>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) {
+        NoiseSlot::type_check(type_name, ctx);
+    }
+
+    fn raw_decode(
+        val: &knuffel::span::Spanned<knuffel::ast::Literal, S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        NoiseSlot::raw_decode(val, ctx).map(|slot| Self(Some(slot)))
+    }
+}
+
 /// `noise <amount> type=<type> scale=<px> slot=<n>`, one layer of a chain block.
 ///
 /// The type and scale do nothing while the amount is zero, so they ride the
@@ -108,8 +130,8 @@ pub struct Noise {
     /// Grain cell size in physical output pixels; 1 is per-pixel grain.
     #[knuffel(property)]
     pub scale: Option<FloatOrInt<1, 16>>,
-    #[knuffel(property)]
-    pub slot: Option<NoiseSlot>,
+    #[knuffel(property, default)]
+    pub slot: SlotPin,
 }
 
 /// One noise layer of a chain, every property resolved.

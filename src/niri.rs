@@ -1496,7 +1496,7 @@ impl State {
         match begun {
             // Without a renderer there is nothing to prepare on; one added later prepares
             // the configuration current then.
-            None | Some(Ok(None)) => self.apply_config(config),
+            None | Some(Ok(None)) => self.accept_config(config),
             Some(Ok(Some(programs))) => {
                 let timer = self
                     .niri
@@ -1513,7 +1513,7 @@ impl State {
                     timer,
                 });
             }
-            Some(Err(err)) => self.reject_config_for(err),
+            Some(Err(err)) => self.reject_config_for(&config, err),
         }
     }
 
@@ -1544,16 +1544,16 @@ impl State {
                      are compiled",
                     since.elapsed()
                 );
-                self.apply_config(config);
+                self.accept_config(config);
                 return TimeoutAction::Drop;
             }
             // The renderer went away, and with it what there was to prepare on.
             None => {
-                self.apply_config(config);
+                self.accept_config(config);
                 return TimeoutAction::Drop;
             }
             Some(Err(err)) => {
-                self.reject_config_for(err);
+                self.reject_config_for(&config, err);
                 return TimeoutAction::Drop;
             }
         };
@@ -1567,19 +1567,31 @@ impl State {
     }
 
     /// A legal shape that fails to compile is a renderer defect: the candidate is refused
-    /// like one that failed to parse.
-    fn reject_config_for(&mut self, err: PrepareError) {
-        warn!("rejecting the configuration: {err}");
+    /// like one that failed to parse, and the log names its materials that draw with the
+    /// failed program.
+    fn reject_config_for(&mut self, config: &Config, err: PrepareError) {
+        warn!("rejecting the configuration: {}", err.report(config));
         self.reject_config();
     }
 
-    /// Refuses a candidate configuration: the running one and its programs stay in force.
+    /// Refuses a candidate configuration: the running one and its programs stay in force,
+    /// and the event stream is told the load failed.
     fn reject_config(&mut self) {
         self.niri.config_error_notification.show();
         self.niri.queue_redraw_all();
 
         #[cfg(feature = "dbus")]
         self.niri.a11y_announce_config_error();
+
+        self.ipc_config_loaded(true);
+    }
+
+    /// Applies a candidate configuration and tells the event stream it loaded. A reload's
+    /// outcome is announced here and in `reject_config`, when it is known: a held candidate
+    /// says nothing until it applies or is refused, and a replaced one never does.
+    fn accept_config(&mut self, config: Config) {
+        self.apply_config(config);
+        self.ipc_config_loaded(false);
     }
 
     fn apply_config(&mut self, mut config: Config) {

@@ -201,11 +201,9 @@ pub fn setup(state: &mut State, config_path: &ConfigPath, includes: Vec<PathBuf>
         .insert_source(
             rx,
             |event: calloop::channel::Event<Result<Config, ()>>, _, state| match event {
-                calloop::channel::Event::Msg(config) => {
-                    let failed = config.is_err();
-                    state.reload_config(config);
-                    state.ipc_config_loaded(failed);
-                }
+                // The reload announces its own outcome on the event stream: a candidate
+                // held for its material programs is not loaded yet when this returns.
+                calloop::channel::Event::Msg(config) => state.reload_config(config),
                 calloop::channel::Event::Closed => (),
             },
         )

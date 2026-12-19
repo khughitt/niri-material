@@ -127,7 +127,8 @@ Arithmetic, by trigger (*code*):
   all; one written at its neutral value is, and branches on its uniform
   (`shaders/material_programs.rs`).
 - Programs are compiled per chain shape: a rest program, and a view variant
-  for a material that can swing, each with a normal and a debug link. A
+  where a material of the configuration can swing, each with a normal and a
+  debug link. A
   value-only reload compiles nothing. Compiled on the calling thread, one
   shape's four links took the driver 6.4–9.9 s cold, 1.0–1.9 s per rest
   link and 2.1–3.2 s per view link, and 42–54 ms with the driver's disk
@@ -144,8 +145,8 @@ Arithmetic, by trigger (*code*):
   1.6–2.4 s. Reading a program's link status then still blocked: 0.6–0.8 s
   for a rest program and 0.9–1.3 s for a view program the driver's cache
   lacked, about 0 for a cached one. Each is its own event-loop pass, so a
-  reorder of a material that cannot swing costs one hitch of that size, and
-  one that can swing a second. Debug links are not waited for: the first
+  reorder in a configuration where no material can swing costs one hitch of
+  that size, and in one where a material can swing a second. Debug links are not waited for: the first
   frame drawn under debug flags finishes the ones it draws with.
 
 Measured:

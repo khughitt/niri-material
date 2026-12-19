@@ -251,9 +251,9 @@ impl MaterialState {
     }
 
     /// The programs prepared for `shape` on `renderer`'s context: a tile draws the rest
-    /// program and, while a swing runs, the view variant, which is there for a material
-    /// that can swing. Programs are prepared before their configuration applies, never
-    /// here.
+    /// program and, while a swing runs, the view variant, which is there where a material
+    /// of the configuration can swing. Programs are prepared before their configuration applies,
+    /// never here.
     pub fn programs(renderer: &mut GlesRenderer, shape: &Rc<MaterialShape>) -> Option<ProgramPair> {
         material_programs::programs(renderer).borrow().pair(shape)
     }

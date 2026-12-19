@@ -188,9 +188,14 @@ share programs.
 
 Each GL context keeps a cache (`MaterialPrograms`): the programs its current
 configuration needs, and up to 32 others, least recently needed first out.
-A configuration needs the rest program of each of its shapes, and the view
-variant for a material that can swing: one with a non-zero `view-tilt` in
-any of its responses. An element holds its program for as long as it lives;
+A configuration needs the rest program of each of its shapes, and every
+shape's view variant where one of its materials can swing: one with a
+non-zero `view-tilt` in any of its responses. A swing is snapshotted on its
+tile and outlives a rule's swap to another material, so any shape can come
+to draw one. A tile is handed the view variant only while the configuration
+needs it, never one kept from an earlier configuration, so what a swing
+draws does not depend on what the cache holds. An element holds its program
+for as long as it lives;
 a program leaves GL when the cache and every element have let it go, through
 the context's retire queue.
 
@@ -220,7 +225,14 @@ asks the driver whether it is done (`GL_KHR_parallel_shader_compile`), and
 
 A legal shape the driver fails to compile rejects the reload at its finish,
 as a parse error does: the running configuration and its programs stay, and
-the candidate's programs are let go. At start-up there is no configuration
+the candidate's programs are let go. The log names the shape, the variant,
+the driver's error and the candidate's materials of that shape.
+
+The reload announces its outcome on the IPC event stream (`ConfigLoaded`)
+when it is known: in its own call where it applies or is refused there, and
+for a held candidate when it applies or its program fails, never while the
+running configuration is still in force. A candidate that a newer reload
+replaced is not announced; the newer one is. At start-up there is no configuration
 to keep: the failure is logged, no material program is published, and every
 material's tiles draw without glass. A later reload that still contains the
 shape compiles it again and is rejected.
