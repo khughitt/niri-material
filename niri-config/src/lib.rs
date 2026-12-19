@@ -64,7 +64,8 @@ pub use crate::material::optics::aurora::{Aurora, ResolvedAurora};
 pub use crate::material::optics::edge_highlight::{EdgeHighlight, ResolvedEdgeHighlight};
 pub use crate::material::optics::iridescence::{Iridescence, ResolvedIridescence};
 pub use crate::material::optics::noise::{
-    BackdropGrain, BackdropLayer, Noise, NoiseSlot, NoiseType, ResolvedNoiseLayer, NOISE_LAYERS,
+    BackdropGrain, BackdropLayer, Noise, NoiseSlot, NoiseType, ResolvedNoiseLayer, SlotPin,
+    NOISE_LAYERS,
 };
 pub use crate::material::optics::reflection::{Reflection, ResolvedReflection};
 pub use crate::material::optics::saturation::ResolvedSaturation;

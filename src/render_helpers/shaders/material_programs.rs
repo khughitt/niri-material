@@ -356,7 +356,7 @@ pub(crate) fn material_uniform_names(
 }
 
 /// The programs a tile of one shape draws with: the rest program, and the view variant
-/// where the shape belongs to a material that can swing.
+/// where a material of the configuration can swing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgramPair {
     pub rest: ShaderProgram,
@@ -434,7 +434,7 @@ pub(crate) mod hooks {
 
     /// A pose hook can arrive at any moment of a test, so tests prepare the
     /// view variant of every material. With `only` they prepare it as the
-    /// service does: for a material that can swing.
+    /// service does: where a material of the configuration can swing.
     pub(crate) fn view_only_to_swing(only: bool) {
         VIEW_ONLY_TO_SWING.set(only);
     }
@@ -542,6 +542,23 @@ impl fmt::Display for PrepareError {
             self.shape,
             self.error
         )
+    }
+}
+
+impl PrepareError {
+    /// The error with the materials of `config`, the candidate it was
+    /// preparing, that draw with the failed program: every material of its
+    /// shape, since one shape's programs are shared.
+    pub fn report(&self, config: &Config) -> String {
+        let names: Vec<String> = config
+            .materials
+            .iter()
+            .filter(|material| {
+                MaterialShape::from_chains(&material.resolve().glass.chains) == *self.shape
+            })
+            .map(|material| format!("{:?}", material.name))
+            .collect();
+        format!("{self}; materials {}", names.join(", "))
     }
 }
 
@@ -663,11 +680,18 @@ impl MaterialPrograms {
     }
 
     /// The programs of `shape`, when its rest program is prepared. The view
-    /// variant comes with it where a material of that shape can swing.
+    /// variant comes with it where the configuration needs it: one kept from
+    /// an earlier configuration as an idle entry is not handed out, so what a
+    /// swing draws never depends on what happens to be cached.
     pub fn pair(&self, shape: &Rc<MaterialShape>) -> Option<ProgramPair> {
+        let view = (shape.clone(), MaterialVariant::View);
         Some(ProgramPair {
             rest: self.get(shape, MaterialVariant::Rest)?,
-            view: self.get(shape, MaterialVariant::View),
+            view: self
+                .active
+                .contains(&view)
+                .then(|| self.get(shape, MaterialVariant::View))
+                .flatten(),
         })
     }
 
@@ -784,28 +808,33 @@ impl<I> Preparation<I> {
     }
 }
 
-/// Whether a tile of `material` can be drawn under a pose: one of its
-/// responses swings it on focus gain.
-fn can_swing(material: &ResolvedMaterial) -> bool {
+/// Whether a tile can be drawn under a pose in a configuration of
+/// `materials`: a response of one of them swings a tile on focus gain. The
+/// swing is snapshotted on the tile and outlives a swap to another material (a
+/// focus rule's), so every material's shape can come to draw it.
+fn can_swing(materials: &[ResolvedMaterial]) -> bool {
     #[cfg(test)]
     if hooks::view_always() {
         return true;
     }
-    material
-        .responses
-        .iter()
-        .any(|(_, response)| response.view_tilt != 0.)
+    materials.iter().any(|material| {
+        material
+            .responses
+            .iter()
+            .any(|(_, response)| response.view_tilt != 0.)
+    })
 }
 
 /// The pairs `config` needs: the rest program of every material's shape, and
-/// the view variant for each material that can swing.
+/// every shape's view variant where one material can swing.
 pub fn needed_pairs(config: &Config) -> HashSet<ProgramKey> {
+    let materials: Vec<ResolvedMaterial> = config.materials.iter().map(|m| m.resolve()).collect();
+    let view = can_swing(&materials);
     let mut needed = HashSet::new();
-    for material in &config.materials {
-        let material = material.resolve();
+    for material in &materials {
         let shape = Rc::new(MaterialShape::from_chains(&material.glass.chains));
         needed.insert((shape.clone(), MaterialVariant::Rest));
-        if can_swing(&material) {
+        if view {
             needed.insert((shape, MaterialVariant::View));
         }
     }
@@ -1618,8 +1647,11 @@ mod tests {
         assert_eq!(programs.len(), 2);
     }
 
+    /// A swing is snapshotted on its tile and outlives a swap to another
+    /// material (a focus rule's), so where one material can swing every
+    /// shape needs its view variant; where none can, none does.
     #[test]
-    fn material_chain_program_only_a_material_that_can_swing_needs_the_view_variant() {
+    fn material_chain_program_a_configuration_that_can_swing_needs_every_view_variant() {
         struct AsInService;
         impl Drop for AsInService {
             fn drop(&mut self) {
@@ -1628,28 +1660,99 @@ mod tests {
         }
         let needed = |responses: &str| {
             let config = Config::parse_mem(&format!(
-                "material \"m\" {{\nglass {{ transmit {{ tint; }}; }}\n{responses}\n}}\n"
+                "material \"m\" {{\nglass {{ transmit {{ tint; }}; }}\n{responses}\n}}\n\
+                 material \"other\" {{\nglass {{ transmit {{ saturation 1; tint; }}; }}\n\
+                 response \"default\" {{ view-tilt 0; }}\n}}\n"
             ))
             .unwrap();
-            let mut variants: Vec<&str> = needed_pairs(&config)
-                .into_iter()
-                .map(|(_, variant)| variant.name())
+            let shapes: Vec<Rc<MaterialShape>> = config
+                .materials
+                .iter()
+                .map(|m| Rc::new(MaterialShape::from_chains(&m.resolve().glass.chains)))
                 .collect();
-            variants.sort_unstable();
-            variants
+            let pairs = needed_pairs(&config);
+            shapes.map_variants(&pairs)
         };
         let still = "response \"default\" { view-tilt 0; }";
         let swings = "response \"default\" { view-tilt 0; }\nresponse \"lively\" { view-tilt 6; }";
 
         // A test's pose hook can arrive at any moment, so tests prepare both.
-        assert_eq!(needed(still), ["rest", "view"]);
+        assert_eq!(needed(still), [["rest", "view"], ["rest", "view"]]);
 
         hooks::view_only_to_swing(true);
         let _as_in_service = AsInService;
-        assert_eq!(needed(""), ["rest"]);
-        assert_eq!(needed(still), ["rest"]);
-        // One response that swings is enough, whichever a window takes.
-        assert_eq!(needed(swings), ["rest", "view"]);
+        assert_eq!(needed(""), [vec!["rest"], vec!["rest"]]);
+        assert_eq!(needed(still), [vec!["rest"], vec!["rest"]]);
+        // One response that swings is enough, whichever a window takes, and
+        // the material that cannot swing can inherit the swing.
+        assert_eq!(needed(swings), [["rest", "view"], ["rest", "view"]]);
+    }
+
+    /// The variants `pairs` holds for each shape, in the shapes' order.
+    trait MapVariants {
+        fn map_variants(&self, pairs: &HashSet<ProgramKey>) -> Vec<Vec<&'static str>>;
+    }
+
+    impl MapVariants for Vec<Rc<MaterialShape>> {
+        fn map_variants(&self, pairs: &HashSet<ProgramKey>) -> Vec<Vec<&'static str>> {
+            self.iter()
+                .map(|shape| {
+                    let mut variants: Vec<&str> = pairs
+                        .iter()
+                        .filter(|(s, _)| s == shape)
+                        .map(|(_, variant)| variant.name())
+                        .collect();
+                    variants.sort_unstable();
+                    variants
+                })
+                .collect()
+        }
+    }
+
+    /// A failed program is reported with every material of the candidate that
+    /// draws with it, and no other.
+    #[test]
+    fn material_chain_program_a_failed_program_names_the_materials_that_draw_with_it() {
+        let config = Config::parse_mem(
+            "material \"first\" {\nglass { transmit { saturation 1; tint; }; }\n}\n\
+             material \"other\" {\nglass { transmit { tint; }; }\n}\n\
+             material \"second\" {\nglass { ior 1.4; transmit { saturation 0.5; tint; }; }\n}\n",
+        )
+        .unwrap();
+        let shared = Rc::new(shape("transmit { saturation 1; tint; }"));
+        let error = PrepareError::of(
+            &(shared, MaterialVariant::View),
+            GlesError::ShaderCompileError,
+        );
+        let report = error.report(&config);
+        assert!(report.starts_with(&error.to_string()), "{report}");
+        assert!(
+            report.ends_with("; materials \"first\", \"second\""),
+            "{report}"
+        );
+    }
+
+    /// A pose draws with the view program only while the configuration needs
+    /// it: one kept from an earlier configuration as an idle entry is not
+    /// handed out, so what a swing draws does not depend on what was cached.
+    #[test]
+    fn material_chain_program_an_idle_view_program_is_not_handed_out() {
+        let mut compiler = Counting::default();
+        let mut programs = MaterialPrograms::default();
+        let a = Rc::new(shape("transmit { saturation 1; tint; }"));
+        programs.prepare(&mut compiler, &pairs(&[&a])).unwrap();
+        assert!(programs.pair(&a).unwrap().view.is_some());
+
+        programs.prepare(&mut compiler, &rest_of(&[&a])).unwrap();
+        assert!(
+            programs.get(&a, MaterialVariant::View).is_some(),
+            "the view program stays as an idle entry"
+        );
+        assert_eq!(programs.pair(&a).unwrap().view, None);
+
+        programs.prepare(&mut compiler, &pairs(&[&a])).unwrap();
+        assert!(programs.pair(&a).unwrap().view.is_some());
+        assert_eq!(compiler.issued.len(), 2, "taken back without a compile");
     }
 
     fn renderer() -> GlesRenderer {

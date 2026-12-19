@@ -862,6 +862,125 @@ fn material_chain_program_a_newer_reload_replaces_a_held_one_and_a_failed_parse_
     assert!(!prepared(&mut f, &first_shape).1);
 }
 
+/// The `ConfigLoaded` results an event stream client received since the last call.
+fn config_loads(events: &async_channel::Receiver<niri_ipc::Event>) -> Vec<bool> {
+    let mut loads = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let niri_ipc::Event::ConfigLoaded { failed } = event {
+            loads.push(failed);
+        }
+    }
+    loads
+}
+
+/// What a client connecting now is told of the last load: whether it failed.
+fn replayed_config_load(f: &mut Fixture) -> Vec<bool> {
+    let replay = f.niri().ipc_server.as_ref().unwrap().replay();
+    replay
+        .into_iter()
+        .filter_map(|event| match event {
+            niri_ipc::Event::ConfigLoaded { failed } => Some(failed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The event stream tells of a reload when its outcome is known. A held candidate is
+/// announced when it applies or is refused, never while the running configuration is still
+/// in force; a replaced candidate is not announced; and a client connecting later is told
+/// the last outcome.
+#[test]
+fn material_chain_program_reload_outcome_reaches_the_event_stream_when_it_is_known() {
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let first = tinted("transmit { tint; saturation 0.3; }");
+    let second = tinted("transmit { tint; }");
+    let third = tinted("transmit { saturation 0.3; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let _reset = ResetHooks;
+    let (events, _connected) = f.niri().ipc_server.as_ref().unwrap().subscribe();
+    const NONE: [bool; 0] = [];
+    let settle = |f: &mut Fixture| {
+        stall_completion(0);
+        for _ in 0..4 {
+            if matches!(f.niri_state().poll_pending_reload(), TimeoutAction::Drop) {
+                break;
+            }
+        }
+        assert!(f.niri().pending_reload.is_none());
+        f.niri_state().refresh_and_flush_clients();
+    };
+
+    // No program is missing: applied and announced in the reload's own call.
+    reload(&mut f, &running);
+    assert!(f.niri().pending_reload.is_none());
+    assert_eq!(config_loads(&events), [false]);
+
+    // Held, then replaced, then applied: one success, when the newer candidate applies.
+    stall_completion(usize::MAX);
+    reload(&mut f, &first);
+    assert!(f.niri().pending_reload.is_some());
+    assert_eq!(
+        config_loads(&events),
+        NONE,
+        "the running configuration is in force"
+    );
+    reload(&mut f, &second);
+    assert!(f.niri().pending_reload.is_some());
+    assert_eq!(config_loads(&events), NONE, "the replaced candidate");
+    settle(&mut f);
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
+    assert_eq!(config_loads(&events), [false]);
+    assert_eq!(replayed_config_load(&mut f), [false]);
+
+    // A failed parse cancels a held reload: one failure, the cancelled candidate unsaid.
+    stall_completion(usize::MAX);
+    reload(&mut f, &first);
+    assert!(f.niri().pending_reload.is_some());
+    f.niri_state().reload_config(Err(()));
+    assert_eq!(config_loads(&events), [true]);
+    settle(&mut f);
+    assert_eq!(config_loads(&events), NONE);
+    assert_eq!(replayed_config_load(&mut f), [true]);
+
+    // A program that fails when the held candidate is finished: nothing while it is held,
+    // then the failure.
+    break_compiles(true);
+    stall_completion(2);
+    reload(&mut f, &first);
+    break_compiles(false);
+    assert!(f.niri().pending_reload.is_some());
+    assert_eq!(config_loads(&events), NONE);
+    while !matches!(f.niri_state().poll_pending_reload(), TimeoutAction::Drop) {}
+    assert_eq!(config_loads(&events), [true]);
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
+
+    // A program that fails in the reload's own call.
+    break_compiles(true);
+    reload(&mut f, &third);
+    break_compiles(false);
+    assert!(f.niri().pending_reload.is_none());
+    assert_eq!(config_loads(&events), [true]);
+    assert_eq!(replayed_config_load(&mut f), [true]);
+
+    // Held and applied.
+    stall_completion(2);
+    reload(&mut f, &first);
+    assert!(f.niri().pending_reload.is_some());
+    assert_eq!(config_loads(&events), NONE);
+    assert_eq!(
+        replayed_config_load(&mut f),
+        [true],
+        "the last known outcome"
+    );
+    settle(&mut f);
+    assert_eq!(
+        transmit_kinds(&mut f, &pane),
+        [StageKind::Tint, StageKind::Saturation]
+    );
+    assert_eq!(config_loads(&events), [false]);
+    assert_eq!(replayed_config_load(&mut f), [false]);
+}
+
 /// A held reload one of whose programs fails when it is finished is rejected: the running
 /// configuration and its programs stay, and nothing of the candidate is kept.
 #[test]

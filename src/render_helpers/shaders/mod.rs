@@ -502,10 +502,19 @@ mod tests {
         let averaged = main.find("sampled = backdrop_taps_sample(").unwrap();
         let context = main.find("Frag f = buildFrag(").unwrap();
         // The transmit chain runs on the averaged backdrop; Fresnel is applied
-        // to what it returns.
+        // to what it returns, in a statement of its own: the chain writes
+        // `f.fresnel`, and GLSL leaves the order of a product's operands open.
         let transmit = main
-            .find("vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);")
+            .find("vec3 transmitted = chain_transmit(sampled, f);")
             .unwrap();
+        let fresnel = main.find("transmitted *= 1.0 - f.fresnel;").unwrap();
+        assert!(transmit < fresnel);
+        assert!(
+            !main
+                .lines()
+                .any(|line| line.contains("chain_transmit(") && line.contains("f.fresnel")),
+            "a statement calls the chain and reads the Fresnel term it writes"
+        );
         assert!(context < averaged);
         assert!(material_uniform_names()
             .iter()

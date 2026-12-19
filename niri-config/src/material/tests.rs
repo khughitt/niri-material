@@ -1591,7 +1591,8 @@ fn colour_chains_allow_four_noise_layers_and_reject_five() {
 
 #[test]
 fn colour_chains_reject_a_slot_outside_zero_to_three() {
-    for value in ["-1", "4", "1.5", "\"a\"", "true"] {
+    // A written `null` is not an omitted slot.
+    for value in ["-1", "4", "1.5", "\"a\"", "true", "null"] {
         let err = chains_err(&format!("transmit {{ noise 0.1 slot={value}; tint; }}"));
         assert!(
             err.contains("slot must be a whole number from 0 to 3"),
@@ -1609,6 +1610,11 @@ fn colour_chains_reject_a_slot_outside_zero_to_three() {
             vec![slot]
         );
     }
+    // Only an omitted slot is allocated.
+    assert_eq!(
+        slots(&chains_of("transmit { noise 0.1; tint; }").transmit),
+        vec![0]
+    );
 }
 
 #[test]
@@ -1993,9 +1999,10 @@ const GRAINED: &str = "material \"good\" { glass { source { noise 0.3 type=\"fin
 
 /// Rejected definitions, each with source grain that disagrees with
 /// `GRAINED`, and the diagnostic each owes: three the chain rules refuse, a
-/// slot outside its range, which the decoder reports, and a rule outside the
-/// chains.
-const REJECTED: [(&str, &str); 5] = [
+/// slot outside its range, an unknown stage and the old `site=` property,
+/// which the decoder reports while leaving the rest of the block read, and a
+/// rule outside the chains.
+const REJECTED: [(&str, &str); 7] = [
     (
         "source { noise 0.9; }\ntransmit { noise 0.1 slot=2; tint; }\nfilm { noise 0.1 slot=2; }",
         "material bad: film: noise slot 2 is already used in `transmit`",
@@ -2012,6 +2019,14 @@ const REJECTED: [(&str, &str); 5] = [
     (
         "source { noise 0.9 slot=4; }",
         "slot must be a whole number from 0 to 3",
+    ),
+    (
+        "source { noise 0.9; prune; }",
+        "unknown colour stage `prune` in `source`",
+    ),
+    (
+        "source { noise 0.9; noise 0.2 site=\"backdrop\"; }",
+        "`site=` was replaced by the block a noise layer is written in",
     ),
     (
         "source { noise 0.9; }\nbevel 2\noffset-x 6",
@@ -2038,6 +2053,21 @@ fn colour_chains_rejected_definitions_stay_out_of_the_post_include_checks() {
             // checked against the remap's range.
             assert!(!err.contains("write different `source` noise"), "{err}");
             assert!(!err.contains("surface-remap:"), "{err}");
+        }
+
+        // It does not stand in for a valid material either: the two valid ones that
+        // disagree are the ones named, whichever side of them it is written on.
+        let other = source_material("other", "noise 0.6");
+        for text in [
+            format!("{GRAINED}{bad}{other}"),
+            format!("{bad}{GRAINED}{other}"),
+        ] {
+            let err = remap_err(&text);
+            assert!(err.contains(primary), "{body}: {err}");
+            assert!(
+                err.contains("materials \"good\" and \"other\" write different `source` noise"),
+                "{body}: {err}"
+            );
         }
 
         // Through an include.

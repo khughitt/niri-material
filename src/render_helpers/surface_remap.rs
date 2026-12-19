@@ -518,7 +518,8 @@ mod tests {
         );
         for line in [
             "vec3 specular = glint_light(f);",
-            "vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);",
+            "vec3 transmitted = chain_transmit(sampled, f);",
+            "transmitted *= 1.0 - f.fresnel;",
         ] {
             assert!(main.contains(line), "main.frag lacks `{line}`");
         }

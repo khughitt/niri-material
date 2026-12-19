@@ -112,6 +112,24 @@ impl IpcServer {
         })
     }
 
+    /// Subscribes as an event stream client does, without the initial burst: the events
+    /// sent from now on, and the receiver that keeps the stream connected.
+    #[cfg(test)]
+    pub(crate) fn subscribe(&self) -> (Receiver<Event>, Receiver<()>) {
+        let (events, events_rx) = async_channel::bounded(EVENT_STREAM_BUFFER_SIZE);
+        let (disconnect, disconnect_rx) = async_channel::bounded(1);
+        self.event_streams
+            .borrow_mut()
+            .push(EventStreamSender { events, disconnect });
+        (events_rx, disconnect_rx)
+    }
+
+    /// The initial burst a client connecting now receives.
+    #[cfg(test)]
+    pub(crate) fn replay(&self) -> Vec<Event> {
+        self.event_stream_state.borrow().replicate()
+    }
+
     fn send_event(&self, event: Event) {
         let mut streams = self.event_streams.borrow_mut();
         let mut to_remove = Vec::new();

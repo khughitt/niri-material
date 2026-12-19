@@ -57,7 +57,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-262 paths differ: 62 class B (seam), 178 class A (fork-only), 22 class C (scaffolding).
+263 paths differ: 63 class B (seam), 178 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `niri-config/Cargo.toml` | B | M | +2/-0 |
 | `niri-config/src/animations.rs` | B | M | +35/-0 |
 | `niri-config/src/layer_rule.rs` | B | M | +71/-1 |
-| `niri-config/src/lib.rs` | B | M | +140/-0 |
+| `niri-config/src/lib.rs` | B | M | +141/-0 |
 | `niri-config/src/window_rule.rs` | B | M | +7/-0 |
 | `niri-ipc/README.md` | B | M | +4/-0 |
 | `niri-ipc/src/lib.rs` | B | M | +162/-1 |
@@ -113,7 +113,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/handlers/xdg_shell.rs` | B | M | +1/-0 |
 | `src/input/pick_color_grab.rs` | B | M | +1/-0 |
 | `src/ipc/client.rs` | B | M | +56/-1 |
-| `src/ipc/server.rs` | B | M | +118/-1 |
+| `src/ipc/server.rs` | B | M | +136/-1 |
 | `src/layer/mapped.rs` | B | M | +216/-8 |
 | `src/layer/mod.rs` | B | M | +7/-0 |
 | `src/layout/floating.rs` | B | M | +24/-6 |
@@ -121,10 +121,10 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/monitor.rs` | B | M | +238/-25 |
 | `src/layout/scrolling.rs` | B | M | +68/-8 |
 | `src/layout/tests.rs` | B | M | +318/-5 |
-| `src/layout/tile.rs` | B | M | +1506/-80 |
+| `src/layout/tile.rs` | B | M | +1507/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
-| `src/niri.rs` | B | M | +541/-9 |
+| `src/niri.rs` | B | M | +553/-9 |
 | `src/protocols/foreign_toplevel.rs` | B | M | +6/-4 |
 | `src/render_helpers/background_effect.rs` | B | M | +12/-0 |
 | `src/render_helpers/blur.rs` | B | M | +113/-61 |
@@ -132,11 +132,12 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/render_helpers/mod.rs` | B | M | +39/-0 |
 | `src/render_helpers/resize.rs` | B | M | +6/-1 |
 | `src/render_helpers/shader_element.rs` | B | M | +495/-114 |
-| `src/render_helpers/shaders/mod.rs` | B | M | +715/-17 |
+| `src/render_helpers/shaders/mod.rs` | B | M | +724/-17 |
 | `src/screencasting/mod.rs` | B | M | +1/-0 |
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |
 | `src/tests/mod.rs` | B | M | +17/-0 |
+| `src/utils/watcher.rs` | B | M | +3/-5 |
 | `src/utils/xwayland/mod.rs` | B | M | +166/-10 |
 | `src/window/mapped.rs` | B | M | +58/-0 |
 | `src/window/mod.rs` | B | M | +36/-2 |
