@@ -29,8 +29,7 @@ material "terminal-glass" {
         chromatic-aberration 0.36
         distortion 0 scale=0.09
         roughness 0.24
-        noise 0.03 type="white"
-        saturation 0.95
+        transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0066
         jelly-ripple 0.23
@@ -49,8 +48,7 @@ material "terminal-glass-inactive" {
         chromatic-aberration 0.34
         distortion 0.42 scale=0.08
         roughness 0.03
-        noise 0.03 type="white"
-        saturation 0.8
+        transmit { saturation 0.8; noise 0.03 type="white"; tint; }
         backdrop-blur false
         jelly-flex 0.0066
         jelly-ripple 0.23

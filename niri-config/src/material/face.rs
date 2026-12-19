@@ -7,6 +7,7 @@
 //! floor in the key light's colour at its intensity. A test in
 //! `src/render_helpers/surface_remap.rs` checks the shader still carries these constants.
 
+use super::chains::{ColourStage, Site};
 use super::ResolvedGlass;
 use crate::oklab::{linear_to_srgb, srgb_to_linear};
 
@@ -78,6 +79,50 @@ pub fn check_effects(name: &str, glass: &ResolvedGlass) -> Result<(), String> {
         "surface-remap: material \"{name}\" sets {optic}, which lights the flat face; \
          the shell match supports glass without them"
     ))
+}
+
+/// The model assumes tint runs and that nothing changes the transmitted
+/// colour after it. A chain outside that domain cannot be matched: with tint
+/// left out a dark body passes the whole backdrop, saturation after tint
+/// greys a coloured body, and grain after tint brightens a nearly black face
+/// (its downward half is clipped). Stages before tint, and `source` noise,
+/// are scaled by the body with the backdrop and stay inside the domain
+/// (docs/materials/shell-remap.md#face-effects).
+pub fn check_chain(name: &str, glass: &ResolvedGlass) -> Result<(), String> {
+    let chains = &glass.chains;
+    let Some(tint) = chains
+        .transmit
+        .iter()
+        .position(|stage| matches!(stage, ColourStage::Tint))
+    else {
+        return Err(format!(
+            "surface-remap: material \"{name}\" leaves tint out of transmit; \
+             the shell match supports glass whose transmitted light is tinted by its body"
+        ));
+    };
+    let after_tint = chains.transmit[tint + 1..]
+        .iter()
+        .map(|stage| (Site::Transmit, stage))
+        .chain(chains.film.iter().map(|stage| (Site::Film, stage)));
+    for (site, stage) in after_tint {
+        let site = site.name();
+        match stage {
+            ColourStage::Saturation(saturation) if saturation.amount != Some(1.) => {
+                return Err(format!(
+                    "surface-remap: material \"{name}\" has saturation after tint in {site}; \
+                     the shell match supports a saturation of 1 there"
+                ));
+            }
+            ColourStage::Noise(layer) if layer.amount != Some(0.) => {
+                return Err(format!(
+                    "surface-remap: material \"{name}\" has noise after tint in {site}; \
+                     the shell match supports an amount of 0 there"
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

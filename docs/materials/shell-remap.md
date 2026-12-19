@@ -52,8 +52,21 @@ the worst case being `ior` 1; a test sweeps accepted glass against that
 bound. Reflection, the edge highlight and the ring leave the flat face
 alone. Aurora lights the whole face and iridescence recolors its specular
 floor, so a remap naming glass with either is refused (`check_effects`).
-Noise and saturation are left out: noise is zero-mean, and saturation leaves
-a neutral backdrop unchanged.
+Noise and saturation before `tint` are left out: noise is zero-mean, and
+saturation leaves a neutral backdrop unchanged.
+
+The terms assume the default colour order: the body tints the transmitted
+light, and nothing changes its colour afterwards. A remap naming glass whose
+chains leave that domain is refused (`check_chain`), with the material and
+the stage named:
+
+- `transmit` without `tint`: a dark body would pass the whole backdrop.
+- `saturation` after `tint` at any amount but 1: it greys a coloured body.
+- `noise` after `tint` in `transmit`, or in `film`, at any amount but 0: on
+  a nearly black face the grain's downward half clips, so it brightens.
+
+Stages before `tint`, and `source` noise, are scaled by the body together
+with the backdrop and stay inside the domain.
 
 ## Oklab remap
 
@@ -114,6 +127,9 @@ Each is a config error at load, and the whole config is refused:
 | `surface-remap: the source surface has Oklab L <l>; the remap supports a dark Noctalia scheme (L up to 0.4)` | Use a dark shell scheme. |
 | `surface-remap: material "<name>" transmits <x> in its most open channel; the shell match supports dark glass up to 0.01` | Darken the glass: a darker `attenuation-color`, more `thickness` or less `attenuation-distance`. |
 | `surface-remap: material "<name>" sets aurora, which lights the flat face; the shell match supports glass without them` (or `iridescence`) | Set that optic's amount to 0, or name other glass. |
+| `surface-remap: material "<name>" leaves tint out of transmit; the shell match supports glass whose transmitted light is tinted by its body` | Put `tint` back in the `transmit` chain, or name other glass. |
+| `surface-remap: material "<name>" has saturation after tint in <chain>; the shell match supports a saturation of 1 there` | Move `saturation` ahead of `tint`, or set it to 1. |
+| `surface-remap: material "<name>" has noise after tint in <chain>; the shell match supports an amount of 0 there` | Move the `noise` layer ahead of `tint` in `transmit`, or set its amount to 0. |
 
 An unknown material name is reported by the general material-reference
 check.

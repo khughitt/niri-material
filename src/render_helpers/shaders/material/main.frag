@@ -67,22 +67,19 @@ void main() {
 
         vec3 sampled = backdrop_taps_sample(f);
 
-        // Behind hooks act once on the averaged linear backdrop.
-        sampled = saturation_behind(sampled, f);
-        sampled = noise_behind(sampled, f);
-
-        // Compute structural cosine, Fresnel and Beer-Lambert transmittance
-        // after noise_behind so they do not cross its register-pressure peak.
-        setFragOptics(f);
-
-        vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);
+        // The transmit chain: the material's colour stages, once, on the
+        // averaged linear backdrop, in the order its `transmit` block gives.
+        // The chain also computes the structural cosine, Fresnel and
+        // Beer-Lambert transmittance (setFragOptics): just before tint, or
+        // last when the chain has no tint, so that in the default order they
+        // do not cross the noise stage's register-pressure peak.
+        vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);
 
         vec3 within = ring_light(f);
-        // Within hooks, in OPTICS order (render-pipeline.md within stage).
-        within += aurora_within(f);
+        within += aurora_light(f);
 
         vec3 specular = glint_light(f);
-        // Specular hooks, in OPTICS order (render-pipeline.md stage 6).
+        // Specular hooks, in this fixed order (render-pipeline.md stage 6).
         specular = reflection_specular(specular, f);
         specular = edge_highlight_specular(specular, f);
         specular = iridescence_specular(specular, f);
@@ -91,9 +88,9 @@ void main() {
         emissive += attention_light_light(f);
 
         vec3 glassColor = linearToSrgb(transmitted + within + specular + emissive);
-        // Post hooks, in OPTICS order (render-pipeline.md stage 9): film grain
-        // over the finished, encoded glass.
-        glassColor = noise_post(glassColor, f);
+        // The film chain: the material's `film` stages over the finished,
+        // encoded glass.
+        glassColor = chain_film(glassColor, f);
         glassed = vec4(glassColor, 1.0) * coverage;
     }
 

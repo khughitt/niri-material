@@ -1,5 +1,5 @@
 //! Noise layers (docs/materials/glass-optics.md#noise-layers): slot
-//! identities, per-slot application and seeding, independence, and grain
+//! identities, per-slot application and seeding in each chain, independence, and grain
 //! size with its normalisation and smoothness by position in the lattice
 //! cell, rendered in process through the headless GLES renderer under a frozen clock.
 
@@ -24,7 +24,22 @@ const BEVEL: u16 = 12;
 const OFFSET: u16 = 6;
 const NONE: &str = "";
 
-fn config(noise: &str) -> Config {
+/// One chain block holding `layers` (`noise` stages, `;` between them). The
+/// transmit block writes the default's other stages around them; saturation
+/// is 1 in every case here, written or inherited neutral.
+fn chain(site: &str, layers: &str) -> String {
+    match site {
+        "transmit" => format!("transmit {{ saturation 1; {layers}; tint; }}"),
+        site => format!("{site} {{ {layers}; }}"),
+    }
+}
+
+fn transmit(layers: &str) -> String {
+    chain("transmit", layers)
+}
+
+/// The fixture's config with `chains` as material `a`'s chain blocks.
+fn config(chains: &str) -> Config {
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
@@ -53,10 +68,9 @@ fn config(noise: &str) -> Config {
                 backdrop-blur false
                 jelly-flex 0
                 jelly-ripple 0
-                saturation 1
                 aurora 0 {{ drift-hz 0; }}
                 iridescence 0
-                {noise}
+                {chains}
             }}
             response "default" {{ focus "none"; accent "none"; ring-beam-speed 0; }}
         }}
@@ -103,8 +117,8 @@ fn fixture() -> Fixture {
     f
 }
 
-fn reload(f: &mut Fixture, noise: &str) {
-    f.niri_state().reload_config(Ok(config(noise)));
+fn reload(f: &mut Fixture, chains: &str) {
+    f.niri_state().reload_config(Ok(config(chains)));
     f.niri_state().refresh_and_flush_clients();
 }
 
@@ -147,11 +161,11 @@ fn grain(on: &[u8], off: &[u8], face: Rectangle<i32, Logical>) -> Vec<(i32, i32,
     out
 }
 
-/// The grain of `noise` against no noise, over the face.
-fn grain_of(f: &mut Fixture, noise: &str) -> (Vec<(i32, i32, f64)>, Rectangle<i32, Logical>) {
+/// The grain of `chains` against no noise, over the face.
+fn grain_of(f: &mut Fixture, chains: &str) -> (Vec<(i32, i32, f64)>, Rectangle<i32, Logical>) {
     reload(f, NONE);
     let (off, face) = render(f);
-    reload(f, noise);
+    reload(f, chains);
     let (on, _) = render(f);
     (grain(&on, &off, face), face)
 }
@@ -224,12 +238,15 @@ fn low_frequency_ratio(g: &[(i32, i32, f64)], face: Rectangle<i32, Logical>) -> 
 #[test]
 fn one_layer_equals_the_same_layer_with_empty_slots_after_it() {
     let mut f = fixture();
-    for site in ["glass", "backdrop", "film"] {
+    for site in ["transmit", "source", "film"] {
         for kind in ["white", "fine", "lightness"] {
-            let one = format!("noise 0.3 type=\"{kind}\" site=\"{site}\"");
-            reload(&mut f, &one);
+            let one = format!("noise 0.3 type=\"{kind}\"");
+            reload(&mut f, &chain(site, &one));
             let (a, _) = render(&mut f);
-            reload(&mut f, &format!("{one}\nnoise 0\nnoise 0\nnoise 0"));
+            reload(
+                &mut f,
+                &chain(site, &format!("{one}; noise 0; noise 0; noise 0")),
+            );
             let (b, _) = render(&mut f);
             assert_eq!(diff(&a, &b), (0, 0), "{kind} at {site}");
         }
@@ -239,12 +256,12 @@ fn one_layer_equals_the_same_layer_with_empty_slots_after_it() {
 #[test]
 fn written_scale_one_equals_omitted() {
     let mut f = fixture();
-    for site in ["glass", "backdrop", "film"] {
+    for site in ["transmit", "source", "film"] {
         for kind in ["white", "fine", "lightness"] {
-            let omitted = format!("noise 0.3 type=\"{kind}\" site=\"{site}\"");
-            reload(&mut f, &omitted);
+            let omitted = format!("noise 0.3 type=\"{kind}\"");
+            reload(&mut f, &chain(site, &omitted));
             let (a, _) = render(&mut f);
-            reload(&mut f, &format!("{omitted} scale=1"));
+            reload(&mut f, &chain(site, &format!("{omitted} scale=1")));
             let (b, _) = render(&mut f);
             assert_eq!(diff(&a, &b), (0, 0), "{kind} at {site}");
         }
@@ -258,9 +275,12 @@ fn amount_zero_layers_are_neutral_with_any_properties() {
     let (none, _) = render(&mut f);
     reload(
         &mut f,
-        "noise 0 type=\"lightness\" scale=8 site=\"film\"\n\
-         noise 0 type=\"fine\" scale=3 site=\"backdrop\"\n\
-         noise 0 type=\"white\" scale=16",
+        &[
+            chain("film", "noise 0 type=\"lightness\" scale=8"),
+            chain("source", "noise 0 type=\"fine\" scale=3"),
+            transmit("noise 0 type=\"white\" scale=16"),
+        ]
+        .join("\n"),
     );
     let (zero, _) = render(&mut f);
     assert_eq!(diff(&none, &zero), (0, 0));
@@ -269,16 +289,14 @@ fn amount_zero_layers_are_neutral_with_any_properties() {
 #[test]
 fn every_slot_is_applied_and_seeded_apart() {
     let mut f = fixture();
-    let (slot0, _) = grain_of(&mut f, "noise 0.3 type=\"fine\"");
+    let (slot0, _) = grain_of(&mut f, &transmit("noise 0.3 type=\"fine\""));
     let s0 = grain_sd(&slot0);
     assert!(s0 > 5., "slot 0 grain is present: sd {s0:.2}");
     for k in 1..4 {
-        let noise = std::iter::repeat("noise 0")
-            .take(k)
-            .chain(["noise 0.3 type=\"fine\""])
-            .collect::<Vec<_>>()
-            .join("\n");
-        let (g, _) = grain_of(&mut f, &noise);
+        let (g, _) = grain_of(
+            &mut f,
+            &transmit(&format!("noise 0.3 type=\"fine\" slot={k}")),
+        );
         let sk = grain_sd(&g);
         assert!(
             (sk / s0 - 1.).abs() < 0.05,
@@ -296,8 +314,11 @@ fn every_slot_is_applied_and_seeded_apart() {
 #[test]
 fn two_independent_layers_add_in_quadrature() {
     let mut f = fixture();
-    let (one, _) = grain_of(&mut f, "noise 0.2 type=\"fine\"");
-    let (two, _) = grain_of(&mut f, "noise 0.2 type=\"fine\"\nnoise 0.2 type=\"fine\"");
+    let (one, _) = grain_of(&mut f, &transmit("noise 0.2 type=\"fine\""));
+    let (two, _) = grain_of(
+        &mut f,
+        &transmit("noise 0.2 type=\"fine\"; noise 0.2 type=\"fine\""),
+    );
     let ratio = grain_sd(&two) / grain_sd(&one);
     assert!(
         (ratio / std::f64::consts::SQRT_2 - 1.).abs() < 0.05,
@@ -309,11 +330,14 @@ fn two_independent_layers_add_in_quadrature() {
 fn grain_deviation_holds_across_scales_and_cell_positions() {
     let mut f = fixture();
     for kind in ["white", "fine"] {
-        let (g1, face) = grain_of(&mut f, &format!("noise 0.3 type=\"{kind}\""));
+        let (g1, face) = grain_of(&mut f, &transmit(&format!("noise 0.3 type=\"{kind}\"")));
         let base = grain_sd(&g1);
         let mut previous = low_frequency_ratio(&g1, face);
         for scale in [2, 4, 8] {
-            let (g, _) = grain_of(&mut f, &format!("noise 0.3 type=\"{kind}\" scale={scale}"));
+            let (g, _) = grain_of(
+                &mut f,
+                &transmit(&format!("noise 0.3 type=\"{kind}\" scale={scale}")),
+            );
             let aggregate = grain_sd(&g);
             assert!(
                 (aggregate / base - 1.).abs() < 0.10,
@@ -337,15 +361,15 @@ fn grain_deviation_holds_across_scales_and_cell_positions() {
 }
 
 /// The backdrop pass grains the effect buffer through its own program and
-/// uniforms (`GrainOptions::uniforms`), so the glass site's scale tests above
-/// do not reach it: a backdrop layer that dropped its scale would stay at
+/// uniforms (`GrainOptions::uniforms`), so the transmit chain's scale tests above
+/// do not reach it: a source layer that dropped its scale would stay at
 /// scale 1 with every other test passing. Its 8-bit storage adds under half a
 /// code of rounding, well inside the tolerance at this amount.
 #[test]
 fn backdrop_grain_coarsens_with_scale_and_keeps_its_deviation() {
     let mut f = fixture();
-    let (g1, face) = grain_of(&mut f, "noise 0.3 type=\"fine\" site=\"backdrop\"");
-    let (g4, _) = grain_of(&mut f, "noise 0.3 type=\"fine\" scale=4 site=\"backdrop\"");
+    let (g1, face) = grain_of(&mut f, &chain("source", "noise 0.3 type=\"fine\""));
+    let (g4, _) = grain_of(&mut f, &chain("source", "noise 0.3 type=\"fine\" scale=4"));
     let (base, sd4) = (grain_sd(&g1), grain_sd(&g4));
     assert!(base > 5., "backdrop grain is present: sd {base:.2}");
     assert!(
@@ -380,34 +404,31 @@ fn face_diff(a: &[u8], b: &[u8], face: Rectangle<i32, Logical>) -> (f64, u8) {
     (sum as f64 / n as f64, max)
 }
 
-/// Lightness in slot 0, then white in slot 1, with each slot's seed fixed.
-/// In the reference the hooks fix the order: the glass hook runs the
-/// lightness layer before the film hook adds white. Applied as a stack at
-/// one site, the same two layers must give the same pixels, so a shader that
-/// applies a site's slots in another order fails here. Swapping the config
-/// lines cannot test this, because it swaps the seeds too. At amount 0.5 each
-/// on this backdrop, reversing the two moves a pixel by about 1.4 codes on
-/// average (a float simulation of the formulas while planning); the glass and
-/// film stacks differ from the reference only by float rounding, and the
-/// backdrop stack by its 8-bit storage (under half a code on average).
+/// Lightness on seed 0, then white on seed 1. In the reference the chains
+/// fix the order: the transmit chain runs the lightness layer before the film
+/// chain adds white. Written as two layers of one chain, the same pair must
+/// give the same pixels, so a shader that applies a chain's layers in another
+/// order fails here. At amount 0.5 each on this backdrop, reversing the two
+/// moves a pixel by about 1.4 codes on average (a float simulation of the
+/// formulas while planning); the transmit and film stacks differ from the
+/// reference only by float rounding, and the source stack by its 8-bit
+/// storage (under half a code on average).
 #[test]
-fn a_sites_layers_apply_in_slot_order() {
+fn a_chains_layers_apply_in_written_order() {
     let mut f = fixture();
+    let (lightness, white) = (
+        "noise 0.5 type=\"lightness\" slot=0",
+        "noise 0.5 type=\"white\" slot=1",
+    );
     reload(
         &mut f,
-        r#"noise 0.5 type="lightness" site="glass"
-           noise 0.5 type="white" site="film""#,
+        &format!("{}\n{}", transmit(lightness), chain("film", white)),
     );
     let (reference, face) = render(&mut f);
-    for (site, mean_limit, max_limit) in [("glass", 0.1, 1), ("film", 0.1, 1), ("backdrop", 0.7, 2)]
+    for (site, mean_limit, max_limit) in
+        [("transmit", 0.1, 1), ("film", 0.1, 1), ("source", 0.7, 2)]
     {
-        reload(
-            &mut f,
-            &format!(
-                r#"noise 0.5 type="lightness" site="{site}"
-                   noise 0.5 type="white" site="{site}""#
-            ),
-        );
+        reload(&mut f, &chain(site, &format!("{lightness}; {white}")));
         let (stack, _) = render(&mut f);
         let (mean, max) = face_diff(&reference, &stack, face);
         assert!(
@@ -422,7 +443,10 @@ fn the_lattice_does_not_show_by_position_in_the_cell() {
     let mut f = fixture();
     for kind in ["white", "fine"] {
         for scale in [2, 4, 8] {
-            let (g, face) = grain_of(&mut f, &format!("noise 0.3 type=\"{kind}\" scale={scale}"));
+            let (g, face) = grain_of(
+                &mut f,
+                &transmit(&format!("noise 0.3 type=\"{kind}\" scale={scale}")),
+            );
             for (i, e) in position_gradient_energies(&g, face, scale)
                 .into_iter()
                 .enumerate()
@@ -440,8 +464,8 @@ fn the_lattice_does_not_show_by_position_in_the_cell() {
 #[test]
 fn a_fractional_scale_keeps_the_deviation() {
     let mut f = fixture();
-    let (g1, _) = grain_of(&mut f, "noise 0.3 type=\"fine\"");
-    let (g, _) = grain_of(&mut f, "noise 0.3 type=\"fine\" scale=2.5");
+    let (g1, _) = grain_of(&mut f, &transmit("noise 0.3 type=\"fine\""));
+    let (g, _) = grain_of(&mut f, &transmit("noise 0.3 type=\"fine\" scale=2.5"));
     let (base, sd25) = (grain_sd(&g1), grain_sd(&g));
     assert!(
         (sd25 / base - 1.).abs() < 0.10,

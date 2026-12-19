@@ -19,13 +19,18 @@ tools_ready
 # The shared writer generates the pinned material; remove its startup
 # wallpaper line so this script owns and reaps every wallpaper PID.
 write_cost_config() {
-    local path=$1 site=$2 amount=$3
-    GLASS_EXTRA=$'ior 1.5\nattenuation-color "#ffffff"\nsaturation 1\nbackdrop-blur true\nroughness 0.5\nnoise '"$amount"' type="fine" site="'"$site"'"' \
+    local path=$1 site=$2 amount=$3 chains
+    # `glass` is the transmit chain and `backdrop` the source chain.
+    case $site in
+        glass)    chains="transmit { saturation 1; noise $amount type=\"fine\"; tint; }" ;;
+        backdrop) chains=$'transmit { saturation 1; tint; }\n'"source { noise $amount type=\"fine\"; }" ;;
+    esac
+    GLASS_EXTRA=$'ior 1.5\nattenuation-color "#ffffff"\nbackdrop-blur true\nroughness 0.5\n'"$chains" \
         TOP_EXTRA='blur { passes 3; offset 3; noise 0; saturation 1; }' write_config "$path.tmp"
     sed '/^spawn-at-startup "swaybg" /d' "$path.tmp" > "$path"
     rm "$path.tmp"
     local sharp
-    sharp=$(GLASS_EXTRA=$'ior 1.5\nattenuation-color "#ffffff"\nsaturation 1\nbackdrop-blur false\nroughness 0.5\nnoise '"$amount"' type="fine" site="'"$site"'"' emit_glass)
+    sharp=$(GLASS_EXTRA=$'ior 1.5\nattenuation-color "#ffffff"\nbackdrop-blur false\nroughness 0.5\n'"$chains" emit_glass)
     cat >> "$path" <<KDL
 material "gos-sharp" {
     glass {

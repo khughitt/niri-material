@@ -704,7 +704,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 'assert_zero() { :; }\nstop_nested() { :; }\nassert_clean_log() { :; }\n'
                 'validate_config() { :; }\n' +
                 self.function('capture') +
-                '\nOUT=$1; NIRI=/niri; capture default "noise 0"; '
+                '\nOUT=$1; NIRI=/niri; capture default "transmit { tint; }"; '
                 'grep -Fx "    opacity 1.0" "$OUT/default.kdl"')
             result = subprocess.run(['bash', '-eu', '-c', script, 'test', out],
                                     text=True, capture_output=True, env=process_env(out))
@@ -719,7 +719,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 'spawn_client() { :; }\nsleep() { :; }\nprobe_rect() { :; }\nshot() { :; }\n'
                 'ae() { METRIC=0; }\nassert_zero() { :; }\nstop_nested() { :; }\nassert_clean_log() { :; }\n' +
                 self.function('capture') +
-                '\nOUT=$1; NIRI=/niri; capture ring "noise 0" /niri ring-light; cat "$OUT/order"; '
+                '\nOUT=$1; NIRI=/niri; capture ring "transmit { tint; }" /niri ring-light; cat "$OUT/order"; '
                 'grep -Fx "focus \\\"ring-light\\\"" "$OUT/ring.kdl"; grep -cx "ring-beam-speed 0" "$OUT/ring.kdl"')
             result = subprocess.run(['bash', '-eu', '-c', script, 'test', out],
                                     text=True, capture_output=True, env=process_env(out))
@@ -858,7 +858,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 'python3() { printf "{}\\n"; }\n' +
                 self.functions('validate_config', 'capture', 'within_ring', 'within_aurora_motion',
                                'within_attenuation', 'within_opaque', 'additive_case', 'within_additive') +
-                '\nHERE=$(dirname "$2"); NIRI="$3"; PX=10; PY=20; face_roi() { echo 1x1+0+0; }; '\
+                '\nHERE=$(dirname "$2"); NIRI="$3"; MODE=verify; PX=10; PY=20; face_roi() { echo 1x1+0+0; }; '\
                 'within_aurora_motion; within_attenuation; within_opaque; within_additive')
             lib = Path(__file__).resolve().parents[2] / 'scripts/capture/glass-optic-smoke-lib.sh'
             result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, str(lib), str(niri)],
@@ -876,7 +876,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 'capture() { :; }\nrg() { return 1; }\n'
                 'python3() { echo "$*"; }\nretain_failure() { :; }\n' +
                 self.function('additive_case') +
-                '\nOUT=$1; HERE=/fixture; NIRI=/niri; PX=40; PY=40; '
+                '\nOUT=$1; HERE=/fixture; NIRI=/niri; MODE=verify; PX=40; PY=40; '
                 'additive_case "$2" off on none')
             for name, rect in (('aurora', '--rect 100 160 200 400'),
                                ('ring', '--rect 36 160 20 400'),
@@ -886,6 +886,46 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                                             text=True, capture_output=True, env=process_env(out))
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(rect, result.stdout)
+
+    def test_additive_writes_chain_blocks_for_the_candidate_and_flat_nodes_in_red_mode(self):
+        script = (
+            'capture() { printf "%s\\n--\\n" "$2"; }\n'
+            'python3() { :; }\nretain_failure() { :; }\n' +
+            self.function('additive_case') +
+            '\nOUT=$1; HERE=/fixture; NIRI=/niri; MODE=$2; PX=40; PY=40; '
+            'additive_case aurora "aurora 0" "aurora 0.5" none')
+        for mode, glass in (
+                ('verify', 'transmit { saturation 1; noise 0.5 type="fine"; tint; }\naurora 0.5'),
+                ('red', 'noise 0.5 type="fine"\nsaturation 1\naurora 0.5')):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as out:
+                result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, mode],
+                                        text=True, capture_output=True, env=process_env(out))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                captures = result.stdout.split('\n--\n')[:-1]
+                self.assertEqual(len(captures), 4)
+                self.assertIn(glass, captures)
+                for text in captures:
+                    self.assertEqual('transmit' in text, mode == 'verify', text)
+
+    def test_gpu_cases_give_the_baseline_flat_nodes_and_the_candidate_chain_blocks(self):
+        script = (
+            'date() { :; }\ntee() { :; }\nsleep() { :; }\nassert_clean_log() { :; }\n'
+            'gpu_median_ns() { :; }\n'
+            'trace_run() { printf "%s\\n%s\\n" "$NIRI_TRACY" "$GLASS_EXTRA"; }\n' +
+            self.function('gpu_case') +
+            '\nOUT=$1; PHASE=$2; BASE_NIRI_TRACY=/base; NIRI_TRACY=/candidate; TICK=tick; '
+            'gpu_case "$3" 1')
+        colour = re.compile(r'^(noise|saturation) ', re.M)
+        for phase in ('behind', 'within'):
+            for case, binary in (('baseline', '/base'), ('neutral', '/candidate'), ('active', '/candidate')):
+                with self.subTest(phase=phase, case=case), tempfile.TemporaryDirectory() as out:
+                    result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, phase, case],
+                                            text=True, capture_output=True, env=process_env(out))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    used, glass = result.stdout.split('\n', 1)
+                    self.assertEqual(used, binary)
+                    self.assertEqual(len(colour.findall(glass)), 2 if case == 'baseline' else 0, glass)
+                    self.assertEqual(glass.count('transmit { saturation '), 0 if case == 'baseline' else 1, glass)
 
     @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is required for pixel probes')
     def test_signed_transfer_helpers_reject_black_clipped_and_wrong_solid_output(self):

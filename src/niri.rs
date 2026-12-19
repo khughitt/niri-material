@@ -156,6 +156,7 @@ use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::grain::GrainOptions;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::shaders::material_programs::{PendingPrograms, PrepareError, Progress};
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::texture::TextureBuffer;
@@ -192,6 +193,21 @@ const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 // should be ~1.995 seconds.
 const FRAME_CALLBACK_THROTTLE: Option<Duration> = Some(Duration::from_millis(995));
 
+/// A reloaded configuration held while the driver compiles the material programs it needs
+/// (docs/materials/render-pipeline.md#programs-per-chain-shape).
+pub struct PendingReload {
+    config: Config,
+    programs: PendingPrograms,
+    since: Instant,
+    timer: RegistrationToken,
+}
+
+/// How often a held reload asks whether its programs are compiled.
+const PENDING_RELOAD_POLL: Duration = Duration::from_millis(10);
+
+/// How long a held reload waits for the driver before it finishes its programs directly.
+const PENDING_RELOAD_LIMIT: Duration = Duration::from_secs(10);
+
 pub struct Niri {
     pub config: Rc<RefCell<Config>>,
 
@@ -203,6 +219,13 @@ pub struct Niri {
     pub config_file_output_config: niri_config::Outputs,
 
     pub config_file_watcher: Option<Watcher>,
+
+    /// A reloaded configuration waiting for its material programs.
+    pub pending_reload: Option<PendingReload>,
+
+    /// The source grain the configuration's materials agree on, worked out when the
+    /// configuration is installed: every redraw reads it for each output.
+    pub source_grain: Option<GrainOptions>,
 
     pub event_loop: LoopHandle<'static, State>,
     pub scheduler: Scheduler<()>,
@@ -1445,19 +1468,121 @@ impl State {
     pub fn reload_config(&mut self, config: Result<Config, ()>) {
         let _span = tracy_client::span!("State::reload_config");
 
-        let mut config = match config {
-            Ok(config) => config,
-            Err(()) => {
-                self.niri.config_error_notification.show();
-                self.niri.queue_redraw_all();
-
-                #[cfg(feature = "dbus")]
-                self.niri.a11y_announce_config_error();
-
-                return;
-            }
+        // A newer candidate replaces one still waiting for its material programs, and a
+        // failed parse cancels it.
+        let previous = self.niri.pending_reload.take().map(|pending| {
+            self.niri.event_loop.remove(pending.timer);
+            pending.programs
+        });
+        let Ok(config) = config else {
+            drop(previous);
+            self.reject_config();
+            return;
         };
 
+        // The candidate's material programs exist before any of it applies, so no draw
+        // compiles one (docs/materials/render-pipeline.md#programs-per-chain-shape). With
+        // none missing, or where the driver compiles inside the issuing calls, the
+        // candidate applies in this call. Otherwise it is held while the driver compiles:
+        // the running configuration and its programs stay in force until then.
+        let begun = self.backend.with_primary_renderer(|renderer| {
+            let pending = PendingPrograms::begin(renderer, &config, previous)?;
+            if pending.is_complete(renderer) {
+                pending.finish(renderer).map(|()| None)
+            } else {
+                Ok(Some(pending))
+            }
+        });
+        match begun {
+            // Without a renderer there is nothing to prepare on; one added later prepares
+            // the configuration current then.
+            None | Some(Ok(None)) => self.apply_config(config),
+            Some(Ok(Some(programs))) => {
+                let timer = self
+                    .niri
+                    .event_loop
+                    .insert_source(Timer::from_duration(PENDING_RELOAD_POLL), |_, _, state| {
+                        state.poll_pending_reload()
+                    })
+                    .unwrap();
+                debug!("holding the reloaded configuration while its material programs compile");
+                self.niri.pending_reload = Some(PendingReload {
+                    config,
+                    programs,
+                    since: Instant::now(),
+                    timer,
+                });
+            }
+            Some(Err(err)) => self.reject_config_for(err),
+        }
+    }
+
+    /// One step of a reload held for its material programs: nothing while the driver
+    /// compiles, then one program finished per event-loop pass, then the candidate
+    /// applied whole. One still compiling after `PENDING_RELOAD_LIMIT` is finished in
+    /// this call, as a driver without compiler threads would have done at the reload.
+    pub(crate) fn poll_pending_reload(&mut self) -> TimeoutAction {
+        let Some(pending) = self.niri.pending_reload.take() else {
+            return TimeoutAction::Drop;
+        };
+        let PendingReload {
+            config,
+            programs,
+            since,
+            timer,
+        } = pending;
+        let overdue = since.elapsed() >= PENDING_RELOAD_LIMIT;
+        let progress = self
+            .backend
+            .with_primary_renderer(|renderer| programs.advance(renderer, &config, overdue));
+        let (programs, wait) = match progress {
+            Some(Ok(Progress::Compiling(programs))) => (programs, PENDING_RELOAD_POLL),
+            Some(Ok(Progress::Finishing(programs))) => (programs, Duration::ZERO),
+            Some(Ok(Progress::Ready)) => {
+                info!(
+                    "applying the configuration {:?} after its reload: its material programs \
+                     are compiled",
+                    since.elapsed()
+                );
+                self.apply_config(config);
+                return TimeoutAction::Drop;
+            }
+            // The renderer went away, and with it what there was to prepare on.
+            None => {
+                self.apply_config(config);
+                return TimeoutAction::Drop;
+            }
+            Some(Err(err)) => {
+                self.reject_config_for(err);
+                return TimeoutAction::Drop;
+            }
+        };
+        self.niri.pending_reload = Some(PendingReload {
+            config,
+            programs,
+            since,
+            timer,
+        });
+        TimeoutAction::ToDuration(wait)
+    }
+
+    /// A legal shape that fails to compile is a renderer defect: the candidate is refused
+    /// like one that failed to parse.
+    fn reject_config_for(&mut self, err: PrepareError) {
+        warn!("rejecting the configuration: {err}");
+        self.reject_config();
+    }
+
+    /// Refuses a candidate configuration: the running one and its programs stay in force.
+    fn reject_config(&mut self) {
+        self.niri.config_error_notification.show();
+        self.niri.queue_redraw_all();
+
+        #[cfg(feature = "dbus")]
+        self.niri.a11y_announce_config_error();
+    }
+
+    fn apply_config(&mut self, mut config: Config) {
         self.niri.config_error_notification.hide();
 
         // Find & orphan removed named workspaces.
@@ -1638,6 +1763,7 @@ impl State {
             xwls_changed = true;
         }
 
+        self.niri.source_grain = config.backdrop_grain().map(GrainOptions::from);
         *old_config = config;
 
         if let Some(outputs) = preserved_output_config {
@@ -2487,6 +2613,7 @@ impl Niri {
         let display_handle = display.handle();
         let config_ = config.borrow();
         let config_file_output_config = config_.outputs.clone();
+        let source_grain = config_.backdrop_grain().map(GrainOptions::from);
 
         let mut animation_clock = Clock::default();
 
@@ -2735,6 +2862,8 @@ impl Niri {
             config,
             config_file_output_config,
             config_file_watcher: None,
+            pending_reload: None,
+            source_grain,
 
             event_loop,
             scheduler,
@@ -4431,11 +4560,7 @@ impl Niri {
                 }
                 state.xray.backdrop_color = state.backdrop_buffer.color();
                 let blur_options = BlurOptions::from(self.config.borrow().blur);
-                let grain_options = self
-                    .config
-                    .borrow()
-                    .backdrop_grain()
-                    .map(GrainOptions::from);
+                let grain_options = self.source_grain;
                 for buf in &state.xray.background {
                     let mut buffer = buf.borrow_mut();
                     buffer.update_size(size, scale);

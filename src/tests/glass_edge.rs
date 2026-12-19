@@ -694,8 +694,7 @@ const SHEET_ACTIVE: Look = Look {
                 reflection 0.6
                 edge-highlight 0
                 iridescence 0
-                noise 0.03 type="white"
-                saturation 0.95
+                transmit { saturation 0.95; noise 0.03 type="white"; tint; }
                 jelly-flex 0.0156
                 jelly-ripple 0.085
                 bevel 12
@@ -721,8 +720,7 @@ const SHEET_INACTIVE: Look = Look {
                 reflection 0.5
                 edge-highlight 0.15
                 iridescence 0
-                noise 0.04 type="white"
-                saturation 0.8
+                transmit { saturation 0.8; noise 0.04 type="white"; tint; }
                 jelly-flex 0.0156
                 jelly-ripple 0.085
                 bevel 12

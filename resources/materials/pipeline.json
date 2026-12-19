@@ -1,11 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "sites": [
     {
       "id": "source",
       "carrier": "texture",
       "law": "sequence",
-      "orderable": false,
+      "orderable": true,
       "coverage": "backdrop",
       "cost": "cached"
     },
@@ -26,18 +26,10 @@
       "cost": "fragment"
     },
     {
-      "id": "behind",
+      "id": "transmit",
       "carrier": "linear",
       "law": "sequence",
-      "orderable": false,
-      "coverage": "glass",
-      "cost": "fragment"
-    },
-    {
-      "id": "attenuation",
-      "carrier": "linear",
-      "law": "product",
-      "orderable": false,
+      "orderable": true,
       "coverage": "glass",
       "cost": "fragment"
     },
@@ -74,10 +66,10 @@
       "cost": "fragment"
     },
     {
-      "id": "post",
+      "id": "film",
       "carrier": "encoded",
       "law": "sequence",
-      "orderable": false,
+      "orderable": true,
       "coverage": "glass",
       "cost": "fragment"
     },
@@ -91,29 +83,6 @@
     }
   ],
   "stages": [
-    {
-      "id": "backdrop-grain",
-      "site": "source",
-      "scope": "output",
-      "owns": [],
-      "reads": [
-        "noise",
-        "noise type=",
-        "noise site=",
-        "noise scale="
-      ],
-      "responses": [],
-      "optic": {
-        "name": "noise",
-        "hook": "source",
-        "program": "effect"
-      },
-      "selector": {
-        "param": "noise site=",
-        "variant": "backdrop"
-      },
-      "animated": false
-    },
     {
       "id": "blur",
       "site": "source",
@@ -276,7 +245,7 @@
     },
     {
       "id": "saturation",
-      "site": "behind",
+      "site": "transmit",
       "scope": "material",
       "owns": [
         "saturation"
@@ -289,44 +258,50 @@
       "responses": [],
       "optic": {
         "name": "saturation",
-        "hook": "behind",
+        "hook": "colour",
         "program": "material"
       },
-      "animated": false
+      "animated": false,
+      "placements": [
+        "transmit"
+      ],
+      "instances": 1
     },
     {
       "id": "noise",
-      "site": "behind",
+      "site": "transmit",
       "scope": "material",
       "owns": [
         "noise",
         "noise type=",
-        "noise site=",
-        "noise scale="
+        "noise scale=",
+        "noise slot="
       ],
       "reads": [
         "noise",
         "noise type=",
-        "noise site=",
         "noise scale=",
+        "noise slot=",
         "blur noise",
         "backdrop-blur"
       ],
       "responses": [],
       "optic": {
         "name": "noise",
-        "hook": "behind",
+        "hook": "colour",
         "program": "material"
       },
-      "selector": {
-        "param": "noise site=",
-        "variant": "glass"
-      },
-      "animated": false
+      "animated": false,
+      "placements": [
+        "source",
+        "transmit",
+        "film"
+      ],
+      "instances": 4
     },
     {
       "id": "tint",
-      "site": "attenuation",
+      "site": "transmit",
       "scope": "material",
       "owns": [
         "attenuation-color",
@@ -344,7 +319,16 @@
         "accent-tint",
         "accent"
       ],
-      "animated": true
+      "optic": {
+        "name": "tint",
+        "hook": "colour",
+        "program": "material"
+      },
+      "animated": true,
+      "placements": [
+        "transmit"
+      ],
+      "instances": 1
     },
     {
       "id": "ring",
@@ -402,7 +386,7 @@
       "responses": [],
       "optic": {
         "name": "aurora",
-        "hook": "within",
+        "hook": "light",
         "program": "material"
       },
       "animated": true
@@ -546,29 +530,6 @@
       "animated": false
     },
     {
-      "id": "film-grain",
-      "site": "post",
-      "scope": "material",
-      "owns": [],
-      "reads": [
-        "noise",
-        "noise type=",
-        "noise site=",
-        "noise scale="
-      ],
-      "responses": [],
-      "optic": {
-        "name": "noise",
-        "hook": "post",
-        "program": "material"
-      },
-      "selector": {
-        "param": "noise site=",
-        "variant": "film"
-      },
-      "animated": false
-    },
-    {
       "id": "effect-saturation",
       "site": "background-effect",
       "scope": "window",
@@ -602,5 +563,14 @@
       "on": "prefilter",
       "why": "the prefilter level is roughness * clamp(ior * 2 - 2, 0, 1), so ior 1 flattens Blur while frosted backdrop still selects the blurred source [expose]"
     }
-  ]
+  ],
+  "chains": {
+    "source": [],
+    "transmit": [
+      "saturation",
+      "noise",
+      "tint"
+    ],
+    "film": []
+  }
 }

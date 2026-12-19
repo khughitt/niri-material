@@ -56,12 +56,15 @@ pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
+pub use crate::material::chains::{
+    default_order, ChainBlock, Chains, ColourStage, Placement, Site, StageKind, StageNode,
+    PLACEMENTS,
+};
 pub use crate::material::optics::aurora::{Aurora, ResolvedAurora};
 pub use crate::material::optics::edge_highlight::{EdgeHighlight, ResolvedEdgeHighlight};
 pub use crate::material::optics::iridescence::{Iridescence, ResolvedIridescence};
 pub use crate::material::optics::noise::{
-    BackdropGrain, BackdropLayer, Noise, NoiseSite, NoiseType, ResolvedNoise, ResolvedNoiseLayer,
-    NOISE_LAYERS,
+    BackdropGrain, BackdropLayer, Noise, NoiseSlot, NoiseType, ResolvedNoiseLayer, NOISE_LAYERS,
 };
 pub use crate::material::optics::reflection::{Reflection, ResolvedReflection};
 pub use crate::material::optics::saturation::ResolvedSaturation;
@@ -574,9 +577,10 @@ impl Config {
         res.config.unwrap()
     }
 
-    /// The backdrop grain every material placing noise there agrees on
+    /// The source grain every material writing a `source` layer agrees on
     /// (`None` when none does). Decoding refused a disagreeing table, so
-    /// this never meets one.
+    /// this never meets one. It resolves every material's chains: call it
+    /// when a configuration is installed, not per frame.
     pub fn backdrop_grain(&self) -> Option<BackdropGrain> {
         material::optics::noise::backdrop_grain(&self.materials)
             .expect("the material table was validated when the config was decoded")

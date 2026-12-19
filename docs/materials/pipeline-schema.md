@@ -1,8 +1,8 @@
 # Pipeline schema
 
-Type: data model; document types 1. This describes format version 1 of
+Type: data model; document types 1. This describes format version 2 of
 `resources/materials/pipeline.json`, the only version written: the glass
-pipeline as data, its sites, stages and structural interactions, with every
+pipeline as data, its sites, stages, default colour chains and structural interactions, with every
 field, its allowed values, the invariants the tests pin and how the file is
 regenerated. The file is generated from `niri-config/src/material/pipeline.rs`
 and is what prism vendors to validate its device rack. The pass order it
@@ -18,10 +18,11 @@ hand:
 
 | Field | Value |
 | --- | --- |
-| `version` | `1`. |
+| `version` | `2`. |
 | `sites` | The sites in pipeline order (section [Sites](#sites)). |
 | `stages` | The stages, grouped by site in site order, and in each site in the order the renderer runs them (section [Stages](#stages)). |
 | `interactions` | Structural edges between stages (section [Interactions](#interactions)). |
+| `chains` | The default colour chains: each orderable site's `id` mapped to the optic names an absent block runs, in order (section [Colour chains](#colour-chains)). |
 
 Two vocabularies recur. A **parameter** is a `node` string from
 `all_params()` (`"ior"`, `"noise type="`, `"aurora color"`, as the
@@ -37,10 +38,10 @@ A site is a point in the per-frame computation where stages act.
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `id` | the eleven below | Stable name. |
+| `id` | the ten below | Stable name. |
 | `carrier` | `texture`, `normal`, `linear`, `light`, `encoded` | The value that leaves the site: a per-output offscreen texture; the slab's surface normal; linear-light RGB of the transmitted backdrop; additive linear light; encoded sRGB. A site that changes carrier is named by what it produces. |
 | `law` | `sequence`, `sum`, `product`, `coupled` | Whether the order of two stages at the site changes the result. `sequence`: composition, order matters. `sum`, `product`: commutative. `coupled`: the stages are one computation (the tap loop, the encode), with no order among them. |
-| `orderable` | `true`, `false` | Whether a configuration may choose the order of stages at the site. `false` at every site: the shader calls hooks in `OPTICS` order and fixed steps where they are written. |
+| `orderable` | `true`, `false` | Whether a configuration may choose which colour stages run at the site and in which order. `true` at `source`, `transmit` and `film`, the three chains; at the others the shader calls fixed steps where they are written. An orderable site's fixed stages (`blur`, `prefilter`) keep their place: the chain runs before them. |
 | `coverage` | `backdrop`, `glass`, `window` | Where the result lands: the shared texture every glass window samples; the slab's translucent pixels and the band outside the window; the window's area under the client, drawn by the background-effect element. |
 | `cost` | `cached`, `fragment` | Recomputed when the backdrop is damaged and reused across frames and windows, or evaluated per glass fragment per frame. A class, not a measurement. |
 
@@ -49,13 +50,12 @@ A site is a point in the per-frame computation where stages act.
 | `source` | texture | sequence | backdrop | cached |
 | `normal` | normal | sequence | glass | fragment |
 | `taps` | linear | coupled | glass | fragment |
-| `behind` | linear | sequence | glass | fragment |
-| `attenuation` | linear | product | glass | fragment |
+| `transmit` | linear | sequence | glass | fragment |
 | `within` | light | sum | glass | fragment |
 | `specular` | light | sequence | glass | fragment |
 | `emissive` | light | sum | glass | fragment |
 | `encode` | encoded | coupled | glass | fragment |
-| `post` | encoded | sequence | glass | fragment |
+| `film` | encoded | sequence | glass | fragment |
 | `background-effect` | encoded | sequence | window | fragment |
 
 `specular` is a sequence because its hooks transform the light they receive
@@ -69,21 +69,21 @@ A stage is one named step at a site.
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `id` | unique string | Stable name; prism's rack maps devices to these. |
-| `site` | a site `id` | Where the stage acts. |
+| `site` | a site `id` | Where the stage acts. For a colour stage, its canonical site: the one its default placement is in. |
 | `scope` | `output`, `material`, `window` | Where its parameters can vary: one value per output, shared by every window; per material definition; per window rule. |
 | `owns` | parameters | Those whose control belongs here. Every parameter has exactly one owner. |
 | `reads` | parameters | Every parameter its code consumes, as a uniform, a CPU formula feeding one, or a texture it selects. A superset of `owns`. |
 | `responses` | response fields | The response-block fields it reads. |
-| `optic` | object, or absent | Present when an `OPTICS` entry implements the stage: `name` (the optic's `NAME`), `hook` (`source`, `normal`, `behind`, `within`, `specular`, `emissive` or `post`), `program` (`material` for the material program, `effect` for the effect-buffer passes, `postprocess` for `postprocess.frag`). |
-| `selector` | object, or absent | Present when the stage is active only while an enum parameter selects it: `param` (the parameter) and `variant` (one of its values). |
+| `optic` | object, or absent | Present when an `OPTICS` entry implements the stage: `name` (the optic's `NAME`), `hook` (`colour` for a chain stage, `light` for interior light, `specular`), `program` (`material` for the material program, `effect` for the effect-buffer passes, `postprocess` for `postprocess.frag`). |
+| `placements` | site `id`s, or absent | On a colour stage: the orderable sites whose chain may hold it, in pipeline order. |
+| `instances` | integer, or absent | On a colour stage: how many times it may appear across all chains. |
 | `animated` | `true`, `false` | Whether the stage's uniforms change without a configuration change: it reads signal, jelly or tilt state, or its optic has a `next_change`. |
 
 The stages today, without `reads` and `responses`, which the file lists in
 full:
 
-| `id` | `site` | `scope` | `owns` | `optic` (hook, program) | `selector` | animated |
+| `id` | `site` | `scope` | `owns` | `optic` (hook, program) | `placements` × `instances` | animated |
 | --- | --- | --- | --- | --- | --- | --- |
-| `backdrop-grain` | source | output | — | noise (source, effect) | `noise site=` backdrop | no |
 | `blur` | source | output | `blur passes`, `blur offset` | — | — | no |
 | `prefilter` | source | material | `backdrop-blur`, `roughness` | — | — | no |
 | `slab` | normal | material | `bevel`, `bevel-profile`, `offset-x`, `offset-y`, `jelly-flex` | — | — | yes |
@@ -92,11 +92,11 @@ full:
 | `refraction` | taps | material | `ior`, `thickness` | — | — | no |
 | `fringing` | taps | material | `chromatic-aberration` | — | — | yes |
 | `directional-blur` | taps | material | `anisotropic-blur` | — | — | yes |
-| `saturation` | behind | material | `saturation` | saturation (behind, material) | — | no |
-| `noise` | behind | material | `noise`, `noise type=`, `noise site=`, `noise scale=` | noise (behind, material) | `noise site=` glass | no |
-| `tint` | attenuation | material | `attenuation-color`, `attenuation-distance` | — | — | yes |
+| `saturation` | transmit | material | `saturation` | saturation (colour, material) | transmit × 1 | no |
+| `noise` | transmit | material | `noise`, `noise type=`, `noise scale=`, `noise slot=` | noise (colour, material) | source, transmit, film × 4 | no |
+| `tint` | transmit | material | `attenuation-color`, `attenuation-distance` | tint (colour, material) | transmit × 1 | yes |
 | `ring` | within | material | `light-ior` | — | — | yes |
-| `aurora` | within | material | `aurora`, `aurora drift-hz`, `aurora color` | aurora (within, material) | — | yes |
+| `aurora` | within | material | `aurora`, `aurora drift-hz`, `aurora color` | aurora (light, material) | — | yes |
 | `glint` | specular | material | `key-light-color`, `key-light-intensity`, `key-light-azimuth` | — | — | yes |
 | `reflection` | specular | material | `reflection` | reflection (specular, material) | — | yes |
 | `edge-highlight` | specular | material | `edge-highlight` | edge-highlight (specular, material) | — | yes |
@@ -104,13 +104,34 @@ full:
 | `sweeps` | emissive | material | — | — | — | yes |
 | `attention-light` | emissive | material | — | — | — | yes |
 | `encode` | encode | material | — | — | — | no |
-| `film-grain` | post | material | — | noise (post, material) | `noise site=` film | no |
 | `effect-saturation` | background-effect | window | `blur saturation` | — | — | no |
 | `effect-noise` | background-effect | window | `blur noise` | — | — | no |
 
-The three `noise` stages are one optic at three placements: `noise site=`
-selects which one a layer runs in, and the `noise` stage owns the node's
-parameters for all three.
+## Colour chains
+
+`saturation`, `noise` and `tint` are the colour stages: each is recorded
+once, with the chains that may hold it and its instance limit, and a
+configuration chooses which of them run in each chain and in which order
+(the `source`, `transmit` and `film` blocks of
+[material-config.md](material-config.md)). `noise` is one record for its
+three placements; the `source` chain runs in the effect-buffer grain pass,
+though the record's `program` names the material program its canonical
+placement runs in.
+
+`chains` gives what an absent block runs:
+
+```json
+"chains": {
+  "source": [],
+  "transmit": ["saturation", "noise", "tint"],
+  "film": []
+}
+```
+
+The file states membership, limits and defaults only. The rules a written
+configuration must also meet (a written block inherits nothing, the default
+`noise` exists only when no block writes one, seed slots) are in
+material-config.md and enforced by `Chains::resolve`.
 
 ## Interactions
 
@@ -145,28 +166,33 @@ stage table, or a shader, that breaks these rules (config tests in
   (`responses_name_response_fields`, `response_fields_match_the_struct`).
 - Site and stage ids are unique, and stages are grouped by site in site order
   (`stages_are_grouped_by_site_in_site_order`).
-- Every optic in `ORDER` has a stage; an `optic` names an `ORDER` entry; a
-  (name, hook) pair appears once; within one program and site, optic stages
-  keep `ORDER` (`optic_stages_follow_the_registry_within_each_program_and_site`).
-- A `selector` names an enum parameter the stage owns or reads and one of its
-  variants, on an optic stage; across the stages selecting on one parameter,
-  each variant selects exactly one stage and all belong to one optic
-  (`check_selectors`, proven on fixtures by
-  `selector_rules_refuse_each_defect`).
+- Every optic in `ORDER` has a stage, an `optic` names an `ORDER` entry, and
+  its hook is `colour`, `light` or `specular`
+  (`optic_stages_and_the_registry_name_the_same_optics`). `ORDER` and
+  `OPTICS` are inventories: they fix membership, not colour order.
+- The colour stage records and the chain placement table agree: each
+  placement has one record with the `colour` hook, the same legal sites in
+  pipeline order and the same instance limit, its canonical site is an
+  orderable one, and `chains` lists the default order of every orderable
+  site (`colour_stage_records_follow_the_chain_table`).
 - An interaction names two distinct existing stages, and its `why` ends with a
   decision (`interactions_name_two_distinct_stages`).
-- Each `material` hook is called exactly once in the material program, in
-  stage order, in both the rest and the view variant
-  (`pipeline_material_hooks_are_called_exactly_once_in_stage_order`); each
-  `effect` or `postprocess` hook is called exactly once, in exactly one file
-  of its program (`pipeline_other_programs_call_their_hooks_exactly_once`).
+- Each fixed optic's hook is called exactly once in `main.frag`, in stage
+  order, in both the rest and the view variant
+  (`pipeline_fixed_optic_hooks_are_called_exactly_once_in_stage_order`). A
+  colour stage's function is called from the generated chains only, never
+  from `main.frag` (`pipeline_colour_stage_hooks_are_called_from_the_chains_only`),
+  and `grain.frag` calls `noise_source` exactly once, which no material
+  program contains (`grain_source_is_a_complete_effect_program_over_the_noise_optic`,
+  `material_pipeline_stage_boundaries_noise`).
 - Every parameter uniform an optic's GLSL reads is in its stage's `reads`
   (`pipeline_optic_glsl_reads_are_declared`).
 - A stage that signals move frame to frame is `animated` and lists the
   responses that drive it (`pipeline_signal_driven_stages_are_declared`).
-- Rendering is stable, ends with a newline, and omits `optic` and `selector`
-  rather than writing `null` (`schema_renders_stably_with_a_trailing_newline`).
-  `todays_shape` pins the current site list, the selected stages and the one
+- Rendering is stable, ends with a newline, and omits `optic`, `placements`
+  and `instances` rather than writing `null`
+  (`schema_renders_stably_with_a_trailing_newline`).
+  `todays_shape` pins the current site list, the optic hooks and the one
   edge, so any change to them is deliberate.
 - The committed file equals the rendering
   (`material_pipeline_schema_matches_the_file`); a stale file fails with

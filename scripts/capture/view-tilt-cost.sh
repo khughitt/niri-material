@@ -2,6 +2,8 @@
 # Rigid tilt GPU cost (docs/materials/motion.md#rigid-tilt): a same-session A/B of
 # this tree's niri-tracy (a) against a kept baseline built from the branch's base (b),
 # alternating a, b, a, b so a shift between sessions cannot pass for one between binaries.
+# Both sides get the same generated glass, so the baseline must read chain blocks: for a
+# baseline from before them, use the native-config mode below.
 # Rest cases, each with the live look and the beam off: `view-tilt 0`, `view-tilt 10` with no
 # swing running, and one fine noise layer. Each replaces the wallpaper DAMAGE_STEPS times at
 # 1 Hz, so every step redraws resting glass. Bound: a's median material draw within 1 % of
@@ -58,7 +60,7 @@ DAMAGE_STEPS=20; GAINS=6
 # rest marker inside the trace, never shorter than the lane default of 30 s.
 CAPTURE_SECONDS=$((DAMAGE_STEPS + 25 > 30 ? DAMAGE_STEPS + 25 : 30))
 LIVE=$'ior 1.28\nthickness 31.2\nattenuation-color "#0D1D1E"\nattenuation-distance 11\nchromatic-aberration 0.36\nroughness 0.24\nbevel 12\nbevel-profile 2\noffset-x -6\noffset-y -5'
-declare -A GLASS=([tilt0]="$LIVE" [tilt10]="$LIVE" [fine]="$LIVE"$'\nnoise 0.3 type="fine"')
+declare -A GLASS=([tilt0]="$LIVE" [tilt10]="$LIVE" [fine]="$LIVE"$'\ntransmit { saturation 1; noise 0.3 type="fine"; tint; }')
 declare -A VIEW=([tilt0]='view-tilt 0' [tilt10]=$'view-tilt 10\n        view-distance 6' [fine]='view-tilt 0')
 ORDER=()
 declare -A BIN=() BASE=() SIDE=()

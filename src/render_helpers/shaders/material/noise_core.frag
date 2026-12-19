@@ -1,6 +1,6 @@
-// Per-slot seed offsets; slot 0 is the single-node original. Glass and film
-// layers use their material slot, backdrop layers their place in the
-// backdrop list (the effect program receives only those).
+// Per-slot seed offsets; slot 0 is the single-node original. A layer seeds
+// with its slot in its namespace: the transmit and film layers of a material
+// share one, the source layers of an output's grain pass have the other.
 const vec2 NOISE_SEED_0 = vec2(47.0, 113.0);
 const vec2 NOISE_SEED_1 = vec2(1301.0, 2659.0);
 const vec2 NOISE_SEED_2 = vec2(3709.0, 977.0);

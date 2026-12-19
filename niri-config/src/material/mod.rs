@@ -12,6 +12,7 @@ use knuffel::errors::DecodeError;
 use crate::appearance::Color;
 use crate::FloatOrInt;
 
+pub mod chains;
 pub mod face;
 pub mod optics;
 pub mod params;
@@ -610,10 +611,20 @@ pub struct Glass {
     pub edge_highlight: Option<optics::edge_highlight::EdgeHighlight>,
     #[knuffel(child)]
     pub aurora: Option<optics::aurora::Aurora>,
+    /// The colour chains (`chains.rs`). An absent block is that chain's
+    /// default; a written one is exactly what it lists.
+    #[knuffel(child)]
+    pub source: Option<chains::ChainBlock>,
+    #[knuffel(child)]
+    pub transmit: Option<chains::ChainBlock>,
+    #[knuffel(child)]
+    pub film: Option<chains::ChainBlock>,
+    /// `noise` and `saturation` directly under `glass` were replaced by the
+    /// chain blocks; decoding one reports where it is written now.
     #[knuffel(children(name = "noise"))]
-    pub noise: Vec<optics::noise::Noise>,
-    #[knuffel(child, unwrap(argument))]
-    pub saturation: Option<optics::saturation::Saturation>,
+    pub flat_noise: Vec<chains::FlatStage>,
+    #[knuffel(children(name = "saturation"))]
+    pub flat_saturation: Vec<chains::FlatStage>,
     #[knuffel(child, unwrap(argument))]
     pub backdrop_blur: Option<bool>,
     #[knuffel(child, unwrap(argument))]
@@ -669,7 +680,7 @@ impl ResolvedMaterial {
 }
 
 /// Final glass parameter values. Lengths are logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedGlass {
     pub ior: f64,
     pub thickness: f64,
@@ -693,8 +704,8 @@ pub struct ResolvedGlass {
     pub bevel_profile: f64,
     pub offset_x: f64,
     pub offset_y: f64,
-    pub noise: optics::noise::ResolvedNoise,
-    pub saturation: optics::saturation::ResolvedSaturation,
+    /// The colour stages in the order they apply, per chain.
+    pub chains: chains::Chains,
     pub light_ior: f64,
     /// Key-light colour; alpha is ignored. White is neutral.
     pub key_light_color: Color,
@@ -731,8 +742,7 @@ impl Default for ResolvedGlass {
             bevel_profile: 1.,
             offset_x: 6.,
             offset_y: 6.,
-            noise: optics::noise::ResolvedNoise::default(),
-            saturation: optics::saturation::ResolvedSaturation::default(),
+            chains: chains::Chains::default(),
             light_ior: 6.,
             key_light_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
             key_light_intensity: 1.,
@@ -938,8 +948,8 @@ impl Material {
                 bevel_profile: g.bevel_profile.map_or(d.bevel_profile, |x| x.0),
                 offset_x: g.offset_x.map_or(d.offset_x, |x| x.0),
                 offset_y: g.offset_y.map_or(d.offset_y, |x| x.0),
-                noise: optics::noise::resolve(&g.noise),
-                saturation: optics::saturation::resolve(g.saturation),
+                chains: chains::Chains::resolve(g)
+                    .expect("colour chains are validated before resolution"),
                 light_ior: g.light_ior.map_or(d.light_ior, |x| x.0),
                 key_light_color: g.key_light_color.unwrap_or(d.key_light_color),
                 key_light_intensity: g.key_light_intensity.map_or(d.key_light_intensity, |x| x.0),
@@ -960,7 +970,7 @@ impl Material {
         if let Some(aurora) = &self.glass.aurora {
             aurora.validate()?;
         }
-        optics::noise::validate(&self.glass.noise)
+        chains::Chains::resolve(&self.glass)
             .map_err(|message| format!("material {}: {message}", self.name))?;
         let d = ResolvedGlass::default();
         let bevel = self.glass.bevel.map_or(d.bevel, |x| x.0);

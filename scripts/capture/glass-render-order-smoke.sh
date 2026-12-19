@@ -156,8 +156,13 @@ retain_failure() {
 additive_case() { # name, light-off glass, light-on glass, light-on focus
     local name=$1 off=$2 on=$3 focus=${4:-none} common x y w h
     for noise in 0 0.5; do
-        common="noise $noise type=\"fine\"
+        # MODE=red runs the baseline release, which reads the flat nodes.
+        if [ "$MODE" = red ]; then
+            common="noise $noise type=\"fine\"
 saturation 1"
+        else
+            common="transmit { saturation 1; noise $noise type=\"fine\"; tint; }"
+        fi
         capture "$name-n$noise-off" "$common
 $off" "$NIRI" none
         capture "$name-n$noise-on" "$common
@@ -179,9 +184,9 @@ $on" "$NIRI" "$focus"
 }
 
 neutral_identity() {
-    local neutral=$'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }'
-    capture neutral-baseline "$neutral" "$BASE_NIRI" none
-    capture neutral-candidate "$neutral" "$NIRI" none
+    local lights=$'iridescence 0\naurora 0 { drift-hz 0; }'
+    capture neutral-baseline $'noise 0\nsaturation 1\n'"$lights" "$BASE_NIRI" none
+    capture neutral-candidate $'transmit { saturation 1; noise 0; tint; }\n'"$lights" "$NIRI" none
     ae "$OUT/neutral-baseline.png" "$OUT/neutral-candidate.png"
     assert_zero "neutral baseline/candidate decoded identity" "$METRIC"
     printf 'neutral_baseline_candidate_ae=%s\n' "$METRIC" >> "$OUT/metrics.txt"
@@ -189,16 +194,18 @@ neutral_identity() {
 
 grain_preservation() {
     local type common base_sd candidate_sd
-    common=$'ior 1\nattenuation-color "#ffffff"\nattenuation-distance 60\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }'
+    common=$'ior 1\nattenuation-color "#ffffff"\nattenuation-distance 60\niridescence 0\naurora 0 { drift-hz 0; }'
     for type in white fine lightness; do
         capture "grain-$type-base-off" "$common
+saturation 1
 noise 0 type=\"$type\"" "$BASE_NIRI" none
         capture "grain-$type-base-on" "$common
+saturation 1
 noise 0.02 type=\"$type\"" "$BASE_NIRI" none
         capture "grain-$type-candidate-off" "$common
-noise 0 type=\"$type\"" "$NIRI" none
+transmit { saturation 1; noise 0 type=\"$type\"; tint; }" "$NIRI" none
         capture "grain-$type-candidate-on" "$common
-noise 0.02 type=\"$type\"" "$NIRI" none
+transmit { saturation 1; noise 0.02 type=\"$type\"; tint; }" "$NIRI" none
         base_sd=$(metric_grain "grain-$type-base" "grain-$type-base-on" "grain-$type-base-off" \
             "$((PX + 60))" "$((PY + 120))" 200 400)
         candidate_sd=$(metric_grain "grain-$type-candidate" "grain-$type-candidate-on" \
@@ -217,12 +224,12 @@ additive_matrix() {
 
 dense_grain() {
     local type common face_sd bevel_sd
-    common=$'ior 1\nthickness 80\nattenuation-color "#222436"\nattenuation-distance 30\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }'
+    common=$'ior 1\nthickness 80\nattenuation-color "#222436"\nattenuation-distance 30\niridescence 0\naurora 0 { drift-hz 0; }'
     for type in white fine lightness; do
         capture "dense-$type-off" "$common
-noise 0 type=\"$type\"" "$NIRI" none
+transmit { saturation 1; noise 0 type=\"$type\"; tint; }" "$NIRI" none
         capture "dense-$type-on" "$common
-noise 0.02 type=\"$type\"" "$NIRI" none
+transmit { saturation 1; noise 0.02 type=\"$type\"; tint; }" "$NIRI" none
         face_sd=$(metric_grain "dense-$type-face" "dense-$type-on" "dense-$type-off" \
             "$((PX + 60))" "$((PY + 120))" 200 400)
         bevel_sd=$(metric_grain "dense-$type-bevel" "dense-$type-on" "dense-$type-off" \
@@ -239,18 +246,18 @@ signed_transfer_probes() {
     magick -size 1280x720 xc:'rgb(230,20,70)' "$OUT/saturated.png"
     for WALL in "$OUT/black.png" "$OUT/near-black.png"; do
         stem=$(basename "$WALL" .png)
-        common=$'ior 1\nattenuation-color "#ffffff"\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }'
+        common=$'ior 1\nattenuation-color "#ffffff"\niridescence 0\naurora 0 { drift-hz 0; }'
         capture "$stem-control" "$common
-noise 0" "$NIRI" none
+transmit { saturation 1; noise 0; tint; }" "$NIRI" none
         for type in white fine lightness; do
             capture "$stem-$type" "$common
-noise 1 type=\"$type\"" "$NIRI" none
+transmit { saturation 1; noise 1 type=\"$type\"; tint; }" "$NIRI" none
             assert_informative_grain "${stem}_${type}" "$stem-$type" "$stem-control" \
                 "$((PX + 60))" "$((PY + 120))" 200 400
         done
     done
     WALL=$OUT/saturated.png
-    capture saturated-s3 $'ior 1\nattenuation-color "#ffffff"\nnoise 0\nsaturation 3\niridescence 0\naurora 0 { drift-hz 0; }' "$NIRI" none
+    capture saturated-s3 $'ior 1\nattenuation-color "#ffffff"\ntransmit { saturation 3; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }' "$NIRI" none
     # luma(rgb(230,20,70)) = 68.256; saturation 3 yields
     # (553.488,-76.512,73.488), clamped by the output to (255,0,73/74).
     assert_uniform_rgb saturated_s3 saturated-s3 "$((PX + 60))" "$((PY + 120))" \
@@ -263,11 +270,9 @@ opaque_bypass() {
     common=$'ior 1\nattenuation-color "#ffffff"\niridescence 0\naurora 0 { drift-hz 0; }'
     for opacity in 1.0 0.7; do
         capture "opaque-$opacity-off" "$common
-noise 0
-saturation 1" "$NIRI" none opaque "$opacity"
+transmit { saturation 1; noise 0; tint; }" "$NIRI" none opaque "$opacity"
         capture "opaque-$opacity-on" "$common
-noise 0.5 type=\"fine\"
-saturation 0" "$NIRI" none opaque "$opacity"
+transmit { saturation 0; noise 0.5 type=\"fine\"; tint; }" "$NIRI" none opaque "$opacity"
         roi "opaque-$opacity-off" "$(face_roi)" face
         roi "opaque-$opacity-on" "$(face_roi)" face
         ae "$OUT/opaque-$opacity-off-face.png" "$OUT/opaque-$opacity-on-face.png"
@@ -281,14 +286,14 @@ gpu_case() { # baseline|neutral|active, round
     if [ "${PHASE:-behind}" = within ]; then
         case $1 in
             baseline) binary=$BASE_NIRI_TRACY; FOCUS_RESPONSE=ring-light; RESPONSE_EXTRA=$'ring-gap 5\nring-width 2.6'; glass=$'noise 0\nsaturation 1\naurora 0.5 { drift-hz 0; }' ;;
-            neutral) binary=$NIRI_TRACY; glass=$'noise 0\nsaturation 1\naurora 0 { drift-hz 0; }' ;;
-            active) binary=$NIRI_TRACY; FOCUS_RESPONSE=ring-light; RESPONSE_EXTRA=$'ring-gap 5\nring-width 2.6'; glass=$'noise 0\nsaturation 1\naurora 0.5 { drift-hz 0; }' ;;
+            neutral) binary=$NIRI_TRACY; glass=$'transmit { saturation 1; noise 0; tint; }\naurora 0 { drift-hz 0; }' ;;
+            active) binary=$NIRI_TRACY; FOCUS_RESPONSE=ring-light; RESPONSE_EXTRA=$'ring-gap 5\nring-width 2.6'; glass=$'transmit { saturation 1; noise 0; tint; }\naurora 0.5 { drift-hz 0; }' ;;
             *) fail "unknown GPU case $1" ;;
         esac
     else case $1 in
         baseline) binary=$BASE_NIRI_TRACY; glass=$'noise 0.5 type="fine"\nsaturation 0' ;;
-        neutral) binary=$NIRI_TRACY; glass=$'noise 0\nsaturation 1' ;;
-        active) binary=$NIRI_TRACY; glass=$'noise 0.5 type="fine"\nsaturation 0' ;;
+        neutral) binary=$NIRI_TRACY; glass='transmit { saturation 1; noise 0; tint; }' ;;
+        active) binary=$NIRI_TRACY; glass='transmit { saturation 0; noise 0.5 type="fine"; tint; }' ;;
         *) fail "unknown GPU case $1" ;;
     esac; fi
     local NIRI_TRACY=$binary GLASS_EXTRA=$'offset-x 0\noffset-y 0\n'"$glass"
@@ -392,7 +397,7 @@ ring-width $4"
 }
 
 within_pinned_ring() {
-    local common=$'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 12'
+    local common=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 12'
     within_ring within-pinned "$common"$'\nchromatic-aberration 0' 5 2.6 20 12 0
     profile_reach within-pinned within-pinned-on within-pinned-off 5 2.6 20 12 0 \
         "$((PX + PW / 2))" "$((PY - 12))" 1 40
@@ -400,17 +405,17 @@ within_pinned_ring() {
 }
 
 within_dense_ring() {
-    within_ring within-dense $'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#222436"\nattenuation-distance 30' 5 2.6 80 12 0
+    within_ring within-dense $'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#222436"\nattenuation-distance 30' 5 2.6 80 12 0
     assert_changed within-dense-face within-dense-on within-dense-off "8x400+$PX+$((PY + 120))"
 }
 
 within_wide_ring() {
-    within_ring within-wide $'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 32' 5 20 20 32 0
+    within_ring within-wide $'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 32' 5 20 20 32 0
     assert_changed within-wide-face within-wide-on within-wide-off "8x400+$PX+$((PY + 120))"
 }
 
 within_rough_ring() {
-    within_ring within-rough $'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nroughness 0.5\nthickness 20\nbevel 12' 5 2.6 20 12 0.5
+    within_ring within-rough $'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nroughness 0.5\nthickness 20\nbevel 12' 5 2.6 20 12 0.5
     profile_reach within-rough within-rough-on within-rough-off 5 2.6 20 12 0.5 \
         "$((PX + PW / 2))" "$((PY - 12))" 1 40
     local pinned_fwhm rough_fwhm pinned_peak rough_peak
@@ -426,7 +431,7 @@ within_rough_ring() {
 }
 
 within_face_ring() {
-    within_ring within-face $'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 12' 20 2.6 20 12 0
+    within_ring within-face $'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 20\nbevel 12' 20 2.6 20 12 0
     # The 8 px strip straddles the gap-20 band core on column PX + 20.
     assert_changed within-face-strip within-face-on within-face-off "8x400+$((PX + 16))+$((PY + 120))"
 }
@@ -435,7 +440,7 @@ within_aurora() {
     local common
     # All static captures share 200 px: 20 and 80 leave the left chamfer
     # below the >1-code gate, while this also keeps the distortion pair matched.
-    common=$'noise 0\nsaturation 1\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 200\nbevel 12\ndistortion 0'
+    common=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 200\nbevel 12\ndistortion 0'
     capture within-aurora-light-ior-1 "$common"$'\nlight-ior 1' "$NIRI" none
     capture within-aurora-light-ior-6 "$common"$'\nlight-ior 6' "$NIRI" none
     roi within-aurora-light-ior-1 "$(face_roi)" face
@@ -451,7 +456,7 @@ within_aurora() {
 
 within_aurora_motion() {
     local glass i
-    glass=$'noise 0\nsaturation 1\niridescence 0\naurora 0.5 { drift-hz 1; }\nior 1.5\nthickness 20\nbevel 12\ndistortion 0.4\njelly-flex 0.004\njelly-ripple 0'
+    glass=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0.5 { drift-hz 1; }\nior 1.5\nthickness 20\nbevel 12\ndistortion 0.4\njelly-flex 0.004\njelly-ripple 0'
     GLASS_EXTRA=$'offset-x 0\noffset-y 0\n'"$glass"
     write_config "$OUT/aurora-motion.kdl"
     validate_config "$NIRI" "$OUT/aurora-motion.kdl"
@@ -470,14 +475,14 @@ within_aurora_motion() {
 
 within_attenuation() {
     local white dense aurora_white aurora_dense
-    white=$'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#ffffff"\nattenuation-distance 30'
-    dense=$'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#222436"\nattenuation-distance 30'
+    white=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#ffffff"\nattenuation-distance 30'
+    dense=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\nattenuation-color "#222436"\nattenuation-distance 30'
     within_ring within-white "$white" 20 2.6 80 12 0
     within_ring within-dense-attenuation "$dense" 20 2.6 80 12 0
     attenuation_reach within-ring within-dense-attenuation-on within-dense-attenuation-off \
         within-white-on within-white-off 20 2.6 80 12 "$((PX + 60))" "$((PY + 19))" 200 3
-    aurora_white=$'noise 0\nsaturation 1\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\ndistortion 0\nattenuation-color "#ffffff"\nattenuation-distance 30'
-    aurora_dense=$'noise 0\nsaturation 1\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\ndistortion 0\nattenuation-color "#222436"\nattenuation-distance 30'
+    aurora_white=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\ndistortion 0\nattenuation-color "#ffffff"\nattenuation-distance 30'
+    aurora_dense=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0.5 { drift-hz 0; }\nior 1.5\nthickness 80\nbevel 12\ndistortion 0\nattenuation-color "#222436"\nattenuation-distance 30'
     capture within-aurora-white-off "${aurora_white/aurora 0.5/aurora 0}" "$NIRI" none
     capture within-aurora-white-on "$aurora_white" "$NIRI" none
     capture within-aurora-dense-off "${aurora_dense/aurora 0.5/aurora 0}" "$NIRI" none
@@ -488,8 +493,8 @@ within_attenuation() {
 
 within_opaque() {
     local neutral active
-    neutral=$'noise 0\nsaturation 1\niridescence 0\naurora 0 { drift-hz 0; }'
-    active=$'noise 0.5 type="fine"\nsaturation 0\niridescence 0.8\naurora 0.5 { drift-hz 0; }'
+    neutral=$'transmit { saturation 1; noise 0; tint; }\niridescence 0\naurora 0 { drift-hz 0; }'
+    active=$'transmit { saturation 0; noise 0.5 type="fine"; tint; }\niridescence 0.8\naurora 0.5 { drift-hz 0; }'
     RESPONSE_EXTRA=$'ring-gap 20\nring-width 2.6'
     capture within-opaque-off "$neutral" "$NIRI" none opaque 1.0
     capture within-opaque-on "$active" "$NIRI" ring-light opaque 1.0

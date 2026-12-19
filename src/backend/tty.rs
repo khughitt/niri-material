@@ -67,6 +67,8 @@ use crate::frame_clock::FrameClock;
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
 use crate::render_helpers::renderer::AsGlesRenderer;
+use crate::render_helpers::shader_element::enable_background_compiles;
+use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, is_laptop_panel, logical_output, PanelOrientation};
 
@@ -832,6 +834,7 @@ impl Tty {
             let gles_renderer = renderer.as_gles_renderer();
             resources::init(gles_renderer);
             shaders::init(gles_renderer);
+            enable_background_compiles(gles_renderer);
 
             let config = self.config.borrow();
             if let Some(src) = config.animations.window_resize.custom_shader.as_deref() {
@@ -842,6 +845,12 @@ impl Tty {
             }
             if let Some(src) = config.animations.window_open.custom_shader.as_deref() {
                 shaders::set_custom_open_program(gles_renderer, Some(src));
+            }
+            // Nothing draws before its programs exist. A legal shape that fails to compile
+            // is a renderer defect: no program is published, so every material's tiles
+            // draw without glass, and a reload that still contains the shape is rejected.
+            if let Err(err) = material_programs::prepare(gles_renderer, &config) {
+                error!("{err}");
             }
             drop(config);
 

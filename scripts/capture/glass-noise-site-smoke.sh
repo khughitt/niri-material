@@ -37,7 +37,16 @@ film_ae() {
     METRIC=$out
 }
 
-IDENTITY=$'ior 1\nattenuation-color "#ffffff"\nsaturation 1'
+IDENTITY=$'ior 1\nattenuation-color "#ffffff"'
+# The chain blocks that place one noise stage at a site, around identity
+# saturation: `glass` is the transmit chain, `backdrop` the source chain.
+placed() {   # $1 site (glass, backdrop or film), $2 noise stage
+    case $1 in
+        glass)    printf 'transmit { saturation 1; %s; tint; }' "$2" ;;
+        backdrop) printf 'transmit { saturation 1; tint; }\nsource { %s; }' "$2" ;;
+        film)     printf 'transmit { saturation 1; tint; }\nfilm { %s; }' "$2" ;;
+    esac
+}
 blur_top() { printf 'blur { passes %s; offset 3; noise 0; saturation 1; }' "$1"; }
 cell() {   # $1 name, $2 binary, $3 glass extra, $4 blur passes
     GLASS_EXTRA="$IDENTITY"$'\n'"$3" TOP_EXTRA=$(blur_top "$4") write_config "$OUT/$1.kdl"
@@ -51,23 +60,26 @@ cell() {   # $1 name, $2 binary, $3 glass extra, $4 blur passes
 }
 calibrate_probe_rect "$NIRI" 0
 
-# The matrix: site × blur × kind on the identity fixture.
+# The matrix: site × blur × kind on the identity fixture. The baseline reads
+# flat `saturation` and `noise` nodes. `omitted-$kind` is the cell compared
+# with it: a second launch of `glass-$kind-off`'s config.
 for kind in "${KINDS[@]}"; do
-    cell "omitted-$kind"       "$NIRI"      "noise 0.3 type=\"$kind\""                      3
-    cell "baseline-$kind"      "$BASE_NIRI" "noise 0.3 type=\"$kind\""                      3
+    layer="noise 0.3 type=\"$kind\""
+    cell "omitted-$kind"       "$NIRI"      "$(placed glass "$layer")"   3
+    cell "baseline-$kind"      "$BASE_NIRI" $'saturation 1\n'"$layer"    3
     for site in glass backdrop film; do
-        cell "$site-$kind-off" "$NIRI" "noise 0.3 type=\"$kind\" site=\"$site\""             3
+        cell "$site-$kind-off" "$NIRI"      "$(placed "$site" "$layer")" 3
     done
 done
-cell "zero-off" "$NIRI" "noise 0" 3
+cell "zero-off" "$NIRI" "$(placed glass 'noise 0')" 3
 for p in 1 3; do
-    cell "zero-p$p" "$NIRI" $'backdrop-blur true\nnoise 0' "$p"
+    cell "zero-p$p" "$NIRI" $'backdrop-blur true\n'"$(placed glass 'noise 0')" "$p"
     for site in glass backdrop film; do
-        cell "$site-fine-p$p" "$NIRI" $'backdrop-blur true\nnoise 0.3 type="fine" site="'"$site"'"' "$p"
+        cell "$site-fine-p$p" "$NIRI" $'backdrop-blur true\n'"$(placed "$site" 'noise 0.3 type="fine"')" "$p"
     done
 done
 # Roughness fixture: ior 1.5, so the normalized level is roughness.
-ROUGH=$'ior 1.5\nattenuation-color "#ffffff"\nsaturation 1'
+ROUGH=$'ior 1.5\nattenuation-color "#ffffff"'
 rough_cell() {   # $1 name, $2 glass extra, $3 passes
     GLASS_EXTRA="$ROUGH"$'\n'"$2" TOP_EXTRA=$(blur_top "$3") write_config "$OUT/$1.kdl"
     start_nested "$NIRI" "$OUT/$1.kdl"; spawn_probe "$NIRI" "$IDLE"; probe_rect "$NIRI"; sleep 2
@@ -75,9 +87,9 @@ rough_cell() {   # $1 name, $2 glass extra, $3 passes
 }
 for blur in "${BLURS[@]}"; do for r in "${ROUGHNESS[@]}"; do
     tag="b$blur-r$r"
-    rough_cell "rough-zero-$tag" $'backdrop-blur '"$blur"$'\nroughness '"$r"$'\nnoise 0' 3
+    rough_cell "rough-zero-$tag" $'backdrop-blur '"$blur"$'\nroughness '"$r"$'\n'"$(placed glass 'noise 0')" 3
     for site in glass backdrop; do
-        rough_cell "rough-$site-$tag" $'backdrop-blur '"$blur"$'\nroughness '"$r"$'\nnoise 0.3 type="fine" site="'"$site"'"' 3
+        rough_cell "rough-$site-$tag" $'backdrop-blur '"$blur"$'\nroughness '"$r"$'\n'"$(placed "$site" 'noise 0.3 type="fine"')" 3
     done
 done; done
 
@@ -133,6 +145,7 @@ for blur in "${BLURS[@]}"; do
 done
 
 write_ring_config() {   # $1 path, $2 site, $3 amount
+    local chains; chains=$(placed "$2" "noise $3 type=\"white\"" | sed 's/^/        /')
     cat > "$1" <<KDL
 prefer-no-csd
 layout { gaps 40; background-color "transparent"; default-column-width { proportion 0.4; }; focus-ring { off; }; border { off; }; shadow { off; }; }
@@ -157,8 +170,7 @@ material "gos-probe" {
         bevel 12
         offset-x 6
         offset-y 6
-        saturation 1
-        noise $3 type="white" site="$2"
+$chains
     }
     response "default" {
         focus "ring-light"

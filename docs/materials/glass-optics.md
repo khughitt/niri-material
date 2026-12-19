@@ -98,8 +98,11 @@ the normal.
 `n.z` clamped to [0, 1]. What the surface reflects is not transmitted:
 
 ```text
-glass = linearToSrgb((1 - F) * sampled * att + within + specular + emissive)
+glass = linearToSrgb((1 - F) * transmitted + within + specular + emissive)
 ```
+
+`transmitted` is the transmit chain's result: `sampled * att` after the
+default chain's saturation and noise.
 
 `within` (ring and aurora light, already inside the glass) is not scaled by
 `1 - F`; it carries its own `att ^ 0.2` factor. The default glint is
@@ -260,49 +263,56 @@ there. Presence fades it in and out; a response or material swap steps it.
 
 ## Noise placement
 
-`noise site=` places a layer at one of three sites:
+A noise layer runs in the chain it is written in:
 
-- **`backdrop`**: a grain pass in each output's effect buffers
+- **`source`**: a grain pass in each output's effect buffers
   (`grain.frag`, `noise_source`), over the sharp texture before the blur and
   the prefilter pyramids, so blur and roughness soften it, and every glass
   window and blurred background-effect element sees it. It is one setting per
-  output: materials that place noise there must agree on their ordered
-  backdrop layers, or the config is refused naming both materials. A
+  output: materials that write source noise must agree on its layers, or the
+  config is refused naming both materials. A
   transparent texel is left alone; the result is clamped once, since it is
   stored in an 8-bit premultiplied texture. If the pass fails, the sharp
   texture stands in until the next damage.
-- **`glass`** (the default): `noise_behind`, once on the averaged linear
-  backdrop after the taps and before attenuation. It encodes, adds the grain
-  and returns linear light, so the bevel's thinner path attenuates it less.
-- **`film`**: `noise_post`, on the encoded glass after the transmitted light,
+- **`transmit`**: `noise_colour_layer`, on the averaged linear backdrop after
+  the taps, where the chain places it. It encodes, adds the grain and
+  returns linear light. Before `tint`, the bevel's thinner path attenuates
+  it less; after `tint` it is not attenuated.
+- **`film`**: `noise_colour_film`, on the encoded glass after the transmitted light,
   ring, aurora, specular light and sweeps, before coverage.
 
 White and fine grain add in encoding, signed and unclamped; lightness moves
 Oklab lightness on the clamped colour. Grain is screen-seeded and does not
-refract with the image. Amount 0 is neutral at every site.
-`src/tests/noise_site.rs` checks the identities between sites: an omitted
-site equals `glass`, and on a flat face at `ior` 1 `film` differs from
-`glass` by at most one code, and, with blur off, `backdrop` differs from
-`glass` by at most two codes on average.
+refract with the image. Amount 0 is neutral in every chain.
+`src/tests/noise_site.rs` checks the identities between chains: an omitted
+slot equals slot 0, and on a flat face at `ior` 1 `film` differs from
+`transmit` by at most one code, and, with blur off, `source` differs from
+`transmit` by at most two codes on average.
 
 ## Noise layers
 
-A material writes up to four `noise` nodes (`NOISE_LAYERS`); a fifth is a
-validation error. Each is a layer with its own amount, `type=`, `site=` and
-`scale=`, packed into slot `k` of the four `vec4` noise uniforms in config
-order. A node at amount 0 keeps its slot. Each site applies its layers in slot
-order; white and fine layers commute, a lightness layer does not. Slot `k`
-seeds with `NOISE_SEED_k`; backdrop layers use their place in the backdrop
-list, not their material slot. Only when no node is written does slot 0
-inherit the global `blur` block's `noise` (while backdrop blur is effective),
-as white grain at the glass site, scale 1.
+A material writes up to four noise layers across its chains
+(`NOISE_LAYERS`); a fifth is a validation error. Each has its own amount,
+`type=`, `scale=` and seed slot. A chain applies its layers in the order
+written; white and fine layers commute, a lightness layer does not. The
+slot, not the place in the chain, picks the pattern: slot `k` seeds with
+`NOISE_SEED_k`. `transmit` and `film` share one namespace of four slots,
+and their layers ride component `k` of the material program's three `vec4`
+noise uniforms (amount, type, scale). `source` has a namespace of its own;
+the grain pass takes its layers in list order with a fourth `vec4` carrying
+each one's slot. `slot=` pins a slot; the other layers take the lowest free
+ones, `transmit` before `film`. A layer at amount 0 holds its slot. Only the
+absent `transmit` block's layer inherits the global `blur` block's `noise`
+(while backdrop blur is effective, and when the glass writes no noise in any
+chain), as white grain on slot 0, scale 1.
 
 `scale=` is the grain cell in physical output pixels. At 1 or below each
 pixel hashes on its own. Above 1 `noiseValue` reconstructs lattice values with
 the cubic B-spline over the 4x4 points around the pixel and divides by the
 reconstruction's own deviation, so `amount` means the same deviation at every
-scale and position in a cell. Crossing 1 re-rolls the pattern once. A lone
-slot-0 glass layer at scale 1 runs the single-layer arithmetic verbatim.
+scale and position in a cell. Crossing 1 re-rolls the pattern once. The
+slot-0 `transmit` layer at scale 1 or below, while the material's other
+layers are at amount 0, runs the single-layer arithmetic verbatim.
 `src/tests/noise_layers.rs` checks slot order, seeding, the deviation across
 scales and that the lattice does not show.
 

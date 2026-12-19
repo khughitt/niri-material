@@ -22,7 +22,7 @@ magick -size 1280x720 xc:'rgb(140,115,90)' \
 KINDS=(white fine lightness); SITES=(glass backdrop film); SCALE_KINDS=(white fine); SCALES=(2 4 8)
 if [ "$PILOT" = 1 ]; then KINDS=(fine); SITES=(glass backdrop film); SCALE_KINDS=(fine); SCALES=(8); fi
 BINS=$(dirname "$0")/noise-layers-bins.py
-IDENTITY=$'ior 1\nattenuation-color "#ffffff"\nsaturation 1'
+IDENTITY=$'ior 1\nattenuation-color "#ffffff"'
 TOP_DEFAULT='blur { passes 3; offset 3; noise 0; saturation 1; }'
 # The window's face less 60 px a side and 120 px top and bottom: the lattice
 # classes need far more samples than the lib's 200x400 face.
@@ -67,39 +67,49 @@ bins() {   # $1 cell (its grain image must exist), $2 scale
 }
 calibrate_probe_rect "$NIRI" 0
 
-cell zero "$NIRI" 'noise 0'
-# 2: byte identity against the baseline, one node per kind and site.
+cell zero "$NIRI" 'transmit { saturation 1; noise 0; tint; }'
+# 2: byte identity against the baseline, one layer per kind and site. The
+# candidate places the layer by chain block (`glass` is the transmit chain,
+# `backdrop` the source chain); the baseline reads flat nodes with `site=`.
 for kind in "${KINDS[@]}"; do for site in "${SITES[@]}"; do
-    cell "one-$kind-$site"  "$NIRI"      "noise 0.3 type=\"$kind\" site=\"$site\""
-    cell "base-$kind-$site" "$BASE_NIRI" "noise 0.3 type=\"$kind\" site=\"$site\""
+    layer="noise 0.3 type=\"$kind\""
+    case $site in
+        glass)    placed="transmit { saturation 1; $layer; tint; }" ;;
+        backdrop) placed=$'transmit { saturation 1; tint; }\n'"source { $layer; }" ;;
+        film)     placed=$'transmit { saturation 1; tint; }\n'"film { $layer; }" ;;
+    esac
+    cell "one-$kind-$site"  "$NIRI"      "$placed"
+    cell "base-$kind-$site" "$BASE_NIRI" $'saturation 1\n'"$layer site=\"$site\""
     ae "$OUT/one-$kind-$site.png" "$OUT/base-$kind-$site.png"
     assert_zero "$kind $site vs baseline" "$METRIC"; metric "${kind}_${site}_baseline_ae" "$METRIC"
 done; done
 INHERIT_TOP='blur { passes 3; offset 3; noise 0.05; saturation 1; }'
+# Only an absent `transmit` block inherits the blur block's noise, and its
+# saturation with it: INHERIT_TOP's 1, the value the baseline writes.
 cell inherit      "$NIRI"      'backdrop-blur true' "$INHERIT_TOP"
-cell base-inherit "$BASE_NIRI" 'backdrop-blur true' "$INHERIT_TOP"
+cell base-inherit "$BASE_NIRI" $'saturation 1\nbackdrop-blur true' "$INHERIT_TOP"
 ae "$OUT/inherit.png" "$OUT/base-inherit.png"
 assert_zero "inherited vs baseline" "$METRIC"; metric inherit_baseline_ae "$METRIC"
 # 3: scale=1 written equals omitted.
 for kind in "${KINDS[@]}"; do
-    cell "scale1-$kind" "$NIRI" "noise 0.3 type=\"$kind\" site=\"glass\" scale=1"
+    cell "scale1-$kind" "$NIRI" "transmit { saturation 1; noise 0.3 type=\"$kind\" scale=1; tint; }"
     ae "$OUT/scale1-$kind.png" "$OUT/one-$kind-glass.png"
     assert_zero "$kind scale=1 vs omitted" "$METRIC"; metric "${kind}_scale1_ae" "$METRIC"
 done
 # 4: two independent fine layers add in quadrature.
-cell quad-one "$NIRI" 'noise 0.2 type="fine"'
-cell quad-two "$NIRI" $'noise 0.2 type="fine"\nnoise 0.2 type="fine"'
+cell quad-one "$NIRI" 'transmit { saturation 1; noise 0.2 type="fine"; tint; }'
+cell quad-two "$NIRI" 'transmit { saturation 1; noise 0.2 type="fine"; noise 0.2 type="fine"; tint; }'
 grain_sd quad-one zero; one=$METRIC; grain_sd quad-two zero; two=$METRIC
 ratio=$(awk -v a="$two" -v b="$one" 'BEGIN { printf "%.4f", a/b }')
 metric quadrature_ratio "$ratio"
 assert_about "two fine layers over one" "$ratio" 1.41421356 0.05
 # 5: deviation by scale and by position in the cell; low frequency rises.
 for kind in "${SCALE_KINDS[@]}"; do
-    cell "s1-$kind" "$NIRI" "noise 0.3 type=\"$kind\""
+    cell "s1-$kind" "$NIRI" "transmit { saturation 1; noise 0.3 type=\"$kind\"; tint; }"
     grain_sd "s1-$kind" zero; base=$METRIC; metric "${kind}_s1_sd" "$base"
     bins "s1-$kind" 1; previous=$BIN_lf_ratio; metric "${kind}_s1_lf" "$previous"
     for s in "${SCALES[@]}"; do
-        cell "s$s-$kind" "$NIRI" "noise 0.3 type=\"$kind\" scale=$s"
+        cell "s$s-$kind" "$NIRI" "transmit { saturation 1; noise 0.3 type=\"$kind\" scale=$s; tint; }"
         grain_sd "s$s-$kind" zero; metric "${kind}_s${s}_sd" "$METRIC"
         assert_about "$kind scale $s sd" "$METRIC" "$base" 0.10
         bins "s$s-$kind" "$s"
@@ -112,11 +122,10 @@ for kind in "${SCALE_KINDS[@]}"; do
     done
 done
 # 6: every slot applied and seeded apart.
-cell slot0 "$NIRI" 'noise 0.3 type="fine"'
+cell slot0 "$NIRI" 'transmit { saturation 1; noise 0.3 type="fine"; tint; }'
 grain_sd slot0 zero; s0=$METRIC
 for k in 1 2 3; do
-    lines=; for _ in $(seq "$k"); do lines+=$'noise 0\n'; done
-    cell "slot$k" "$NIRI" "${lines}noise 0.3 type=\"fine\""
+    cell "slot$k" "$NIRI" "transmit { saturation 1; noise 0.3 type=\"fine\" slot=$k; tint; }"
     grain_sd "slot$k" zero; metric "slot${k}_sd" "$METRIC"
     assert_about "slot $k sd" "$METRIC" "$s0" 0.05
     signed_diff "$OUT/slot$k-face.png" "$OUT/slot0-face.png" "$OUT/slot$k-vs-0.png"
@@ -130,13 +139,13 @@ SHEET=(s1-fine s8-fine)
 sheet_cell() { cell "$1" "$NIRI" "$2"; SHEET+=("$1"); }
 if [ "$PILOT" = 0 ]; then
     SHEET=(s1-fine s2-fine s4-fine s8-fine s1-white s2-white s4-white s8-white)
-    sheet_cell l1 'noise 0.3 type="lightness"'
-    sheet_cell l4 'noise 0.3 type="lightness" scale=4'
+    sheet_cell l1 'transmit { saturation 1; noise 0.3 type="lightness"; tint; }'
+    sheet_cell l4 'transmit { saturation 1; noise 0.3 type="lightness" scale=4; tint; }'
 fi
-sheet_cell stack-white4-fine1 $'noise 0.3 type="white" scale=4\nnoise 0.3 type="fine"'
-sheet_cell stack-lightness-film $'noise 0.3 type="lightness"\nnoise 0.3 type="white" site="film"'
-sheet_cell four-fine-015 $'noise 0.15 type="fine"\nnoise 0.15 type="fine"\nnoise 0.15 type="fine"\nnoise 0.15 type="fine"'
-sheet_cell one-fine-03 'noise 0.3 type="fine"'
+sheet_cell stack-white4-fine1 'transmit { saturation 1; noise 0.3 type="white" scale=4; noise 0.3 type="fine"; tint; }'
+sheet_cell stack-lightness-film $'transmit { saturation 1; noise 0.3 type="lightness"; tint; }\nfilm { noise 0.3 type="white"; }'
+sheet_cell four-fine-015 'transmit { saturation 1; noise 0.15 type="fine"; noise 0.15 type="fine"; noise 0.15 type="fine"; noise 0.15 type="fine"; tint; }'
+sheet_cell one-fine-03 'transmit { saturation 1; noise 0.3 type="fine"; tint; }'
 args=()
 for name in "${SHEET[@]}"; do args+=(-label "$name" "$OUT/$name-face.png"); done
 magick montage "${args[@]}" -tile 4x -geometry 360x360+6+6 -background '#202020' -fill white "$OUT/contact-sheet.png" \

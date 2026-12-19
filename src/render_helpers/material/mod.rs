@@ -20,8 +20,10 @@ use self::view::Camera;
 use super::effect_buffer::EffectBuffer;
 use super::offscreen::OffscreenBuffer;
 use super::renderer::AsGlesFrame;
-use super::shader_element::ShaderRenderElement;
-use super::shaders::{ProgramType, Shaders};
+use super::shader_element::{ShaderProgram, ShaderRenderElement};
+#[cfg(test)]
+use super::shaders::material_programs::MaterialVariant;
+use super::shaders::material_programs::{self, MaterialShape, ProgramPair};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::RenderTarget;
 
@@ -50,15 +52,24 @@ static JELLY_SEED: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 thread_local! {
-    /// The program each material draw on this thread bound, in draw order.
-    static BOUND_PROGRAMS: RefCell<Vec<ProgramType>> = const { RefCell::new(Vec::new()) };
+    /// The variant and program each material draw on this thread bound, in draw order.
+    static BOUND_PROGRAMS: RefCell<Vec<(MaterialVariant, ShaderProgram)>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 /// The programs material draws on this thread bound since the last call, in draw order: a
 /// render shows which of the two (rest or view program) it drew with.
 #[cfg(test)]
-pub(crate) fn take_bound_programs() -> Vec<ProgramType> {
+pub(crate) fn take_bound_programs() -> Vec<(MaterialVariant, ShaderProgram)> {
     BOUND_PROGRAMS.take()
+}
+
+/// The chains of a glass written as `body`, through the config parser.
+#[cfg(test)]
+pub(crate) fn test_chains(body: &str) -> niri_config::Chains {
+    let text = format!("material \"m\" {{ glass {{\n{body}\n}}; }}\n");
+    let config = niri_config::Config::parse_mem(&text).unwrap();
+    config.materials[0].resolve().glass.chains
 }
 
 /// The view uniforms (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt), which
@@ -186,6 +197,10 @@ pub struct MaterialState {
     id: Id,
     commit: Cell<CommitCounter>,
     config: MaterialRenderConfig,
+    /// The glass an element draws with, shared with it instead of copied per frame.
+    glass: Rc<ResolvedGlass>,
+    /// The colour-chain shape the material's programs are compiled for.
+    shape: Rc<MaterialShape>,
     jelly_seed: [f32; 3],
     last_inputs: RefCell<[Option<InputFingerprint>; RenderTarget::COUNT]>,
 }
@@ -202,6 +217,8 @@ impl MaterialState {
             offscreen: OffscreenBuffer::default(),
             id: Id::new(),
             commit: Cell::new(CommitCounter::default()),
+            glass: Rc::new(config.material.glass.clone()),
+            shape: Rc::new(MaterialShape::from_chains(&config.material.glass.chains)),
             config,
             jelly_seed,
             last_inputs: RefCell::new(std::array::from_fn(|_| None)),
@@ -227,11 +244,23 @@ impl MaterialState {
         self.jelly_seed
     }
 
-    /// Whether both material programs compiled: a tile draws the rest program and, while a
-    /// swing runs, the view variant, so one without the other is no material path.
-    pub fn has_program(renderer: &mut GlesRenderer) -> bool {
-        let shaders = Shaders::get(renderer);
-        shaders.material.is_some() && shaders.material_view.is_some()
+    /// The colour-chain shape of the material: what its programs are compiled for, and
+    /// which optic uniforms they declare.
+    pub fn shape(&self) -> &Rc<MaterialShape> {
+        &self.shape
+    }
+
+    /// The programs prepared for `shape` on `renderer`'s context: a tile draws the rest
+    /// program and, while a swing runs, the view variant, which is there for a material
+    /// that can swing. Programs are prepared before their configuration applies, never
+    /// here.
+    pub fn programs(renderer: &mut GlesRenderer, shape: &Rc<MaterialShape>) -> Option<ProgramPair> {
+        material_programs::programs(renderer).borrow().pair(shape)
+    }
+
+    /// Whether the rest program for `shape` is prepared on `renderer`'s context.
+    pub fn has_program(renderer: &mut GlesRenderer, shape: &Rc<MaterialShape>) -> bool {
+        Self::programs(renderer, shape).is_some()
     }
 
     /// Advances the element commit counter if and only if a pixel input
@@ -261,6 +290,7 @@ impl MaterialState {
         glass_signal: GlassSignalInputs,
         optics: Vec<Uniform<'static>>,
         view: Option<ElementView>,
+        program: ShaderProgram,
         scale: f64,
         alpha: f32,
         target: RenderTarget,
@@ -289,10 +319,11 @@ impl MaterialState {
             glass_signal,
             optics,
             view,
+            program,
             jelly_seed: self.jelly_seed,
             scale,
             alpha,
-            glass: self.config.material.glass,
+            glass: self.glass.clone(),
             win_rect,
             win_src,
             mapping,
@@ -323,6 +354,8 @@ pub fn apply_resolved(
         (Some(state), Some(resolved)) if state.config.material.name == resolved.material.name => {
             if &state.config != resolved {
                 state.config = resolved.clone();
+                state.glass = Rc::new(resolved.material.glass.clone());
+                state.shape = Rc::new(MaterialShape::from_chains(&resolved.material.glass.chains));
                 state.bump();
             }
             false
@@ -349,13 +382,16 @@ pub struct MaterialRenderElement {
     optics: Vec<Uniform<'static>>,
     /// The rigid tilt's inputs this frame; `None` at rest.
     view: Option<ElementView>,
+    /// The program for the material's shape and this frame's variant. The element keeps
+    /// it alive: it still draws with it after a reload evicts it from the context's cache.
+    program: ShaderProgram,
     /// The area drawn: `frame.area` at rest, the cropped footprint during a swing.
     drawn: Rectangle<f64, Logical>,
     jelly_seed: [f32; 3],
     scale: f64,
     alpha: f32,
     /// Resolved parameters this element renders with.
-    glass: ResolvedGlass,
+    glass: Rc<ResolvedGlass>,
     /// Window sub-rect of the offscreen texture, normalized UV
     /// (`mat_win_rect`) — the buffer may be larger than the window.
     win_rect: [f32; 4],
@@ -525,21 +561,21 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
         ];
         uniforms.extend(optics::fixed_uniform_values(g));
         uniforms.extend(self.optics.iter().cloned());
-        // The view variant only while a swing runs
-        // (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt); at
-        // rest the base's program draws with the base's uniforms.
-        let program = match &self.view {
-            Some(view) => {
-                let camera = frame_camera(&self.frame, &view.pose);
-                let quad = view_quad(self.frame.area, self.drawn, self.scale);
-                let seed = seed_basis(frame.projection(), self.scale);
-                uniforms.extend(view_uniforms(view, &camera, quad, seed));
-                ProgramType::MaterialView
-            }
-            None => ProgramType::Material,
-        };
+        // Only the view variant declares the view uniforms.
+        if let Some(view) = &self.view {
+            let camera = frame_camera(&self.frame, &view.pose);
+            let quad = view_quad(self.frame.area, self.drawn, self.scale);
+            let seed = seed_basis(frame.projection(), self.scale);
+            uniforms.extend(view_uniforms(view, &camera, quad, seed));
+        }
         #[cfg(test)]
-        BOUND_PROGRAMS.with_borrow_mut(|bound| bound.push(program));
+        BOUND_PROGRAMS.with_borrow_mut(|bound| {
+            let variant = match self.view {
+                Some(_) => MaterialVariant::View,
+                None => MaterialVariant::Rest,
+            };
+            bound.push((variant, self.program.clone()));
+        });
         let uniforms: Rc<[Uniform<'static>]> = uniforms.into();
         let textures = HashMap::from([
             (String::from("niri_tex_win"), self.win_texture.clone()),
@@ -551,8 +587,8 @@ impl RenderElement<GlesRenderer> for MaterialRenderElement {
                 backdrop_texture.high,
             ),
         ]);
-        let inner = ShaderRenderElement::new(
-            program,
+        let inner = ShaderRenderElement::bound(
+            self.program.clone(),
             self.drawn.size,
             None,
             self.scale as f32,
@@ -794,20 +830,66 @@ mod tests {
         let initial_commit = slot.as_ref().unwrap().commit.get();
 
         let mut changed = render_config("frost");
-        changed.material.glass.noise = niri_config::ResolvedNoise::single(
-            0.04,
-            niri_config::NoiseType::White,
-            niri_config::NoiseSite::Glass,
-        );
+        changed.material.glass.chains = test_chains("transmit { saturation 1; noise 0.04; tint; }");
         assert!(!apply_resolved(&mut slot, Some(&changed)));
         assert_eq!(slot.as_ref().unwrap().id(), &id_before);
         let noise_commit = slot.as_ref().unwrap().commit.get();
         assert_ne!(noise_commit, initial_commit);
 
-        changed.material.glass.saturation.amount = Some(0.8);
+        changed.material.glass.chains =
+            test_chains("transmit { saturation 0.8; noise 0.04; tint; }");
         assert!(!apply_resolved(&mut slot, Some(&changed)));
         assert_eq!(slot.as_ref().unwrap().id(), &id_before);
         assert_ne!(slot.as_ref().unwrap().commit.get(), noise_commit);
+    }
+
+    #[test]
+    fn material_chain_program_a_stage_swap_is_damage_and_a_new_shape() {
+        // Tint is linear and saturation 1 is neutral: the two orders upload
+        // the same values. The swap must still redraw, with the other program.
+        let mut base = render_config("frost");
+        base.material.glass.chains = test_chains("transmit { saturation 1; tint; }");
+        let mut slot = Some(MaterialState::new(base.clone()));
+        let id_before = slot.as_ref().unwrap().id().clone();
+        let commit_before = slot.as_ref().unwrap().commit.get();
+        let shape_before = slot.as_ref().unwrap().shape().clone();
+
+        let mut swapped = base.clone();
+        swapped.material.glass.chains = test_chains("transmit { tint; saturation 1; }");
+        let blur = niri_config::Blur::default();
+        let values = |config: &MaterialRenderConfig| {
+            let glass = &config.material.glass;
+            optics::values(
+                glass,
+                &optics::OpticFrame {
+                    logical_now: Duration::ZERO,
+                    motion: niri_config::signal::SignalMotionPolicy::Full,
+                    animations_off: false,
+                    backdrop_blur: false,
+                    blur: &blur,
+                    seed: 0.,
+                },
+                &MaterialShape::from_chains(&glass.chains),
+            )
+        };
+        assert_eq!(values(&base), values(&swapped));
+
+        assert!(!apply_resolved(&mut slot, Some(&swapped)));
+        let state = slot.as_ref().unwrap();
+        assert_eq!(state.id(), &id_before);
+        assert_ne!(state.commit.get(), commit_before);
+        assert_ne!(state.shape(), &shape_before);
+        assert_eq!(
+            **state.shape(),
+            MaterialShape::from_chains(&swapped.material.glass.chains)
+        );
+
+        // A value-only change keeps the shape, so the same programs.
+        let shape = state.shape().clone();
+        let mut revalued = swapped;
+        revalued.material.glass.chains = test_chains("transmit { tint; saturation 0.4; }");
+        assert!(!apply_resolved(&mut slot, Some(&revalued)));
+        assert_eq!(**slot.as_ref().unwrap().shape(), *shape);
     }
 
     #[test]
@@ -849,6 +931,7 @@ mod tests {
                     blur: &blur,
                     seed: 0.31,
                 },
+                &MaterialShape::from_chains(&glass.chains),
             )
         };
         let held_optics = sample(Duration::from_secs(1));
@@ -885,20 +968,15 @@ mod tests {
     #[test]
     fn noise_scale_change_advances_the_commit_in_place() {
         let mut base = render_config("frost");
-        base.material.glass.noise = niri_config::ResolvedNoise::single(
-            0.04,
-            niri_config::NoiseType::Fine,
-            niri_config::NoiseSite::Glass,
-        );
+        base.material.glass.chains =
+            test_chains("transmit { saturation 1; noise 0.04 type=\"fine\"; tint; }");
         let mut slot = Some(MaterialState::new(base.clone()));
         let id_before = slot.as_ref().unwrap().id().clone();
         let initial_commit = slot.as_ref().unwrap().commit.get();
 
         let mut changed = base;
-        changed.material.glass.noise.layers[0]
-            .as_mut()
-            .unwrap()
-            .scale = 4.;
+        changed.material.glass.chains =
+            test_chains("transmit { saturation 1; noise 0.04 type=\"fine\" scale=4; tint; }");
         assert!(!apply_resolved(&mut slot, Some(&changed)));
         assert_eq!(slot.as_ref().unwrap().id(), &id_before);
         assert_ne!(slot.as_ref().unwrap().commit.get(), initial_commit);
@@ -907,20 +985,20 @@ mod tests {
     #[test]
     fn noise_type_change_advances_the_commit_in_place() {
         let mut base = render_config("frost");
-        base.material.glass.noise = niri_config::ResolvedNoise::single(
-            0.04,
-            niri_config::NoiseType::White,
-            niri_config::NoiseSite::Glass,
-        );
+        base.material.glass.chains = test_chains("transmit { saturation 1; noise 0.04; tint; }");
         let mut slot = Some(MaterialState::new(base.clone()));
         let id_before = slot.as_ref().unwrap().id().clone();
         let initial_commit = slot.as_ref().unwrap().commit.get();
+        let shape = slot.as_ref().unwrap().shape().clone();
 
         let mut changed = base;
-        changed.material.glass.noise.layers[0]
-            .as_mut()
-            .unwrap()
-            .kind = niri_config::NoiseType::Fine;
+        changed.material.glass.chains =
+            test_chains("transmit { saturation 1; noise 0.04 type=\"fine\"; tint; }");
+        // The type is a value: the shape, and so the program, stays.
+        assert_eq!(
+            MaterialShape::from_chains(&changed.material.glass.chains),
+            *shape
+        );
         assert!(!apply_resolved(&mut slot, Some(&changed)));
         assert_eq!(slot.as_ref().unwrap().id(), &id_before);
         assert_ne!(slot.as_ref().unwrap().commit.get(), initial_commit);

@@ -1,7 +1,8 @@
-// Optic: saturation (render-pipeline.md stage 3a, behind). Neutral at 1.
+// Optic: saturation, a colour stage of the transmit chain
+// (render-pipeline.md, colour chains). Neutral at 1.
 uniform float mat_saturation;
 
-vec3 saturation_behind(vec3 color, Frag f) {
+vec3 saturation_colour(vec3 color, Frag f, int slot) {
     if (mat_saturation == 1.0)
         return color;
     vec3 encoded = linearToSrgb(color);

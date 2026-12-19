@@ -1,4 +1,4 @@
-//! The backdrop grain pass (`noise site=backdrop`,
+//! The backdrop grain pass (the `source` chain's noise,
 //! `docs/materials/glass-optics.md#noise-placement`): one full-quad draw that grains
 //! an output's sharp effect-buffer texture into a sibling texture, which the
 //! blur, both prefilter pyramids and the direct sample then read.
@@ -13,17 +13,20 @@ use smithay::gpu_span_location;
 
 use crate::render_helpers::shaders::grain_source;
 
-/// One backdrop layer, as the pass needs it.
+/// One `source` layer, as the pass needs it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrainLayer {
     pub amount: f32,
     pub kind: NoiseType,
     pub scale: f32,
+    /// The seed slot (`NOISE_SEED_<slot>`), whatever the layer's place in
+    /// the list.
+    pub slot: u8,
 }
 
-/// The agreed backdrop layers, in backdrop-list order (slot `k` seeds with
-/// `NOISE_SEED_k`). Equality over the whole array is the effect buffer's
-/// change detection.
+/// The agreed `source` layers in the order they apply, each with its seed
+/// slot. Equality over the whole array is the effect buffer's change
+/// detection, so a changed order or seed is a change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrainOptions {
     pub layers: [Option<GrainLayer>; NOISE_LAYERS],
@@ -37,6 +40,7 @@ impl From<BackdropGrain> for GrainOptions {
                     amount: layer.amount as f32,
                     kind: layer.kind,
                     scale: layer.scale as f32,
+                    slot: layer.slot,
                 })
             }),
         }
@@ -44,21 +48,23 @@ impl From<BackdropGrain> for GrainOptions {
 }
 
 impl GrainOptions {
-    /// Amounts, kinds and scales, one vec4 component per slot; an empty
-    /// slot is amount 0 and scale 1, which `noise_source` skips.
-    pub fn uniforms(&self) -> [[f32; 4]; 3] {
-        let mut out = [[0.; 4], [0.; 4], [1.; 4]];
+    /// Amounts, kinds, scales and seed slots, one vec4 component per place
+    /// in the list; an empty place is amount 0 and scale 1, which
+    /// `noise_source` skips.
+    pub fn uniforms(&self) -> [[f32; 4]; 4] {
+        let mut out = [[0.; 4], [0.; 4], [1.; 4], [0.; 4]];
         for (k, layer) in self.layers.iter().enumerate() {
             if let Some(layer) = layer {
                 out[0][k] = layer.amount;
                 out[1][k] = layer.kind as u8 as f32;
                 out[2][k] = layer.scale;
+                out[3][k] = f32::from(layer.slot);
             }
         }
         out
     }
 
-    /// One layer at scale 1, for tests.
+    /// One layer at scale 1 on seed slot 0, for tests.
     #[cfg(test)]
     pub(crate) fn one(amount: f32, kind: NoiseType) -> Self {
         let mut layers = [None; NOISE_LAYERS];
@@ -66,6 +72,7 @@ impl GrainOptions {
             amount,
             kind,
             scale: 1.,
+            slot: 0,
         });
         Self { layers }
     }
@@ -81,6 +88,7 @@ struct GrainProgramInner {
     uniform_amount: ffi::types::GLint,
     uniform_kind: ffi::types::GLint,
     uniform_scale: ffi::types::GLint,
+    uniform_slot: ffi::types::GLint,
     attrib_vert: ffi::types::GLint,
     context_id: ContextId<GlesTexture>,
 }
@@ -106,6 +114,7 @@ impl GrainProgram {
                     uniform_amount: gl.GetUniformLocation(program, c"mat_noise".as_ptr()),
                     uniform_kind: gl.GetUniformLocation(program, c"mat_noise_type".as_ptr()),
                     uniform_scale: gl.GetUniformLocation(program, c"mat_noise_scale".as_ptr()),
+                    uniform_slot: gl.GetUniformLocation(program, c"mat_noise_slot".as_ptr()),
                     attrib_vert: gl.GetAttribLocation(program, c"vert".as_ptr()),
                     context_id,
                 })))
@@ -166,10 +175,11 @@ impl GrainProgram {
 
                 gl.UseProgram(p.program);
                 gl.Uniform1i(p.uniform_tex, 0);
-                let [amount, kind, scale] = options.uniforms();
+                let [amount, kind, scale, slot] = options.uniforms();
                 gl.Uniform4f(p.uniform_amount, amount[0], amount[1], amount[2], amount[3]);
                 gl.Uniform4f(p.uniform_kind, kind[0], kind[1], kind[2], kind[3]);
                 gl.Uniform4f(p.uniform_scale, scale[0], scale[1], scale[2], scale[3]);
+                gl.Uniform4f(p.uniform_slot, slot[0], slot[1], slot[2], slot[3]);
 
                 let vertices: [f32; 12] =
                     [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
@@ -357,28 +367,140 @@ pub(crate) mod tests {
             );
         });
     }
+    fn layer(amount: f64, kind: NoiseType, scale: f64, slot: u8) -> niri_config::BackdropLayer {
+        niri_config::BackdropLayer {
+            amount,
+            kind,
+            scale,
+            slot,
+        }
+    }
+
     #[test]
     fn options_pack_backdrop_layers_in_order_with_neutral_empty_slots() {
         let grain = niri_config::BackdropGrain {
             layers: [
-                Some(niri_config::BackdropLayer {
-                    amount: 0.3,
-                    kind: NoiseType::Fine,
-                    scale: 1.,
-                }),
-                Some(niri_config::BackdropLayer {
-                    amount: 0.1,
-                    kind: NoiseType::White,
-                    scale: 4.,
-                }),
+                Some(layer(0.3, NoiseType::Fine, 1., 0)),
+                Some(layer(0.1, NoiseType::White, 4., 1)),
                 None,
                 None,
             ],
         };
         assert_eq!(
             GrainOptions::from(grain).uniforms(),
-            [[0.3, 0.1, 0., 0.], [1., 0., 0., 0.], [1., 4., 1., 1.]]
+            [
+                [0.3, 0.1, 0., 0.],
+                [1., 0., 0., 0.],
+                [1., 4., 1., 1.],
+                [0., 1., 0., 0.]
+            ]
         );
+    }
+
+    #[test]
+    fn colour_chain_source_slots_upload_in_list_order_with_their_seeds() {
+        // Slot 3 first, then slot 1: the place in the list and the seed slot
+        // are independent.
+        let grain = niri_config::BackdropGrain {
+            layers: [
+                Some(layer(0.3, NoiseType::Fine, 1., 3)),
+                Some(layer(0.1, NoiseType::White, 4., 1)),
+                None,
+                None,
+            ],
+        };
+        let options = GrainOptions::from(grain);
+        assert_eq!(
+            options.uniforms(),
+            [
+                [0.3, 0.1, 0., 0.],
+                [1., 0., 0., 0.],
+                [1., 4., 1., 1.],
+                [3., 1., 0., 0.]
+            ]
+        );
+        // The same layers on other seeds, or in the other order, are other
+        // options: the effect buffer regrains.
+        let reseeded = GrainOptions::from(niri_config::BackdropGrain {
+            layers: [
+                Some(layer(0.3, NoiseType::Fine, 1., 0)),
+                Some(layer(0.1, NoiseType::White, 4., 1)),
+                None,
+                None,
+            ],
+        });
+        let reordered = GrainOptions::from(niri_config::BackdropGrain {
+            layers: [
+                Some(layer(0.1, NoiseType::White, 4., 1)),
+                Some(layer(0.3, NoiseType::Fine, 1., 3)),
+                None,
+                None,
+            ],
+        });
+        assert_ne!(options, reseeded);
+        assert_ne!(options, reordered);
+        assert_eq!(options, GrainOptions::from(grain));
+    }
+
+    /// The grain pass over a mid-grey 16 x 16 texture, as RGBA bytes.
+    fn grained(renderer: &mut GlesRenderer, options: GrainOptions) -> Vec<u8> {
+        use smithay::backend::renderer::{Bind as _, ExportMem as _, ImportMem as _};
+        use smithay::utils::Rectangle;
+
+        let size = smithay::utils::Size::from((16, 16));
+        let grey = [128u8, 128, 128, 255].repeat(16 * 16);
+        let source = renderer
+            .import_memory(&grey, Fourcc::Abgr8888, size, false)
+            .unwrap();
+        let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
+        let program = GrainProgram::compile(renderer).unwrap();
+        program.render(renderer, &source, &target, options).unwrap();
+        let framebuffer = renderer.bind(&mut target).unwrap();
+        let mapping = renderer
+            .copy_framebuffer(&framebuffer, Rectangle::from_size(size), Fourcc::Abgr8888)
+            .unwrap();
+        drop(framebuffer);
+        renderer.map_texture(&mapping).unwrap().to_vec()
+    }
+
+    fn at(place: usize, slot: u8) -> GrainOptions {
+        let mut layers = [None; NOISE_LAYERS];
+        layers[place] = Some(GrainLayer {
+            amount: 0.3,
+            kind: NoiseType::White,
+            scale: 1.,
+            slot,
+        });
+        GrainOptions { layers }
+    }
+
+    #[test]
+    fn colour_chain_source_slots_seed_by_slot_not_by_place() {
+        with_renderer(|renderer| {
+            let first_on_three = grained(renderer, at(0, 3));
+            let grey = [128u8, 128, 128, 255].repeat(16 * 16);
+            assert_ne!(first_on_three, grey, "the pass grains");
+            // The v1 list seeded its fourth layer with seed 3: the same
+            // pattern now comes from slot 3 at any place.
+            assert_eq!(first_on_three, grained(renderer, at(3, 3)));
+            // Another slot is another pattern, at the same place.
+            for slot in 0..3 {
+                assert_ne!(
+                    first_on_three,
+                    grained(renderer, at(0, slot)),
+                    "slot {slot}"
+                );
+            }
+            assert_eq!(grained(renderer, at(0, 0)), grained(renderer, at(2, 0)));
+        });
+        // Seed k is `NOISE_SEED_k`, shared with the material program's slots.
+        let source = grain_source();
+        for (below, seed) in [("0.5", 0), ("1.5", 1), ("2.5", 2)] {
+            assert!(source.contains(&format!(
+                "if (slot < {below})\n        return NOISE_SEED_{seed};"
+            )));
+        }
+        assert!(source.contains("    return NOISE_SEED_3;\n}"));
     }
 
     #[test]
@@ -390,6 +512,7 @@ pub(crate) mod tests {
             amount: 0.1,
             kind: NoiseType::White,
             scale: 4.,
+            slot: 1,
         });
         assert_ne!(a, b);
     }

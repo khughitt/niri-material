@@ -97,6 +97,7 @@ pub fn validate_surface_remaps(rules: &[LayerRule], materials: &[Material]) -> V
         for check in [
             crate::material::face::check_range,
             crate::material::face::check_effects,
+            crate::material::face::check_chain,
         ] {
             if let Err(message) = check(name, &glass) {
                 errors.push(message);
