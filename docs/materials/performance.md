@@ -51,7 +51,7 @@ capture), all `Abgr8888` at full output size (*code*: `xray.rs`,
 | Texture | Size | Exists when |
 | --- | --- | --- |
 | Sharp | 1 F | A consumer prepared the buffer |
-| Grain | 1 F | Any material places noise at `site="backdrop"` |
+| Grain | 1 F | Any material's `source` chain holds noise |
 | Blur chain | `passes + 1` textures, halving; 1.33 F at 3 passes | A material with effective `backdrop-blur` drew |
 | Sharp pyramid | ~0.33 F, levels to 1×1 (11 at 1440p) | `roughness > 0` and `ior > 1` on the sharp source |
 | Blurred pyramid | ~0.33 F | The same, on the blurred source |
@@ -81,9 +81,9 @@ with roughness 0.5, wallpaper changes and noise-amount drags as stimuli
 totals 1.83–1.88 ms; a wallpaper change damages twice. The GPU span medians inside
 it are per call, and one damage runs several calls: `Blur::render`
 0.45 ms, `Prefilter::downsample` 0.27 ms, `Grain::render` 0.09 ms. Static
-scenes did no chain work. A change to the noise amount at
-`site="backdrop"` reruns the chain on both buffers, 1.42 ms per change,
-against 0.29 ms at `site="glass"`, which only redraws the material. In
+scenes did no chain work. A change to the noise amount in the
+`source` chain reruns the buffer chain on both buffers, 1.42 ms per change,
+against 0.29 ms in `transmit`, which only redraws the material. In
 software rendering (Tracy on Mesa llvmpipe, 2026-09-02) one wallpaper change
 caused one pyramid rebuild per source, then reuse: no further rebuild in the
 10 s before the trace ended.
@@ -119,11 +119,22 @@ Arithmetic, by trigger (*code*):
   `exp` and `pow`, an `atan`; it runs whenever a focus or accent response is
   set, at rest too, over the whole glass. Iridescence and saturation are a
   few operations.
-- Glass-site noise: `white` 1 hash, `fine` 9, `lightness` fine plus an Oklab
-  round trip. `site="backdrop"` moves grain out of the fragment shader into
+- Transmit and film noise: `white` 1 hash, `fine` 9, `lightness` fine plus an Oklab
+  round trip. Noise in `source` moves grain out of the fragment shader into
   the cached chain of section 2.
-- Neutral optics are not compiled out; each branches on a uniform. The
-  program is assembled with every optic (`shaders/mod.rs`).
+- Neutral fixed optics are not compiled out; each branches on a uniform. A
+  colour stage the material's chains leave out is not in its program at
+  all; one written at its neutral value is, and branches on its uniform
+  (`shaders/material_programs.rs`).
+- Programs are compiled per chain shape, a rest and a view variant, each
+  with a normal and a debug link, on the compositor's thread: when a
+  renderer is created and when a reload brings a shape its context does
+  not hold. A value-only reload compiles nothing. A cold compile of one
+  shape's four links took the driver 6.4–9.9 s, 1.0–1.9 s per rest link and
+  2.1–3.2 s per view link (in-process probe on the reference host with the
+  desktop up, driver disk cache off, RTX 3070, 2026-12-18); with the
+  driver's disk cache holding them, 42–54 ms for the four. The compositor
+  does not draw while a reload compiles.
 
 Measured:
 
@@ -236,7 +247,8 @@ render, `material_dynamics` and the deadline report are skipped together.
 | `anisotropic-blur` | Taps up to 8 | 0; frost through `backdrop-blur` and `roughness` instead |
 | `roughness` | Pyramid build per backdrop damage, memory, × 2 reads when fractional | 0, or `ior` 1 |
 | `backdrop-blur` | Blur chain per backdrop damage, 1.33 F per buffer | Same value across definitions, so one pyramid kind |
-| `noise site="backdrop"` | 1 F per buffer and a full-frame pass per damage; one setting every material must share | `glass` or `film`; backdrop grain is erased by 3 blur passes (none left in the 2026-10-05 nested smoke) |
+| `source { noise }` | 1 F per buffer and a full-frame pass per damage; one setting every material must share | `transmit` or `film`; source grain is erased by 3 blur passes (none left in the 2026-10-05 nested smoke) |
+| a new chain shape | A compile of its programs at the reload that brings it, seconds on a cold driver cache | Keep to shapes already used; change values, not order |
 | `noise type=` | white < fine < lightness | white |
 | `distortion` | 12 simplex per pixel per draw | 0 |
 | `jelly-ripple` | 4 simplex per pixel during motion | Cheap at rest |

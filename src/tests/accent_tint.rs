@@ -40,8 +40,7 @@ pub(super) const ACCEPTED_GLASS: &str = r##"
             color "#3dffb0"
             color "#7a5cff"
         }
-        noise 0.03 type="white"
-        saturation 0.95
+        transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0066
         jelly-ripple 0.23

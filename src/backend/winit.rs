@@ -24,6 +24,7 @@ use smithay::wayland::presentation::Refresh;
 use super::{IpcOutputMap, OutputId, RenderResult};
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
+use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, logical_output};
 
@@ -167,6 +168,11 @@ impl Winit {
         }
         if let Some(src) = config.animations.window_open.custom_shader.as_deref() {
             shaders::set_custom_open_program(renderer, Some(src));
+        }
+        // Nothing draws before its programs exist. A legal shape that fails to compile
+        // is a renderer defect: its tiles draw without the material.
+        if let Err(err) = material_programs::prepare(renderer, &config) {
+            error!("{err}");
         }
         drop(config);
 

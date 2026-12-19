@@ -34,8 +34,8 @@ topmost. Per output, per frame:
    workspace, and `backdrop`, the same layer drawn as the overview backdrop.
    Both receive the global `blur { passes; offset }` as their blur options.
 2. **Each `EffectBuffer` renders lazily** (`effect_buffer.rs`): its elements
-   into a full-output offscreen (the *sharp* texture); when materials place noise layers at `backdrop`, a cached grain pass
-   applying them in order over that texture (`grain.rs`,
+   into a full-output offscreen (the *sharp* texture); when the materials' `source` chain holds noise layers, a cached grain pass
+   applying them in order over that texture, each on its seed slot (`grain.rs`,
    `grain.frag`), shared by every consumer below; on request, a
    dual-Kawase blur of that texture (`blur_down.frag` / `blur_up.frag`,
    `blur.rs`), cached until the source or the blur options change; on
@@ -58,7 +58,7 @@ Three elements carry effects, each drawn by a different program:
 
 | Element | Program | What it draws |
 | --- | --- | --- |
-| Material element | The material shader (`material_source` in `shaders/mod.rs`) | The window body composed over the glass slab. Everything in section 2. |
+| Material element | The material program of the material's chain shape (`material_source` in `shaders/material_programs.rs`; [programs per chain shape](#programs-per-chain-shape)) | The window body composed over the glass slab. Everything in section 2. |
 | Background-effect element | `postprocess_and_clip` (`clipped_surface.frag` + `postprocess.frag`) | The sampled backdrop behind the window, with `blur { noise; saturation }` or the window rule's `background-effect` overrides, drawn *under* the window body. |
 | Surface remap element | `surface_remap.frag` (+ `common.frag`) | A layer surface's pixels with its surface family moved to the glass face and the held hue ([shell-remap.md](shell-remap.md#oklab-remap)). |
 
@@ -115,11 +115,17 @@ After the opaque-window early return, the geometry builds one `Frag` for
 the fragment. It carries the position, texture and seed coordinates, slab
 geometry and structural normal. The normal stages update its perturbed
 normal for the taps and lights. `setFragOptics` fills in its structural
-cosine, Fresnel and body transmittance after the `behind` hooks; they are
-zero until then, so `normal`, the taps and `behind` must not read them.
+cosine, Fresnel and body transmittance inside the transmit chain, just
+before `tint` or after the chain's last stage when it has no `tint`; they
+are zero until then, so `normal`, the taps and the transmit stages before
+`tint` must not read them.
 During a tilt it also carries the view direction, ray, seed glide and wall
-hit. The rest program omits the view fields. `main.frag` calls the stages
-below in order and applies coverage and compositing.
+hit. The rest program omits the view fields. `main.frag` calls the fixed
+stages below in order, calls the two generated chains (`chain_transmit`,
+`chain_film`) where the table places them, and applies coverage and
+compositing. Rows 3a, 3b and 4 are the transmit chain in its default order;
+a material's `transmit` block gives its own
+([colour chains](#colour-chains)).
 
 | # | Stage | Samples | Parameters |
 | --- | --- | --- | --- |
@@ -127,28 +133,73 @@ below in order and applies coverage and compositing.
 | 1 | **Slab geometry** (`slabSurface`). Signed distance to the slab silhouette gives anti-aliased coverage. The bevel is a height field between two boundaries, the fixed silhouette and the face that trails the jelly shear and resize: `u = innerDist / (innerDist - outerDist)` runs from 0 at the face edge to 1 at the silhouette on every side, the local height is `thickness - R * f(u)` with `R = min(bevel, thickness)` and `f(u) = 1 - (1 - u^k)^(1/k)`, and the structural normal comes from that height field, its slope capped at 20. `k = 1` is a planar chamfer. | — | `bevel`, `bevel-profile`, `offset-x`, `offset-y`, `thickness`, window corner radius, `jelly-flex` (through the move and resize residuals) |
 | 2 | **Normal perturbation.** Fractal simplex noise on element position bends the normal; then, while a spring runs, two-octave simplex ripple scaled by jelly activity. | — | `distortion`, `distortion scale=`, `jelly-ripple` |
 | 3 | **Refraction taps** (`tap`). Refract the orthographic ray at the perturbed normal, lifted to `n.z >= 0.05`, with `ior`, follow it to the backdrop plane under the local height (`L = h / max(-t.z, 0.25)`), and sample the composed background there, in linear light. Composition per tap: background buffer over the workspace color, over the backdrop buffer over the backdrop color; outside the workspace rect, the backdrop alone. One tap when both smear controls are zero; otherwise up to eight jittered taps, per channel under aberration. | `niri_tex_bg[_high]`, `niri_tex_backdrop[_high]` | `ior`, `thickness`, `bevel`, `bevel-profile`, `backdrop-blur`, `roughness`, `anisotropic-blur`, `chromatic-aberration` |
-| 3a | **Behind: saturation.** Encode the averaged linear sample, apply `mix(luma(encoded), encoded, saturation)`, then decode. Neutral returns before conversion. | — | `saturation`; neutral 1 |
-| 3b | **Behind: noise (glass site).** The layers placed at `glass` (up to four, in the order written; other sites' layers are inert here): encode the averaged backdrop once, add each white or fine layer's grain in encoding or move a lightness layer's Oklab lightness (re-encoding only when another glass layer follows), then return linear light. Grain stays screen-seeded per slot; above `scale=` 1 it is a normalised value-noise lattice of that cell size. Lightness keeps its gamut clamp. | — | `noise`, `noise type=`, `noise site=`, `noise scale=`; neutral 0 |
-| 4 | **Beer-Lambert attenuation.** `attenuation-color ^ (L / attenuation-distance)`, where `L` is the structural ray's path under the local height: the face's path is `thickness`; the bevel thins toward the silhouette. Transmitted light is then scaled by `1 - F` (Schlick, stage 6). | — | `attenuation-color`, `attenuation-distance`, `thickness`, `ior`, `bevel`, `bevel-profile`, response `accent-tint` (tints `attenuation-color` on the CPU before upload) |
+| 3a | **Transmit chain: saturation** (`saturation_colour`). Encode the linear carrier, apply `mix(luma(encoded), encoded, saturation)`, then decode. Neutral returns before conversion. | — | `saturation`; neutral 1 |
+| 3b | **Transmit chain: noise** (`noise_colour_layer`). Each run of adjacent noise stages encodes the carrier once, adds each white or fine layer's grain in encoding or moves a lightness layer's Oklab lightness (re-encoding only when another layer of the run follows), then returns linear light. Grain stays screen-seeded per seed slot; above `scale=` 1 it is a normalised value-noise lattice of that cell size. Lightness keeps its gamut clamp. | — | `noise`, `noise type=`, `noise scale=`, `noise slot=`; neutral 0 |
+| 4 | **Transmit chain: tint** (`tint_colour`), Beer-Lambert attenuation. `attenuation-color ^ (L / attenuation-distance)`, where `L` is the structural ray's path under the local height: the face's path is `thickness`; the bevel thins toward the silhouette. After the chain, transmitted light is scaled by `1 - F` (Schlick, stage 6). | — | `attenuation-color`, `attenuation-distance`, `thickness`, `ior`, `bevel`, `bevel-profile`, response `accent-tint` (tints `attenuation-color` on the CPU before upload) |
 | 5 | **Within: ring and aurora.** The ring beam lands through the light-path index at 20 % of thickness, measured from the face edge (`ring-gap` inward from where the flat face begins, from the face geometry in `Frag`); its brightness along the band is an arc-length comet — a Gaussian head at `arcPosition`, whose amplitude carries the `ring-beam-noise` wander, a tail behind it, both darkened together over `ring-beam-decay` px — over a resting glow scaled by `ring-rest`; edge spill on the bevel, fading from the face edge to the silhouette along `u`. Aurora lands the same way. Each contributes `att ^ 0.2`. The ring has no face mask; roughness scatters its Gaussian core and halo with integral conservation. | — | `light-ior`, `roughness`, `ring-gap`, `ring-width`, `ring-color`, `ring-beam-speed`, `ring-beam-noise`, `ring-beam-noise-hz`, `ring-beam-decay`, `ring-glow`, `ring-rest`, `ring-accent`, response `focus` / `accent` / `attention`, `aurora`, `aurora drift-hz`, `aurora color` (optic `aurora`; neutral 0) |
 | 6 | **Fresnel glint.** Schlick from `ior` on the structural normal, in the key light's colour at its intensity and weighted toward its direction; no signal moves it, and the response `key-light-accent` turns its colour toward the signal accent's hue for the glint and the highlight alike. Additive. Then the `reflection` optic adds the five-tap edge-averaged scene just beyond the silhouette on the bevel — untinted under `F` plus a `u^2` piped edge-light term tinted by `attenuation-color` over `(1 - u) * bevel / attenuation-distance` — then the `edge-highlight` optic adds a GGX key-light lobe on the bevel, in the same colour and direction; `iridescence` then hues all of it from the view angle. Specular hooks take the accumulated light and the fragment's `Frag`. | `niri_tex_bg[_high]`, `niri_tex_backdrop[_high]` (reflection) | `key-light-color`, `key-light-intensity`, `key-light-azimuth`, `ior`, `thickness`, `bevel`, `bevel-profile`, `attenuation-color`, `attenuation-distance`, `reflection` (optic `reflection`; neutral 0), `edge-highlight` (optic `edge-highlight`; neutral 0), `iridescence` (optic `iridescence`; neutral 0), response `accent-tint` (through `attenuation-color`, in the reflection's piped term), response `key-light-accent` (turns `key-light-color` toward the accent on the CPU before upload) |
 | 7 | **Emissive: sweeps, then the attention light.** A diagonal Gaussian sweep per impulse whose response is `sweep`, coloured by the impulse's own accent or, without one, the signal accent scaled by presence. The other impulse responses act earlier: `ripple` adds to the jelly activity of step 2, `flash` raises aberration and distortion for steps 2 and 3. Under `attention "rim-orbit"` a signal then adds the attention light: `mat_sig_attention_light * exp(-d² / (2 σ²))`, where `d` is the distance from the nearest point of the face to the light's centre and `σ` is `attention-softness`; under `attention-width` it is multiplied by a second Gaussian of the distance from the rim's middle line, `(innerDist + outerDist) / 2`, with radius `min(attention-width, rim width / 6)`. The centre is `arcPoint(rest + offset * P)` on the face edge: `rest` is the `arcPosition` of the key light's direction scaled by the face's half extents, `P` the face's perimeter, and `offset` the signal's sway times `attention-travel / 2`, eased over `animations { material-signal }` whenever the swing changes (`swing_offset`, `eased_swing_offset`). The colour is `key-light-color` without `key-light-intensity`, mixed to the accent by its presence, times `0.5 * attention-intensity * level` and the flash's blink, all on the CPU (`SignalUniforms::from_frame`). Both additive. | — | response `ping` / `done` / `error`, `attention`, `attention-rate`, `attention-travel`, `attention-intensity`, `attention-softness`, `attention-width`, signal accent, `key-light-color`, `key-light-azimuth` |
-| 8 | **Encode.** `glass = linearToSrgb((1 - F) * sampled * att + within + specular + emissive)`. | — | — |
-| 9 | **Post: film grain.** `noise_post` applies the `film` layers in the order written to the encoded glass, over transmitted light, ring, aurora, glint, reflection, edge highlight, sweeps and the attention light, before coverage. The formulas and seeds of 3b act in encoding. | — | `noise`, `noise type=`, `noise site=`, `noise scale=`; neutral 0 |
+| 8 | **Encode.** `glass = linearToSrgb((1 - F) * transmitted + within + specular + emissive)`, where `transmitted` is the transmit chain's result (`sampled * att` when it ends in `tint`). | — | — |
+| 9 | **Film chain** (`chain_film`, `noise_colour_film`). The `film` block's noise layers, in the order written, on the encoded glass: over transmitted light, ring, aurora, glint, reflection, edge highlight, sweeps and the attention light, before coverage. The formulas and seeds of 3b act in encoding. | — | `noise`, `noise type=`, `noise scale=`, `noise slot=`; neutral 0 |
 | 10 | **Coverage.** Multiply by the slab coverage from step 1; the result is premultiplied. | — | — |
 | 11 | **Composite.** `out = win + (1 - win.a) * glass`, then `* niri_alpha` (window-rule opacity, applied exactly once). | — | window-rule `opacity` |
 
 Stages 2 to 7 operate on the normal, sampled backdrop, or additive light;
-they never read window pixels. The six hook sites are `normal`, `behind`,
-`within`, `specular`, `emissive`, and `post`; see
+they never read window pixels. An optic enters through one of three hooks:
+`colour` (a chain stage), `light` (interior light) or `specular`; see
 [adding-an-optic.md](adding-an-optic.md).
+
+### Colour chains
+
+`saturation`, `noise` and `tint` are colour stages: a material's `source`,
+`transmit` and `film` blocks say which of them run and in which order
+([material-config.md](material-config.md)). `niri-config` resolves the
+blocks to `Chains` (`material/chains.rs`), the one statement of colour
+order: the shader text, the uniform values, the source grain pass, the
+shell remap's check and the schema's `chains` all read it.
+
+- `transmit` runs between the taps and the lights, on linear light. The
+  generated `chain_transmit` calls each stage's `<name>_colour` function in
+  order. Adjacent noise stages share one encode and decode; a stage between
+  them splits the run. The slot-0 layer at scale 1 or less, while the
+  material's other layers are at amount 0, takes the single-layer body
+  (`noise_colour_lone`): the driver compiles the layered arithmetic
+  differently by one code, and the one-layer picture is pinned.
+- `film` runs after the encode, on encoded sRGB (`chain_film`).
+- `source` does not run in the material program. Its noise layers are the
+  output's grain pass (step 2 of section 1), one setting every material
+  agrees on.
+
+Noise seeds have two namespaces of four slots: `source` alone, and
+`transmit` with `film`. A layer's slot, not its place in a chain, picks its
+pattern.
+
+### Programs per chain shape
+
+A material's *shape* is its `transmit` and `film` stage kinds in order,
+with each noise layer's slot; values, and the `source` chain, are not part
+of it. `material_programs.rs` generates one program text per shape and
+variant (rest, and view under `#define MATERIAL_VIEW`): the common code,
+the prelude, the optics the shape uses, the fixed stages, the two generated
+chain functions, then `main.frag`. A program declares only the uniforms its
+text reads, and the element uploads exactly those. Materials of equal shape
+share programs.
+
+Each GL context keeps a cache (`MaterialPrograms`): the programs its current
+configuration needs, and up to 32 others, least recently needed first out.
+Programs are prepared when a renderer is created and, on a reload, before
+the candidate configuration applies, so no draw compiles one. A reload that
+changes only values compiles nothing. A legal shape the driver fails to
+compile rejects the reload, as a parse error does, and the running
+configuration and its programs stay. An element holds its program for as
+long as it lives; a program leaves GL when the cache and every element have
+let it go, through the context's retire queue.
 
 ## Under a swing (the rigid tilt)
 
 While a swing runs (`view-tilt`),
-the element binds the material program's view variant, the same files
-compiled with `#define MATERIAL_VIEW` (`material_view_source`,
-`ProgramType::MaterialView`). Its `mat_view_on` is 1, and the shader takes
+the element binds its shape's view variant, the same text
+compiled with `#define MATERIAL_VIEW` (`MaterialVariant::View`). Its `mat_view_on` is 1, and the shader takes
 one branch before stage 0:
 
 1. The drawn quad is the swing's footprint; `mat_view_quad` maps it back to
@@ -196,13 +247,14 @@ branch behind one uniform test cost about 13 % per material draw at rest.
   glass refracts; `roughness` prefilters that image. Neither is a pass over
   the glass. A frosted look is a refraction of a blurred backdrop, not a
   blur of a refraction.
-- **Glass-site noise and saturation act on the transmitted backdrop.** They run
-  once after the averaged taps and before attenuation. The bevel can still
-  transmit grain; its path thins toward the silhouette (to zero where
+- **The transmit chain acts on the transmitted backdrop.** It runs
+  once after the averaged taps, in the order the material writes. Stages
+  before `tint` are attenuated with the backdrop; the bevel can still
+  transmit grain, since its path thins toward the silhouette (to zero where
   `bevel >= thickness`), so it is attenuated less than on the face. Glint,
   reflection, edge highlight, ring, aurora, sweeps and the attention light are added afterward, so
-  their light is not grained or desaturated. Grain remains screen-seeded; it does not refract with the image.
-  No bevel mask is applied to noise. Neutral hooks return before conversion;
+  the transmit chain does not grain or desaturate their light. Grain remains screen-seeded; it does not refract with the image.
+  No bevel mask is applied to noise. Neutral stages return before conversion;
   signed white/fine grain retains the transfer helpers' signed linear branch.
 - **Interior light is evaluated within the slab.** Ring and aurora use the
   perturbed normal at refracted landing points, a fixed remaining path of
@@ -215,16 +267,19 @@ branch behind one uniform test cost about 13 % per material draw at rest.
   through window transparency and in the band the slab extends past the
   window. A window with `opacity 1` and an opaque surface shows glass only
   on its bevel.
-- **Noise has three material placements.** `noise site=` places grain before
-  the blur (`backdrop`, one setting per output, grained into each backdrop
+- **Noise has three chains.** A noise layer grains before
+  the blur (`source`, one setting per output, grained into each backdrop
   buffer; every glass window and the
   blurred background-effect element see it), on the transmitted backdrop
-  (`glass`), or over the finished glass (`film`, including its additive light,
-  on glass coverage). Blur and roughness soften grain at the backdrop site.
+  (`transmit`), or over the finished glass (`film`, including its additive light,
+  on glass coverage). Blur and roughness soften source grain.
   `postprocess.frag`'s `blur { noise }` remains the window element's own grain.
-  A design that changes noise must name its site. A material writes up to four
-  `noise` nodes, each a layer with its own site and `scale=`; each site applies
-  its layers in the order written.
+  A design that changes noise must name its chain. A material writes up to four
+  noise layers across the three, each with its own `scale=` and seed slot.
+- **Colour order belongs to the material.** Nothing outside `Chains` may
+  assume saturation, noise and tint run in a fixed order, or that all three
+  run. A design that depends on an order must check the resolved chain, as
+  the shell remap does ([shell-remap.md](shell-remap.md#face-effects)).
 
 
 ## 5. Parameter to stage, with Prism names
@@ -255,15 +310,14 @@ branch behind one uniform test cost about 13 % per material draw at rest.
 | response `attention-rate`, `attention-travel`, `attention-intensity`, `attention-softness`, `attention-width` | `glass.attention.rate`, `glass.attention.travel`, `glass.attention.intensity`, `glass.attention.softness`, `glass.attention.width` | 7 |
 | `ring-gap`, `ring-width`, `ring-color`, `ring-beam-speed`, `ring-beam-noise`, `ring-beam-noise-hz`, `ring-beam-decay`, `ring-glow`, `ring-rest`, `ring-accent` | `glass.ring.gap`, `glass.ring.width`, `glass.ring.color`, `glass.ring.beamSpeed`, `glass.ring.beamNoise`, `glass.ring.beamNoiseHz`, `glass.ring.decay`, `glass.ring.glow`, `glass.ring.rest`, `glass.ring.accent` | 5 |
 | `saturation` | `glass.saturation` | 3a |
-| `noise`, `type=` | `glass.noise`, `glass.noiseType` | 3b |
-| `noise` `site=` | (none) | source grain pass / 3b / 9 |
-| `noise` `scale=` | (none) | source grain pass / 3b / 9 |
+| `noise`, `type=`, `scale=` | `glass.noise`, `glass.noiseType`, `glass.noiseScale` | source grain pass / 3b / 9, by the chain it is written in |
+| `noise` `slot=` | (none; Prism writes slot 0) | source grain pass / 3b / 9 |
+| `source`, `transmit`, `film` blocks | `glass.chain` | chain membership and order |
 | response `view-tilt`, `view-tilt-settle`, `view-distance` | (none) | View branch (*Under a swing*) |
 
-Prism does not yet expose `noise site=`, `noise scale=`, or the `view-tilt`,
-`view-tilt-settle` and `view-distance` responses: it writes none of them, so
-Prism-managed glass runs them at their defaults (one glass-site layer at
-scale 1, no swing).
+Prism does not yet expose the `view-tilt`, `view-tilt-settle` and
+`view-distance` responses: it writes none of them, so Prism-managed glass
+runs without a swing.
 
 Prism's `glass.inactive.*` keys write the same native parameters into the
 unfocused material definition; `glass.focusSplit` decides whether that
@@ -282,7 +336,7 @@ regeneration.
 
 - [glass-optics.md](glass-optics.md): what stages 1 to 9 compute, including
   the compositing contract, the bevel, the accent tint of step 4 and the
-  noise sites.
+  noise chains.
 - [pipeline-schema.md](pipeline-schema.md): the sites, stages and
   interactions as data.
 - [material-config.md](material-config.md): every parameter, its range,

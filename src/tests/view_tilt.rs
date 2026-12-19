@@ -32,7 +32,7 @@ use crate::render_helpers::material::view::{
 use crate::render_helpers::material::{
     drawn_area, material_frame, take_bound_programs, ElementView, MaterialFrame,
 };
-use crate::render_helpers::shaders::ProgramType;
+use crate::render_helpers::shaders::material_programs::MaterialVariant;
 use crate::render_helpers::RenderTarget;
 use crate::window::mapped::MappedId;
 use crate::window::Mapped;
@@ -56,8 +56,8 @@ pub(super) const STOCK: &str = r##"
                 chromatic-aberration 0.3
                 reflection 0.6
                 edge-highlight 0.5
-                noise 0.15 type="fine" site="film"
-                noise 0.1 type="white" site="glass""##;
+                transmit { saturation 1; noise 0.1 type="white" slot=1; tint; }
+                film { noise 0.15 type="fine" slot=0; }"##;
 /// The accepted dark look's values (ring_look.rs), with grain at scale 8 so value noise runs.
 pub(super) const LIVE: &str = r##"
                 ior 1.28
@@ -71,7 +71,7 @@ pub(super) const LIVE: &str = r##"
                 bevel-profile 2
                 offset-x -6
                 offset-y -5
-                noise 0.2 type="fine" site="film" scale=8"##;
+                film { noise 0.2 type="fine" scale=8; }"##;
 /// The beam mid-run 150 ms after the gain.
 pub(super) const BEAM: &str = r#"focus "ring-light"
                 ring-beam-speed 600"#;
@@ -120,7 +120,7 @@ impl Scene {
     }
 }
 
-fn config(scene: &Scene) -> Config {
+pub(super) fn config(scene: &Scene) -> Config {
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
@@ -348,7 +348,11 @@ pub(super) fn slab_frame(
 /// The resolved glass of `window`'s material.
 pub(super) fn pane_glass(f: &mut Fixture, window: MappedId) -> ResolvedGlass {
     let (tile, _) = pane_tile(f.niri(), window);
-    tile.material().expect("a glass pane").material().glass
+    tile.material()
+        .expect("a glass pane")
+        .material()
+        .glass
+        .clone()
 }
 
 pub(super) fn dump(name: &str, pixels: &[u8], (w, h): (u16, u16)) {
@@ -363,7 +367,7 @@ pub(super) fn dump(name: &str, pixels: &[u8], (w, h): (u16, u16)) {
 
 /// `glass` with each of `nodes` in place of the line naming the same node, or appended. KDL
 /// rejects a repeated single node, so a variant cannot simply append `bevel 0` to a look
-/// that already sets `bevel`. Only for single nodes: `noise` may repeat and is not replaced.
+/// that already sets `bevel`.
 pub(super) fn set_nodes(glass: &str, nodes: &[&str]) -> String {
     let key = |line: &str| line.split_whitespace().next().unwrap_or("").to_owned();
     let mut lines: Vec<String> = glass.lines().map(str::to_owned).collect();
@@ -386,11 +390,18 @@ pub(super) fn thickness0(glass: &str) -> String {
     set_nodes(glass, &["thickness 0"])
 }
 
-/// `glass` without its `noise` layers.
+/// `glass` without its chain blocks, so without its `noise` layers: the looks here write
+/// no other colour stage that differs from the default chain's (`saturation 1` under
+/// `backdrop-blur false`).
 pub(super) fn grain0(glass: &str) -> String {
     let lines: Vec<&str> = glass
         .lines()
-        .filter(|l| l.split_whitespace().next() != Some("noise"))
+        .filter(|l| {
+            !matches!(
+                l.split_whitespace().next(),
+                Some("source" | "transmit" | "film")
+            )
+        })
         .collect();
     lines.join("\n")
 }
@@ -514,12 +525,14 @@ fn the_view_branch_at_the_identity_is_byte_identical_to_rest() {
         let forced = renders(&scene, Some(identity), &frames);
         let forced_bound = take_bound_programs();
         assert!(
-            !rest_bound.is_empty() && rest_bound.iter().all(|p| *p == ProgramType::Material),
+            !rest_bound.is_empty() && rest_bound.iter().all(|(v, _)| *v == MaterialVariant::Rest),
             "{name}: the rest render bound {rest_bound:?}"
         );
         assert!(
             !forced_bound.is_empty()
-                && forced_bound.iter().all(|p| *p == ProgramType::MaterialView),
+                && forced_bound
+                    .iter()
+                    .all(|(v, _)| *v == MaterialVariant::View),
             "{name}: the forced render bound {forced_bound:?}"
         );
         for (i, (a, b)) in rest.iter().zip(&forced).enumerate() {

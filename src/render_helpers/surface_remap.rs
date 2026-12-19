@@ -518,10 +518,17 @@ mod tests {
         );
         for line in [
             "vec3 specular = glint_light(f);",
-            "vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);",
+            "vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);",
         ] {
             assert!(main.contains(line), "main.frag lacks `{line}`");
         }
+        // The face model takes the transmit chain to end in the slab's
+        // transmittance: tint is that product, and `face::check_chain` keeps
+        // every stage after it neutral on remapped glass.
+        assert!(
+            include_str!("shaders/material/tint.frag").contains("return sampled * f.att;"),
+            "tint.frag lacks the transmittance product"
+        );
         for line in [
             "float f0 = (mat_ior - 1.0) / (mat_ior + 1.0);",
             "f.fresnel = f0 + (1.0 - f0) * pow(1.0 - f.cosine, 5.0);",

@@ -1,4 +1,4 @@
-// Effect program: the backdrop grain pass (noise site=backdrop). grain_source()
+// Effect program: the source grain pass (the `source` chain). grain_source()
 // in shaders/mod.rs assembles the effect header, common.frag and the noise
 // optic's GLSL ahead of this main; blur.vert supplies v_coords.
 void main() {

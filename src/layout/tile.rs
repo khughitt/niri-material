@@ -42,6 +42,7 @@ use crate::render_helpers::material::{
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::resize::ResizeRenderElement;
+use crate::render_helpers::shaders::material_programs::ProgramPair;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::signal::{
     solve, EffectiveSignal, FrameInputs, SignalFingerprint, Swing, SwingEase,
@@ -936,6 +937,7 @@ impl<W: LayoutElement> Tile<W> {
         optics::values(
             &material.material().glass,
             &self.optic_frame(material, time.logical_now),
+            material.shape(),
         )
     }
 
@@ -2041,6 +2043,7 @@ impl<W: LayoutElement> Tile<W> {
         xray_pos: XrayPos,
         bg: Rc<RefCell<EffectBuffer>>,
         backdrop: Rc<RefCell<EffectBuffer>>,
+        programs: &ProgramPair,
         ctx: &RenderCtx<'_, GlesRenderer>,
     ) -> MaterialRenderElement {
         let win_geo = Rectangle::new(window_render_loc, animated_window_size);
@@ -2110,6 +2113,7 @@ impl<W: LayoutElement> Tile<W> {
             dynamics.glass_signal,
             dynamics.optics,
             view,
+            programs,
             self.scale,
             win_alpha,
             ctx.target,
@@ -2255,10 +2259,11 @@ impl<W: LayoutElement> Tile<W> {
                             let backdrop = xray.backdrop[ctx.target as usize].clone();
 
                             let backdrop_blur = material.material().glass.backdrop_blur;
-                            if MaterialState::has_program(ctx.renderer)
-                                && bg.borrow_mut().prepare(ctx.renderer, backdrop_blur)
-                                && backdrop.borrow_mut().prepare(ctx.renderer, backdrop_blur)
-                            {
+                            let programs = MaterialState::programs(ctx.renderer, material.shape());
+                            if let Some(programs) = programs.filter(|_| {
+                                bg.borrow_mut().prepare(ctx.renderer, backdrop_blur)
+                                    && backdrop.borrow_mut().prepare(ctx.renderer, backdrop_blur)
+                            }) {
                                 let material_elem = elem.clone().with_alpha(1.);
                                 match material.offscreen.render(
                                     ctx.renderer,
@@ -2289,6 +2294,7 @@ impl<W: LayoutElement> Tile<W> {
                                             xray_pos,
                                             bg,
                                             backdrop,
+                                            &programs,
                                             &ctx,
                                         );
 
@@ -2344,7 +2350,7 @@ impl<W: LayoutElement> Tile<W> {
                 let material = self.material.as_ref().unwrap();
                 let mut ctx = ctx.as_gles();
 
-                if MaterialState::has_program(ctx.renderer) {
+                if let Some(programs) = MaterialState::programs(ctx.renderer, material.shape()) {
                     let clip_shader = ClippedSurfaceRenderElement::shader(ctx.renderer).cloned();
                     let clip_geo = Rectangle::from_size(window_size);
                     let clip_radius = radius.fit_to(window_size.w as f32, window_size.h as f32);
@@ -2403,6 +2409,7 @@ impl<W: LayoutElement> Tile<W> {
                                     xray_pos,
                                     bg,
                                     backdrop,
+                                    &programs,
                                     &ctx,
                                 );
 

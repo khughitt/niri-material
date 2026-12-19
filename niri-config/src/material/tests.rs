@@ -1058,8 +1058,7 @@ fn material_parses_full_glass_block() {
             bevel_profile: 1.,
             offset_x: -8.,
             offset_y: 4.,
-            noise: ResolvedNoise::default(),
-            saturation: ResolvedSaturation::default(),
+            chains: Chains::default(),
             light_ior: 6.,
             key_light_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
             key_light_intensity: 1.,
@@ -1122,16 +1121,13 @@ fn backdrop_blur_parses_and_resolves() {
 
 #[test]
 fn saturation_resolves_through_its_optic() {
-    let written = do_parse(r##"material "frost" { glass { saturation 0.85; }; }"##);
+    let written = chains_of("transmit { saturation 0.85; tint; }");
     assert_eq!(
-        written.materials[0].resolve().glass.saturation,
-        ResolvedSaturation { amount: Some(0.85) }
+        written.saturation(),
+        Some(&ResolvedSaturation { amount: Some(0.85) })
     );
-    let omitted = do_parse(r##"material "frost" { glass {}; }"##);
-    assert_eq!(
-        omitted.materials[0].resolve().glass.saturation,
-        ResolvedSaturation::default()
-    );
+    let omitted = chains_of("");
+    assert_eq!(omitted.saturation(), Some(&ResolvedSaturation::default()));
     assert_eq!(ResolvedSaturation::default().amount, None);
 }
 
@@ -1305,12 +1301,396 @@ fn glass_aurora_rejects_amounts_outside_zero_and_one() {
     }
 }
 
+/// The resolved chains of a material whose `glass` block holds `body`.
+#[track_caller]
+fn chains_of(body: &str) -> Chains {
+    do_parse(&format!("material \"m\" {{ glass {{\n{body}\n}}; }}\n")).materials[0]
+        .resolve()
+        .glass
+        .chains
+}
+
+/// The error of a material whose `glass` block holds `body`, unwrapped.
+#[track_caller]
+fn chains_err(body: &str) -> String {
+    remap_err(&format!("material \"m\" {{ glass {{\n{body}\n}}; }}\n"))
+}
+
+fn noise_stage(amount: f64, kind: NoiseType, scale: f64, slot: u8) -> ColourStage {
+    ColourStage::Noise(ResolvedNoiseLayer {
+        amount: Some(amount),
+        kind,
+        scale,
+        slot,
+    })
+}
+
+fn saturation_stage(amount: f64) -> ColourStage {
+    ColourStage::Saturation(ResolvedSaturation {
+        amount: Some(amount),
+    })
+}
+
+/// What an absent `transmit` block resolves to when the glass writes no
+/// noise stage: both values inherit.
+fn inherited_transmit() -> Vec<ColourStage> {
+    vec![
+        ColourStage::Saturation(ResolvedSaturation { amount: None }),
+        ColourStage::Noise(ResolvedNoiseLayer {
+            amount: None,
+            kind: NoiseType::White,
+            scale: 1.,
+            slot: 0,
+        }),
+        ColourStage::Tint,
+    ]
+}
+
+/// The slots of a chain's noise layers, in order.
+fn slots(chain: &[ColourStage]) -> Vec<u8> {
+    chain
+        .iter()
+        .filter_map(|stage| match stage {
+            ColourStage::Noise(layer) => Some(layer.slot),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn colour_chains_parse_the_design_example() {
+    // The glass of the design's configuration section, as written there.
+    let chains = do_parse(
+        r##"
+        material "frost" {
+            glass {
+                ior 1.18
+                thickness 24
+                attenuation-color "#9d9d9d"
+                attenuation-distance 30
+                source   { noise 0.05 type="fine"; }
+                transmit { saturation 0.45; noise 0.03; tint; noise 0.02 type="white" scale=2; }
+                film     { noise 0.02; }
+            }
+        }
+        "##,
+    )
+    .materials[0]
+        .resolve()
+        .glass
+        .chains;
+    assert_eq!(
+        chains,
+        Chains {
+            source: vec![noise_stage(0.05, NoiseType::Fine, 1., 0)],
+            transmit: vec![
+                saturation_stage(0.45),
+                noise_stage(0.03, NoiseType::White, 1., 0),
+                ColourStage::Tint,
+                noise_stage(0.02, NoiseType::White, 2., 1),
+            ],
+            film: vec![noise_stage(0.02, NoiseType::White, 1., 2)],
+        }
+    );
+}
+
+#[test]
+fn colour_chains_default_when_no_block_is_written() {
+    let chains = chains_of("");
+    assert_eq!(chains.source, vec![]);
+    assert_eq!(chains.transmit, inherited_transmit());
+    assert_eq!(chains.film, vec![]);
+    assert_eq!(chains, Chains::default());
+    assert_eq!(chains, ResolvedGlass::default().chains);
+
+    // Whether an inherited value takes the global blur's or the neutral one
+    // is the frame's call: the chain is the same with backdrop blur off.
+    assert_eq!(chains_of("backdrop-blur false"), chains);
+    assert_eq!(chains_of("backdrop-blur true"), chains);
+}
+
+#[test]
+fn colour_chains_written_block_is_exactly_what_it_lists() {
+    // No tint and no noise: a written block inherits nothing.
+    let chains = chains_of("transmit { saturation 0.5; }");
+    assert_eq!(chains.transmit, vec![saturation_stage(0.5)]);
+
+    // An empty block is written, unlike an absent one.
+    assert_eq!(chains_of("transmit { }").transmit, vec![]);
+    assert_ne!(chains_of("transmit { }"), chains_of(""));
+
+    // An empty `source` or `film` writes no noise stage, so the absent
+    // `transmit` keeps its inherited layer.
+    for body in ["source { }", "film { }", "source { }\nfilm { }"] {
+        let chains = chains_of(body);
+        assert_eq!(chains.transmit, inherited_transmit(), "{body}");
+        assert_eq!((chains.source.len(), chains.film.len()), (0, 0), "{body}");
+    }
+}
+
+#[test]
+fn colour_chains_keep_the_written_order() {
+    assert_eq!(
+        chains_of("transmit { tint; noise 0.1 type=\"fine\"; saturation 2; }").transmit,
+        vec![
+            ColourStage::Tint,
+            noise_stage(0.1, NoiseType::Fine, 1., 0),
+            saturation_stage(2.),
+        ]
+    );
+    assert_eq!(
+        chains_of("transmit { noise 0.1; saturation 2; noise 0.2; tint; }").transmit,
+        vec![
+            noise_stage(0.1, NoiseType::White, 1., 0),
+            saturation_stage(2.),
+            noise_stage(0.2, NoiseType::White, 1., 1),
+            ColourStage::Tint,
+        ]
+    );
+}
+
+#[test]
+fn colour_chains_written_noise_anywhere_stops_the_inherited_layer() {
+    let without_noise = vec![
+        ColourStage::Saturation(ResolvedSaturation { amount: None }),
+        ColourStage::Tint,
+    ];
+    // A zero-amount layer is still a written one, and the rule does not
+    // depend on backdrop blur.
+    for body in [
+        "source { noise 0; }",
+        "film { noise 0.2; }",
+        "film { noise 0.2; }\nbackdrop-blur true",
+        "film { noise 0.2; }\nbackdrop-blur false",
+    ] {
+        assert_eq!(chains_of(body).transmit, without_noise, "{body}");
+    }
+    // Saturation still inherits beside a written `film`.
+    assert_eq!(
+        chains_of("film { noise 0.2; }").saturation(),
+        Some(&ResolvedSaturation { amount: None })
+    );
+}
+
+#[test]
+fn colour_chains_reject_duplicate_blocks() {
+    for block in ["source", "transmit", "film"] {
+        let err = chains_err(&format!("{block} {{ }}\n{block} {{ }}"));
+        assert!(
+            err.contains(&format!("duplicate node `{block}`")),
+            "{block}: {err}"
+        );
+    }
+}
+
+#[test]
+fn colour_chains_reject_an_unknown_stage() {
+    let err = chains_err("transmit { blur 3; tint; }");
+    assert!(
+        err.contains(
+            "unknown colour stage `blur` in `transmit`; the stages are `saturation`, `noise` and \
+             `tint`"
+        ),
+        "{err}"
+    );
+    let err = chains_err("film { grain 0.1; }");
+    assert!(
+        err.contains("unknown colour stage `grain` in `film`"),
+        "{err}"
+    );
+    // A block takes stages only.
+    let err = chains_err("transmit \"fast\" { tint; }");
+    assert!(
+        err.contains("`transmit` takes its stages as children, not arguments"),
+        "{err}"
+    );
+    let err = chains_err("transmit { tint 1; }");
+    assert!(err.contains("unexpected argument"), "{err}");
+}
+
+#[test]
+fn colour_chains_reject_illegal_placements() {
+    for (body, message) in [
+        (
+            "source { tint; }",
+            "material m: source: tint cannot be placed here; it may sit in `transmit`",
+        ),
+        (
+            "source { saturation 1; }",
+            "material m: source: saturation cannot be placed here; it may sit in `transmit`",
+        ),
+        (
+            "film { saturation 0.5; }",
+            "material m: film: saturation cannot be placed here; it may sit in `transmit`",
+        ),
+        (
+            "film { tint; }",
+            "material m: film: tint cannot be placed here; it may sit in `transmit`",
+        ),
+    ] {
+        let err = chains_err(body);
+        assert!(err.contains(message), "{body}: {err}");
+    }
+}
+
+#[test]
+fn colour_chains_reject_a_single_instance_stage_written_twice() {
+    for (body, message) in [
+        (
+            "transmit { tint; saturation 1; tint; }",
+            "material m: transmit: at most 1 tint stage across `source`, `transmit` and `film`, \
+             found 2",
+        ),
+        (
+            "transmit { saturation 1; saturation 0.5; tint; }",
+            "material m: transmit: at most 1 saturation stage across `source`, `transmit` and \
+             `film`, found 2",
+        ),
+    ] {
+        let err = chains_err(body);
+        assert!(err.contains(message), "{body}: {err}");
+    }
+}
+
+#[test]
+fn colour_chains_allow_four_noise_layers_and_reject_five() {
+    let four = chains_of(
+        "source { noise 0.1; }\ntransmit { noise 0.1; tint; noise 0.1; }\nfilm { noise 0.1; }",
+    );
+    assert_eq!(
+        (four.source.len(), four.transmit.len(), four.film.len()),
+        (1, 3, 1)
+    );
+    assert_eq!(
+        chains_of("transmit { noise 0.1; noise 0.1; noise 0.1; noise 0.1; tint; }")
+            .noise(Site::Transmit)
+            .count(),
+        4
+    );
+
+    // The limit counts every chain; the message names the last chain that
+    // holds one.
+    let err = chains_err(
+        "source { noise 0.1; }\n\
+         transmit { noise 0.1; noise 0.1; tint; noise 0.1; }\n\
+         film { noise 0.1; }",
+    );
+    assert!(
+        err.contains(
+            "material m: film: at most 4 noise stages across `source`, `transmit` and `film`, \
+             found 5"
+        ),
+        "{err}"
+    );
+    let err = chains_err("transmit { noise 0; noise 0; noise 0; noise 0; noise 0; tint; }");
+    assert!(
+        err.contains("material m: transmit: at most 4 noise stages") && err.contains("found 5"),
+        "{err}"
+    );
+}
+
+#[test]
+fn colour_chains_reject_a_slot_outside_zero_to_three() {
+    for value in ["-1", "4", "1.5", "\"a\"", "true"] {
+        let err = chains_err(&format!("transmit {{ noise 0.1 slot={value}; tint; }}"));
+        assert!(
+            err.contains("slot must be a whole number from 0 to 3"),
+            "{value}: {err}"
+        );
+    }
+    for slot in 0..=3 {
+        assert_eq!(
+            slots(&chains_of(&format!("transmit {{ noise 0.1 slot={slot}; tint; }}")).transmit),
+            vec![slot]
+        );
+    }
+}
+
+#[test]
+fn colour_chains_reject_a_slot_claimed_twice_in_one_namespace() {
+    for (body, message) in [
+        (
+            "transmit { noise 0.1 slot=2; tint; }\nfilm { noise 0.1 slot=2; }",
+            "material m: film: noise slot 2 is already used in `transmit`",
+        ),
+        (
+            "transmit { noise 0.1 slot=1; tint; noise 0.2 slot=1; }",
+            "material m: transmit: noise slot 1 is written twice",
+        ),
+        (
+            "source { noise 0.1 slot=3; noise 0.2 slot=3; }",
+            "material m: source: noise slot 3 is written twice",
+        ),
+    ] {
+        let err = chains_err(body);
+        assert!(err.contains(message), "{body}: {err}");
+    }
+}
+
+#[test]
+fn colour_chains_accept_one_slot_in_both_namespaces() {
+    let chains = chains_of(
+        "source { noise 0.1 slot=0; }\ntransmit { noise 0.1 slot=0; tint; }\nfilm { noise 0.1; }",
+    );
+    assert_eq!(slots(&chains.source), vec![0]);
+    assert_eq!(slots(&chains.transmit), vec![0]);
+    assert_eq!(slots(&chains.film), vec![1]);
+}
+
+#[test]
+fn colour_chains_give_implicit_layers_the_lowest_free_slots_in_reading_order() {
+    // An implicit layer written before explicit slot 0 takes slot 1.
+    let chains = chains_of("transmit { noise 0.1; noise 0.2 slot=0; tint; }");
+    assert_eq!(slots(&chains.transmit), vec![1, 0]);
+
+    // `transmit` reads before `film`, and an explicit `film` slot is
+    // reserved before any implicit `transmit` layer takes one.
+    let chains = chains_of(
+        "transmit { noise 0.1; tint; noise 0.1; }\nfilm { noise 0.1 slot=0; noise 0.1; }",
+    );
+    assert_eq!(slots(&chains.transmit), vec![1, 2]);
+    assert_eq!(slots(&chains.film), vec![0, 3]);
+
+    // `source` allocates apart from the material's own layers.
+    let chains = chains_of(
+        "source { noise 0.1; noise 0.1 slot=0; noise 0.1; }\ntransmit { noise 0.1; tint; }",
+    );
+    assert_eq!(slots(&chains.source), vec![1, 0, 2]);
+    assert_eq!(slots(&chains.transmit), vec![0]);
+}
+
+#[test]
+fn colour_chains_reject_the_flat_nodes_and_site_with_where_to_write_them() {
+    let err = chains_err("noise 0.1");
+    assert!(
+        err.contains(
+            "`noise` is a colour stage: write it inside a `source { }`, `transmit { }` or \
+             `film { }` block"
+        ),
+        "{err}"
+    );
+    let err = chains_err("saturation 0.8");
+    assert!(
+        err.contains("`saturation` is a colour stage: write it inside a `transmit { }` block"),
+        "{err}"
+    );
+    let err = chains_err("transmit { noise 0.1 site=\"film\"; tint; }");
+    assert!(
+        err.contains(
+            "`site=` was replaced by the block a noise layer is written in (`source`, \
+             `transmit` or `film`)"
+        ),
+        "{err}"
+    );
+    // The diagnostic points at the node, not at the whole material.
+    let report = do_parse_err("material \"m\" { glass {\n    saturation 0.8\n}; }\n");
+    assert!(report.contains("2 │     saturation 0.8"), "{report}");
+}
+
 #[test]
 fn glass_noise_rejects_values_outside_zero_and_one() {
     for value in ["-0.01", "1.01"] {
-        let err = do_parse_err(&format!(
-            "material \"frost\" {{ glass {{ noise {value}; }}; }}\n"
-        ));
+        let err = chains_err(&format!("transmit {{ noise {value}; tint; }}"));
         assert!(err.contains("value must be between 0 and 1"), "{err}");
     }
 }
@@ -1318,75 +1698,34 @@ fn glass_noise_rejects_values_outside_zero_and_one() {
 #[test]
 fn glass_saturation_rejects_values_outside_zero_and_three() {
     for value in ["-0.01", "3.01"] {
-        let err = do_parse_err(&format!(
-            "material \"frost\" {{ glass {{ saturation {value}; }}; }}\n"
-        ));
+        let err = chains_err(&format!("transmit {{ saturation {value}; tint; }}"));
         assert!(err.contains("value must be between 0 and 3"), "{err}");
     }
 }
 
 #[test]
 fn glass_noise_type_rejects_an_unknown_value() {
-    let err = do_parse_err("material \"frost\" { glass { noise 0.02 type=\"blue\"; }; }\n");
+    let err = chains_err("transmit { noise 0.02 type=\"blue\"; tint; }");
     assert!(err.contains("unknown NoiseType value: blue"), "{err}");
 }
 
 #[test]
 fn glass_noise_type_cannot_be_written_without_an_amount() {
-    let err = do_parse_err("material \"frost\" { glass { noise type=\"fine\"; }; }\n");
+    let err = chains_err("transmit { noise type=\"fine\"; tint; }");
     assert!(!err.is_empty());
 }
 
 #[test]
 fn glass_noise_and_saturation_parse_as_written() {
-    let parsed = do_parse(
-        r##"
-            material "frost" {
-                glass {
-                    noise 0.02
-                    saturation 0.85
-                }
-            }
-            "##,
-    );
-    let glass = parsed.materials[0].resolve().glass;
-    assert_eq!(glass.noise.layers[0].map(|l| l.amount), Some(0.02));
-    assert_eq!(glass.saturation.amount, Some(0.85));
-}
-
-#[test]
-fn glass_noise_and_saturation_resolve_independently() {
-    let noise_only = do_parse(r##"material "frost" { glass { noise 0.5; }; }"##);
-    let glass = noise_only.materials[0].resolve().glass;
-    assert_eq!(glass.noise.layers[0].map(|l| l.amount), Some(0.5));
-    assert_eq!(glass.saturation.amount, None);
-
-    let saturation_only = do_parse(r##"material "frost" { glass { saturation 0; }; }"##);
-    let glass = saturation_only.materials[0].resolve().glass;
-    assert!(glass.noise.is_omitted());
-    assert_eq!(glass.saturation.amount, Some(0.));
-}
-
-#[test]
-fn noise_resolves_through_its_optic() {
-    let written = do_parse(r##"material "frost" { glass { noise 0.5 type="fine"; }; }"##);
+    let chains = chains_of("transmit { saturation 0.85; noise 0.02; tint; }");
     assert_eq!(
-        written.materials[0].resolve().glass.noise,
-        ResolvedNoise::single(0.5, NoiseType::Fine, NoiseSite::Glass)
+        chains.transmit,
+        vec![
+            saturation_stage(0.85),
+            noise_stage(0.02, NoiseType::White, 1., 0),
+            ColourStage::Tint,
+        ]
     );
-    let omitted = do_parse(r##"material "frost" { glass {}; }"##);
-    assert_eq!(
-        omitted.materials[0].resolve().glass.noise,
-        ResolvedNoise::default()
-    );
-    assert!(ResolvedNoise::default().is_omitted());
-}
-
-#[test]
-fn glass_noise_and_saturation_default_to_inherit() {
-    let d = ResolvedGlass::default();
-    assert!(d.noise.is_omitted());
-    assert_eq!(d.saturation.amount, None);
 }
 
 #[test]
@@ -1396,61 +1735,31 @@ fn glass_noise_type_parses_each_value() {
         ("fine", NoiseType::Fine),
         ("lightness", NoiseType::Lightness),
     ] {
-        let parsed = do_parse(&format!(
-            "material \"frost\" {{ glass {{ noise 0.02 type=\"{written}\"; }}; }}\n"
+        let chains = chains_of(&format!(
+            "transmit {{ noise 0.02 type=\"{written}\"; tint; }}"
         ));
-        let layer = parsed.materials[0].resolve().glass.noise.layers[0].unwrap();
-        assert_eq!(layer.amount, 0.02, "{written}");
-        assert_eq!(layer.kind, expected, "{written}");
+        assert_eq!(
+            chains.transmit[0],
+            noise_stage(0.02, expected, 1., 0),
+            "{written}"
+        );
     }
 }
 
 #[test]
-fn glass_noise_site_parses_each_value_and_defaults_to_glass() {
-    for (written, expected) in [
-        ("glass", NoiseSite::Glass),
-        ("backdrop", NoiseSite::Backdrop),
-        ("film", NoiseSite::Film),
-    ] {
-        let parsed = do_parse(&format!(
-            "material \"frost\" {{ glass {{ noise 0.3 type=\"fine\" site=\"{written}\"; }}; }}\n"
-        ));
-        let layer = parsed.materials[0].resolve().glass.noise.layers[0].unwrap();
-        assert_eq!(layer.site, expected, "{written}");
-        assert_eq!(layer.amount, 0.3, "{written}");
-        assert_eq!(layer.kind, NoiseType::Fine, "{written}");
-    }
-    let parsed = do_parse("material \"frost\" { glass { noise 0.3; }; }\n");
+fn an_omitted_noise_type_resolves_to_white() {
     assert_eq!(
-        parsed.materials[0].resolve().glass.noise.layers[0]
-            .unwrap()
-            .site,
-        NoiseSite::Glass
-    );
-    let parsed = do_parse("material \"frost\" { glass { }; }\n");
-    assert_eq!(
-        parsed.materials[0].resolve().glass.noise,
-        ResolvedNoise::default()
+        chains_of("film { noise 0.5; }").film,
+        vec![noise_stage(0.5, NoiseType::White, 1., 0)]
     );
 }
 
-#[test]
-fn an_omitted_noise_type_resolves_to_white_and_keeps_the_amount_rule() {
-    let written = do_parse(r##"material "frost" { glass { noise 0.5; }; }"##);
-    let layer = written.materials[0].resolve().glass.noise.layers[0].unwrap();
-    assert_eq!(layer.amount, 0.5);
-    assert_eq!(layer.kind, NoiseType::White);
-
-    let omitted = do_parse(r##"material "frost" { glass {}; }"##);
-    assert!(omitted.materials[0].resolve().glass.noise.is_omitted());
-    assert!(ResolvedGlass::default().noise.is_omitted());
-}
-
-fn backdrop(amount: f64, kind: NoiseType, scale: f64) -> Option<BackdropLayer> {
+fn backdrop(amount: f64, kind: NoiseType, scale: f64, slot: u8) -> Option<BackdropLayer> {
     Some(BackdropLayer {
         amount,
         kind,
         scale,
+        slot,
     })
 }
 
@@ -1460,34 +1769,39 @@ fn material(text: &str) -> Material {
     do_parse(text).materials.remove(0)
 }
 
+/// A material named `name` whose `source` block holds `layers`.
+fn source_material(name: &str, layers: &str) -> String {
+    format!("material \"{name}\" {{ glass {{ source {{ {layers}; }}; }}; }}\n")
+}
+
 #[test]
 fn backdrop_grain_disagreement_names_both_materials() {
-    let a = material("material \"a\" { glass { noise 0.3 type=\"fine\" site=\"backdrop\"; }; }\n");
-    let b = material("material \"b\" { glass { noise 0.1 type=\"fine\" site=\"backdrop\"; }; }\n");
+    let a = material(&source_material("a", "noise 0.3 type=\"fine\""));
+    let b = material(&source_material("b", "noise 0.1 type=\"fine\""));
     assert_eq!(
         crate::material::optics::noise::backdrop_grain(&[a.clone(), b]),
         Err(String::from(
-            "materials \"a\" and \"b\" place different noise at the backdrop \
-                 ([0.3 fine], [0.1 fine]); backdrop grain is one setting per output"
+            "materials \"a\" and \"b\" write different `source` noise \
+             ([0.3 fine slot 0], [0.1 fine slot 0]); source grain is one setting per output"
         ))
     );
-    let c = material("material \"c\" { glass { noise 0.3 type=\"white\" site=\"backdrop\"; }; }\n");
+    let c = material(&source_material("c", "noise 0.3 type=\"white\""));
     assert_eq!(
         crate::material::optics::noise::backdrop_grain(&[a, c]),
         Err(String::from(
-            "materials \"a\" and \"c\" place different noise at the backdrop \
-                 ([0.3 fine], [0.3 white]); backdrop grain is one setting per output"
+            "materials \"a\" and \"c\" write different `source` noise \
+             ([0.3 fine slot 0], [0.3 white slot 0]); source grain is one setting per output"
         ))
     );
-    // The decoded config refuses the pair; miette wraps long messages,
-    // so only a short fragment is asserted here.
-    let err = do_parse_err(
-        "material \"a\" { glass { noise 0.3 type=\"fine\" site=\"backdrop\"; }; }\n\
-             material \"b\" { glass { noise 0.1 type=\"fine\" site=\"backdrop\"; }; }\n",
-    );
+    // The decoded config refuses the pair.
+    let err = remap_err(&format!(
+        "{}{}",
+        source_material("a", "noise 0.3 type=\"fine\""),
+        source_material("b", "noise 0.1 type=\"fine\""),
+    ));
     assert!(
-        err.contains("place different noise")
-            && err.contains("backdrop grain is one setting per output"),
+        err.contains("write different `source` noise")
+            && err.contains("source grain is one setting per output"),
         "{err}"
     );
 }
@@ -1496,137 +1810,106 @@ fn backdrop_grain_disagreement_names_both_materials() {
 fn backdrop_grain_agreement_is_order_independent() {
     for order in [["a", "b"], ["b", "a"]] {
         let parsed = do_parse(&format!(
-            "material \"{}\" {{ glass {{ noise 0.3 type=\"fine\" site=\"backdrop\"; }}; }}\n\
-                 material \"{}\" {{ glass {{ noise 0.3 type=\"fine\" site=\"backdrop\"; }}; }}\n\
-                 material \"c\" {{ glass {{ noise 0.9 type=\"white\" site=\"glass\"; }}; }}\n\
-                 material \"d\" {{ glass {{ noise 0.5 site=\"film\"; }}; }}\n",
-            order[0], order[1]
+            "{}{}\
+             material \"c\" {{ glass {{ transmit {{ noise 0.9 type=\"white\"; tint; }}; }}; }}\n\
+             material \"d\" {{ glass {{ film {{ noise 0.5; }}; }}; }}\n",
+            source_material(order[0], "noise 0.3 type=\"fine\""),
+            source_material(order[1], "noise 0.3 type=\"fine\""),
         ));
         assert_eq!(
             parsed.backdrop_grain(),
             Some(BackdropGrain {
-                layers: [backdrop(0.3, NoiseType::Fine, 1.), None, None, None],
+                layers: [backdrop(0.3, NoiseType::Fine, 1., 0), None, None, None],
             }),
             "{order:?}"
         );
     }
-    let parsed = do_parse("material \"c\" { glass { noise 0.9; }; }\n");
+    // A material with no source grain takes no part.
+    let parsed = do_parse("material \"c\" { glass { transmit { noise 0.9; tint; }; }; }\n");
+    assert_eq!(parsed.backdrop_grain(), None);
+    let parsed = do_parse("material \"c\" { glass { source { }; }; }\n");
     assert_eq!(parsed.backdrop_grain(), None);
 }
 
 #[test]
 fn glass_noise_layers_parse_in_order_with_their_scale() {
-    let parsed = do_parse(
-        "material \"film-stock\" { glass {\n\
-                 noise 0.04 type=\"lightness\"\n\
-                 noise 0.03 type=\"white\" scale=4\n\
-                 noise 0.02 type=\"fine\" site=\"film\" scale=2.5\n\
-             }; }\n",
+    let chains = chains_of(
+        "transmit {\n\
+             noise 0.04 type=\"lightness\"\n\
+             noise 0.03 type=\"white\" scale=4\n\
+             tint\n\
+         }\n\
+         film { noise 0.02 type=\"fine\" scale=2.5; }",
     );
-    let noise = parsed.materials[0].resolve().glass.noise;
-    let layer = |amount, kind, site, scale| {
-        Some(ResolvedNoiseLayer {
-            amount,
-            kind,
-            site,
-            scale,
-        })
-    };
     assert_eq!(
-        noise.layers,
-        [
-            layer(0.04, NoiseType::Lightness, NoiseSite::Glass, 1.),
-            layer(0.03, NoiseType::White, NoiseSite::Glass, 4.),
-            layer(0.02, NoiseType::Fine, NoiseSite::Film, 2.5),
-            None,
+        chains.transmit,
+        vec![
+            noise_stage(0.04, NoiseType::Lightness, 1., 0),
+            noise_stage(0.03, NoiseType::White, 4., 1),
+            ColourStage::Tint,
         ]
     );
-    assert!(!noise.is_omitted());
-}
-
-#[test]
-fn four_noise_layers_parse() {
-    let parsed =
-        do_parse("material \"m\" { glass { noise 0.1; noise 0.1; noise 0.1; noise 0.1; }; }\n");
-    assert!(parsed.materials[0].resolve().glass.noise.layers[3].is_some());
-}
-
-#[test]
-fn five_noise_layers_refuse_the_config_without_a_panic() {
-    // The invalid material is still pushed into the table and reaches
-    // the post-include backdrop check, which resolves it.
-    let err = do_parse_err(
-        "material \"film-stock\" { glass {\n\
-                 noise 0.1 site=\"backdrop\"\nnoise 0.1\nnoise 0.1\nnoise 0.1\nnoise 0.1\n\
-             }; }\n",
-    );
-    assert!(err.contains("at most 4 noise layers, found 5"), "{err}");
     assert_eq!(
-            Material {
-                name: String::from("film-stock"),
-                glass: material(
-                    "material \"film-stock\" { glass { noise 0.1; noise 0.1; noise 0.1; noise 0.1; }; }\n"
-                )
-                .glass,
-                responses: Vec::new(),
-            }
-            .validate(),
-            Ok(())
-        );
+        chains.film,
+        vec![noise_stage(0.02, NoiseType::Fine, 2.5, 2)]
+    );
 }
 
 #[test]
 fn glass_noise_scale_is_bounded_and_defaults_to_one() {
     for value in ["0.5", "16.01", "17"] {
-        let err = do_parse_err(&format!(
-            "material \"frost\" {{ glass {{ noise 0.3 scale={value}; }}; }}\n"
-        ));
+        let err = chains_err(&format!("transmit {{ noise 0.3 scale={value}; tint; }}"));
         assert!(
             err.contains("value must be between 1 and 16"),
             "{value}: {err}"
         );
     }
     for (written, expected) in [("1", 1.), ("16", 16.), ("2.5", 2.5)] {
-        let parsed = do_parse(&format!(
-            "material \"frost\" {{ glass {{ noise 0.3 scale={written}; }}; }}\n"
-        ));
-        let layer = parsed.materials[0].resolve().glass.noise.layers[0].unwrap();
-        assert_eq!(layer.scale, expected, "{written}");
+        let chains = chains_of(&format!("transmit {{ noise 0.3 scale={written}; tint; }}"));
+        assert_eq!(
+            chains.transmit[0],
+            noise_stage(0.3, NoiseType::White, expected, 0),
+            "{written}"
+        );
     }
-    let parsed = do_parse("material \"frost\" { glass { noise 0.3; }; }\n");
     assert_eq!(
-        parsed.materials[0].resolve().glass.noise.layers[0]
-            .unwrap()
-            .scale,
-        1.
+        chains_of("transmit { noise 0.3; tint; }").transmit[0],
+        noise_stage(0.3, NoiseType::White, 1., 0)
     );
 }
 
 #[test]
 fn amount_zero_layers_keep_their_slots() {
-    let parsed = do_parse("material \"m\" { glass { noise 0; noise 0.3 type=\"fine\"; }; }\n");
-    let noise = parsed.materials[0].resolve().glass.noise;
-    assert_eq!(noise.layers[0].unwrap().amount, 0.);
-    assert_eq!(noise.layers[1].unwrap().amount, 0.3);
-    assert!(!noise.is_omitted());
+    let chains = chains_of("transmit { noise 0; noise 0.3 type=\"fine\"; tint; }");
+    assert_eq!(
+        chains.transmit[..2],
+        [
+            noise_stage(0., NoiseType::White, 1., 0),
+            noise_stage(0.3, NoiseType::Fine, 1., 1),
+        ]
+    );
 }
 
 #[test]
 fn backdrop_agreement_compares_ordered_backdrop_lists() {
-    let a = "material \"a\" { glass { noise 0.3 type=\"fine\" site=\"backdrop\"; \
-                 noise 0.1 type=\"white\" site=\"backdrop\" scale=4; }; }\n";
-    // The same backdrop list between other sites' layers agrees.
+    let a = source_material(
+        "a",
+        "noise 0.3 type=\"fine\"; noise 0.1 type=\"white\" scale=4",
+    );
+    // The same source list beside other chains' layers agrees.
     let parsed = do_parse(&format!(
-        "{a}material \"b\" {{ glass {{ noise 0.5 site=\"film\"; \
-             noise 0.3 type=\"fine\" site=\"backdrop\"; noise 0.2; \
-             noise 0.1 type=\"white\" site=\"backdrop\" scale=4; }}; }}\n"
+        "{a}material \"b\" {{ glass {{\n\
+             film {{ noise 0.5; }}\n\
+             source {{ noise 0.3 type=\"fine\"; noise 0.1 type=\"white\" scale=4; }}\n\
+             transmit {{ noise 0.2; tint; }}\n\
+         }}; }}\n"
     ));
     assert_eq!(
         parsed.backdrop_grain(),
         Some(BackdropGrain {
             layers: [
-                backdrop(0.3, NoiseType::Fine, 1.),
-                backdrop(0.1, NoiseType::White, 4.),
+                backdrop(0.3, NoiseType::Fine, 1., 0),
+                backdrop(0.1, NoiseType::White, 4., 1),
                 None,
                 None,
             ],
@@ -1634,25 +1917,23 @@ fn backdrop_agreement_compares_ordered_backdrop_lists() {
     );
     // Length, order and scale each disagree.
     for (b, listed) in [
-        ("noise 0.3 type=\"fine\" site=\"backdrop\"", "[0.3 fine]"),
+        ("noise 0.3 type=\"fine\"", "[0.3 fine slot 0]"),
         (
-            "noise 0.1 type=\"white\" site=\"backdrop\" scale=4; \
-                 noise 0.3 type=\"fine\" site=\"backdrop\"",
-            "[0.1 white scale 4, 0.3 fine]",
+            "noise 0.1 type=\"white\" scale=4; noise 0.3 type=\"fine\"",
+            "[0.1 white scale 4 slot 0, 0.3 fine slot 1]",
         ),
         (
-            "noise 0.3 type=\"fine\" site=\"backdrop\"; \
-                 noise 0.1 type=\"white\" site=\"backdrop\" scale=8",
-            "[0.3 fine, 0.1 white scale 8]",
+            "noise 0.3 type=\"fine\"; noise 0.1 type=\"white\" scale=8",
+            "[0.3 fine slot 0, 0.1 white scale 8 slot 1]",
         ),
     ] {
-        let b = material(&format!("material \"b\" {{ glass {{ {b}; }}; }}\n"));
+        let b = material(&source_material("b", b));
         assert_eq!(
-            crate::material::optics::noise::backdrop_grain(&[material(a), b]),
+            crate::material::optics::noise::backdrop_grain(&[material(&a), b]),
             Err(format!(
-                "materials \"a\" and \"b\" place different noise at the backdrop \
-                     ([0.3 fine, 0.1 white scale 4], {listed}); backdrop grain is \
-                     one setting per output"
+                "materials \"a\" and \"b\" write different `source` noise \
+                 ([0.3 fine slot 0, 0.1 white scale 4 slot 1], {listed}); source grain is \
+                 one setting per output"
             )),
             "{listed}"
         );
@@ -1660,9 +1941,209 @@ fn backdrop_agreement_compares_ordered_backdrop_lists() {
 }
 
 #[test]
-fn glass_noise_site_rejects_an_unknown_value() {
-    let err = do_parse_err("material \"frost\" { glass { noise 0.3 site=\"roof\"; }; }\n");
-    assert!(err.contains("unknown NoiseSite value: roof"), "{err}");
+fn colour_chain_source_slots_are_part_of_the_agreement() {
+    let pair = |a: &str, b: &str| {
+        crate::material::optics::noise::backdrop_grain(&[
+            material(&source_material("a", a)),
+            material(&source_material("b", b)),
+        ])
+    };
+    let layers = "noise 0.3 type=\"fine\" slot=3; noise 0.1 slot=1";
+    assert_eq!(
+        pair(layers, layers),
+        Ok(Some(BackdropGrain {
+            layers: [
+                backdrop(0.3, NoiseType::Fine, 1., 3),
+                backdrop(0.1, NoiseType::White, 1., 1),
+                None,
+                None,
+            ],
+        }))
+    );
+    // The same ordered grain on different explicit slots disagrees.
+    assert_eq!(
+        pair(layers, "noise 0.3 type=\"fine\" slot=2; noise 0.1 slot=1"),
+        Err(String::from(
+            "materials \"a\" and \"b\" write different `source` noise \
+             ([0.3 fine slot 3, 0.1 white slot 1], [0.3 fine slot 2, 0.1 white slot 1]); \
+             source grain is one setting per output"
+        ))
+    );
+    // So do the same layers on the same slots in reverse order: the order
+    // is the order they are applied in.
+    assert_eq!(
+        pair(layers, "noise 0.1 slot=1; noise 0.3 type=\"fine\" slot=3"),
+        Err(String::from(
+            "materials \"a\" and \"b\" write different `source` noise \
+             ([0.3 fine slot 3, 0.1 white slot 1], [0.1 white slot 1, 0.3 fine slot 3]); \
+             source grain is one setting per output"
+        ))
+    );
+    // An implicit slot and the explicit slot it resolves to agree.
+    assert!(matches!(pair("noise 0.3", "noise 0.3 slot=0"), Ok(Some(_))));
+}
+
+/// A valid material that contributes source grain.
+const GRAINED: &str = "material \"good\" { glass { source { noise 0.3 type=\"fine\"; }; }; }\n";
+
+/// Definitions the chain rules reject, each with source grain that
+/// disagrees with `GRAINED`, and the diagnostic each owes.
+const REJECTED: [(&str, &str); 3] = [
+    (
+        "source { noise 0.9; }\ntransmit { noise 0.1 slot=2; tint; }\nfilm { noise 0.1 slot=2; }",
+        "material bad: film: noise slot 2 is already used in `transmit`",
+    ),
+    (
+        "source { noise 0.9; noise 0.9; }\ntransmit { noise 0.1; noise 0.1; noise 0.1; tint; }",
+        "material bad: transmit: at most 4 noise stages across `source`, `transmit` and `film`, \
+         found 5",
+    ),
+    (
+        "source { noise 0.9; tint; }",
+        "material bad: source: tint cannot be placed here",
+    ),
+];
+
+#[test]
+fn colour_chains_rejected_definitions_stay_out_of_the_post_include_checks() {
+    let remap = "layer-rule {\n    match namespace=\"^bar$\"\n    surface-remap {\n        \
+                 surface \"#151310\"\n        container \"#221f1c\"\n        outline \"#4d453c\"\n        \
+                 material \"bad\"\n    }\n}\n";
+    for (body, primary) in REJECTED {
+        let bad = format!("material \"bad\" {{ glass {{\n{body}\n}}; }}\n");
+
+        // Written directly, before and after the valid material.
+        for text in [
+            format!("{GRAINED}{bad}{remap}"),
+            format!("{remap}{bad}{GRAINED}"),
+        ] {
+            let err = remap_err(&text);
+            assert!(err.contains(primary), "{body}: {err}");
+            // The rejected definition is neither compared for grain nor
+            // checked against the remap's range.
+            assert!(!err.contains("write different `source` noise"), "{err}");
+            assert!(!err.contains("surface-remap:"), "{err}");
+        }
+
+        // Through an include.
+        let err = parse_files(&[
+            (
+                "config.kdl",
+                &format!("include \"bad.kdl\"\n{GRAINED}{remap}"),
+            ),
+            ("bad.kdl", &bad),
+        ])
+        .expect_err("the included definition is rejected");
+        let err = format!("{:?}", miette::Report::new(err))
+            .split_whitespace()
+            .filter(|word| *word != "│")
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(err.contains(primary), "{body}: {err}");
+        assert!(!err.contains("write different `source` noise"), "{err}");
+    }
+
+    // The valid material's grain is still compared with another valid one.
+    let err = remap_err(&format!(
+        "{GRAINED}{}",
+        source_material("other", "noise 0.9")
+    ));
+    assert!(err.contains("write different `source` noise"), "{err}");
+}
+
+/// `REMAP_GLASS` with `chain` added to its `glass` block.
+fn remap_chain_config(chain: &str) -> String {
+    remap_config(REMAP_BODY).replace(
+        "attenuation-distance 12",
+        &format!("attenuation-distance 12\n{chain}"),
+    )
+}
+
+#[test]
+fn remap_colour_chain_rejects_tint_left_out_of_transmit() {
+    for chain in ["transmit { }", "transmit { saturation 1; noise 0; }"] {
+        let err = remap_err(&remap_chain_config(chain));
+        assert!(
+            err.contains(
+                "surface-remap: material \"tg\" leaves tint out of transmit; \
+                 the shell match supports glass whose transmitted light is tinted by its body"
+            ),
+            "{chain}: {err}"
+        );
+    }
+}
+
+#[test]
+fn remap_colour_chain_rejects_saturation_after_tint() {
+    for amount in ["0", "2", "0.99"] {
+        let err = remap_err(&remap_chain_config(&format!(
+            "transmit {{ tint; saturation {amount}; }}"
+        )));
+        assert!(
+            err.contains(
+                "surface-remap: material \"tg\" has saturation after tint in transmit; \
+                 the shell match supports a saturation of 1 there"
+            ),
+            "{amount}: {err}"
+        );
+    }
+}
+
+#[test]
+fn remap_colour_chain_rejects_active_noise_after_tint() {
+    for (chain, site) in [
+        ("transmit { tint; noise 0.2; }", "transmit"),
+        (
+            "transmit { saturation 0.5; tint; noise 0.01 type=\"lightness\"; }",
+            "transmit",
+        ),
+        ("film { noise 0.2; }", "film"),
+        (
+            "transmit { noise 0.3; tint; }\nfilm { noise 0; noise 0.05; }",
+            "film",
+        ),
+    ] {
+        let err = remap_err(&remap_chain_config(chain));
+        assert!(
+            err.contains(&format!(
+                "surface-remap: material \"tg\" has noise after tint in {site}; \
+                 the shell match supports an amount of 0 there"
+            )),
+            "{chain}: {err}"
+        );
+    }
+}
+
+#[test]
+fn remap_colour_chain_accepts_neutral_stages_after_tint() {
+    for chain in [
+        // The default order, absent and written.
+        "",
+        "transmit { saturation 0.5; noise 0.3; tint; }",
+        // Zero grain and neutral saturation after tint do nothing.
+        "transmit { tint; saturation 1; noise 0; }\nfilm { noise 0; }",
+        // Saturation and noise before tint, and `source` noise, are scaled
+        // by the body like the backdrop.
+        "source { noise 0.4; }\ntransmit { noise 1 type=\"lightness\"; saturation 3; tint; }",
+    ] {
+        do_parse(&remap_chain_config(chain));
+    }
+}
+
+#[test]
+fn remap_colour_chain_limits_apply_to_remapped_glass_only() {
+    // The same glass with no remap naming it may use any legal chain.
+    for chain in [
+        "transmit { }",
+        "transmit { tint; saturation 0; noise 0.5; }",
+        "film { noise 0.2; }",
+    ] {
+        let glass = REMAP_GLASS.replace(
+            "attenuation-distance 12",
+            &format!("attenuation-distance 12\n{chain}"),
+        );
+        do_parse(&glass);
+    }
 }
 
 #[test]

@@ -156,6 +156,7 @@ use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::grain::GrainOptions;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::texture::TextureBuffer;
@@ -1444,6 +1445,23 @@ impl State {
 
     pub fn reload_config(&mut self, config: Result<Config, ()>) {
         let _span = tracy_client::span!("State::reload_config");
+
+        // The candidate's material programs exist before any of it applies, so no draw
+        // compiles one. A legal shape that fails to compile is a renderer defect: the
+        // candidate is refused like one that failed to parse, and the running
+        // configuration and its programs stay in force.
+        let config = config.and_then(|config| {
+            let prepared = self
+                .backend
+                .with_primary_renderer(|renderer| material_programs::prepare(renderer, &config));
+            match prepared {
+                Some(Err(err)) => {
+                    warn!("rejecting the configuration: {err}");
+                    Err(())
+                }
+                _ => Ok(config),
+            }
+        });
 
         let mut config = match config {
             Ok(config) => config,

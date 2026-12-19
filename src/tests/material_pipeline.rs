@@ -1,16 +1,26 @@
 //! Frozen RGBA controls for checkpoint-to-checkpoint material shader comparisons.
 
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
 use glam::DVec2;
+use niri_config::material::chains::StageKind;
+use niri_config::ResolvedGlass;
 use niri_ipc::{ImpulseKind, SignalLevel, SignalMotion};
 
-use super::frozen_clock::{focus_gain, render_at};
+use super::frozen_clock::{diff, focus_gain, render_at};
 use super::view_tilt::{
-    fixture_pane, renders, set_nodes, PoseHook, Scene, SpillHook, GAIN, REST, STOCK,
+    config, fixture_pane, pane_glass, pane_rect, renders, set_nodes, PoseHook, Scene, SpillHook,
+    CLEAR, GAIN, OUT_H, OUT_W, REST, STOCK,
 };
+use super::*;
+use crate::render_helpers::material::take_bound_programs;
 use crate::render_helpers::material::view::{hooks, ViewPose};
+use crate::render_helpers::shader_element::{RetireQueue, ShaderProgram};
+use crate::render_helpers::shaders::material_programs::{
+    self, break_compiles, compiled_count, material_source, MaterialShape, MaterialVariant,
+};
 use crate::window::signal::{parse_accent, SetSlot};
 
 const FRAME: Duration = Duration::from_millis(1180);
@@ -27,7 +37,10 @@ fn active_scene() -> Scene {
     let glass = set_nodes(
         STOCK,
         &[
-            "saturation 0.4",
+            // The v1 list's order and seeds: film on 0, the transmit layers on 1 and 3
+            // (the source layer sat between them at 2, and seeds from its own 0).
+            "transmit { saturation 0.4; noise 0.1 type=\"white\" slot=1; \
+             noise 0.1 type=\"lightness\" scale=6 slot=3; tint; }",
             "iridescence 0.6",
             // The optic timeline starts at process time, independently of the frame clock.
             "aurora 0.6 { drift-hz 0; }",
@@ -37,9 +50,7 @@ fn active_scene() -> Scene {
         ],
     );
     let mut scene = Scene::new(
-        &format!(
-            "{glass}\nnoise 0.1 type=\"fine\" site=\"backdrop\" scale=4\nnoise 0.1 type=\"lightness\" scale=6"
-        ),
+        &format!("{glass}\nsource {{ noise 0.1 type=\"fine\" scale=4; }}"),
         ACTIVE_RESPONSE,
     );
     scene.top = r#"
@@ -100,12 +111,15 @@ fn material_pipeline_identity() {
     let rest = renders(&rest_scene, None, &[REST]).pop().unwrap();
     save("default-rest", &rest);
 
-    let one_layer = Scene::new(r#"noise 0.2 type="lightness""#, "");
+    let one_layer = Scene::new(
+        r#"transmit { saturation 1; noise 0.2 type="lightness"; tint; }"#,
+        "",
+    );
     hooks::reset_jelly_seed();
     let single = renders(&one_layer, None, &[REST]).pop().unwrap();
     assert!(
         rest != single,
-        "a lone glass noise layer must affect the render"
+        "a lone transmit noise layer must affect the render"
     );
     save("single-noise", &single);
 
@@ -143,12 +157,12 @@ fn material_pipeline_identity() {
     );
 
     // The source and material programs both draw in the active scene. Changing
-    // only the backdrop layer must make it through to the composite.
+    // only the source layer must make it through to the composite.
     let mut no_source = active_scene.clone();
     no_source.glass = no_source
         .glass
         .lines()
-        .filter(|line| !line.contains("site=\"backdrop\""))
+        .filter(|line| line.split_whitespace().next() != Some("source"))
         .collect::<Vec<_>>()
         .join("\n");
     let ungrained = render_active(&no_source, None, false);
@@ -156,4 +170,489 @@ fn material_pipeline_identity() {
         rest_active != ungrained,
         "source grain must affect the render"
     );
+}
+
+/// A strongly tinted body with every other colour contribution off: no reflection, no edge
+/// highlight, no aberration, no grain unless a case writes one.
+const TINTED: &str = r##"
+                ior 1.5
+                thickness 20
+                attenuation-color "#ff5030"
+                attenuation-distance 20
+                bevel 12
+                bevel-profile 2
+                chromatic-aberration 0
+                anisotropic-blur 0
+                roughness 0
+                reflection 0
+                edge-highlight 0
+                iridescence 0
+                aurora 0 { drift-hz 0; }
+                jelly-flex 0
+                jelly-ripple 0"##;
+
+/// One clear pane of the tinted body, alone on its output, with `chains` as its chain blocks.
+fn tinted(chains: &str) -> Scene {
+    let mut scene = Scene::new(&format!("{TINTED}\n{chains}"), "");
+    scene.content = CLEAR;
+    scene.second = false;
+    scene
+}
+
+/// `tinted`, over the checker wallpaper that `active_scene` uses: the source chain grains the
+/// backdrop buffer, which only a layer placed within the backdrop fills.
+fn papered(chains: &str) -> Scene {
+    let mut scene = tinted(chains);
+    scene.top = r#"
+        blur { passes 3; offset 3; noise 0; saturation 1; }
+        layer-rule { match namespace="^frost-checker$"; place-within-backdrop true; }
+    "#
+    .into();
+    scene
+}
+
+/// `papered(chains)`'s fixture with its wallpaper up.
+fn papered_pane(chains: &str) -> (Fixture, super::view_tilt::Pane) {
+    let (mut f, pane) = fixture_pane(&papered(chains));
+    let backdrop = f.add_client();
+    super::frost_drag::wallpaper(&mut f, backdrop);
+    (f, pane)
+}
+
+fn shape_of(glass: &ResolvedGlass) -> Rc<MaterialShape> {
+    Rc::new(MaterialShape::from_chains(&glass.chains))
+}
+
+/// The RGB of a 32 px square at the middle of the pane: flat interior, far from the bevel and
+/// from any coverage edge.
+fn interior(pixels: &[u8], f: &mut Fixture, pane: &super::view_tilt::Pane) -> Vec<[u8; 3]> {
+    let rect = pane_rect(f, pane.window);
+    let (cx, cy) = (
+        (rect.loc.x + rect.size.w / 2.) as usize,
+        (rect.loc.y + rect.size.h / 2.) as usize,
+    );
+    let mut patch = Vec::new();
+    for y in cy - 16..cy + 16 {
+        for x in cx - 16..cx + 16 {
+            let i = (y * usize::from(OUT_W) + x) * 4;
+            patch.push([pixels[i], pixels[i + 1], pixels[i + 2]]);
+        }
+    }
+    patch
+}
+
+/// The first position of each colour call inside the generated `chain_transmit`.
+fn transmit_calls(glass: &ResolvedGlass) -> Vec<&'static str> {
+    let source = material_source(&shape_of(glass), MaterialVariant::Rest);
+    let body = source
+        .split_once("vec3 chain_transmit(")
+        .expect("the generated transmit chain")
+        .1;
+    let body = &body[..body.find("\n}").expect("the chain's end")];
+    let mut calls: Vec<_> = ["saturation_colour(", "tint_colour("]
+        .into_iter()
+        .filter_map(|call| body.find(call).map(|at| (at, call)))
+        .collect();
+    calls.sort();
+    calls.into_iter().map(|(_, call)| call).collect()
+}
+
+/// Order is real, and it has one source: the two orders of the same two stages resolve apart,
+/// generate apart and render apart. Over a neutral grey backdrop, saturation 0 before the tint
+/// has no chroma to remove and the tinted body shows; after it, the tinted body goes grey.
+#[test]
+fn material_chain_reorder_changes_colour() {
+    let case = |transmit: &str| {
+        let mut scene = tinted(transmit);
+        scene.backdrop = "#808080";
+        let (mut f, pane) = fixture_pane(&scene);
+        let pixels = render_at(&mut f, REST);
+        let patch = interior(&pixels, &mut f, &pane);
+        (patch, pane_glass(&mut f, pane.window))
+    };
+    let (saturation_first, glass_s) = case("transmit { saturation 0; tint; }");
+    let (tint_first, glass_t) = case("transmit { tint; saturation 0; }");
+
+    // The resolved order is the written one.
+    let kinds = |glass: &ResolvedGlass| -> Vec<StageKind> {
+        glass.chains.transmit.iter().map(|s| s.kind()).collect()
+    };
+    assert_eq!(kinds(&glass_s), [StageKind::Saturation, StageKind::Tint]);
+    assert_eq!(kinds(&glass_t), [StageKind::Tint, StageKind::Saturation]);
+    // The generated call sequence follows it.
+    assert_eq!(
+        transmit_calls(&glass_s),
+        ["saturation_colour(", "tint_colour("]
+    );
+    assert_eq!(
+        transmit_calls(&glass_t),
+        ["tint_colour(", "saturation_colour("]
+    );
+
+    // And so does the picture.
+    let spread = |px: &[u8; 3]| px.iter().max().unwrap() - px.iter().min().unwrap();
+    for patch in [&saturation_first, &tint_first] {
+        let first = patch[0];
+        assert!(
+            patch
+                .iter()
+                .all(|px| (0..3).all(|c| px[c].abs_diff(first[c]) <= 1)),
+            "the patch is flat: {first:?}"
+        );
+    }
+    let tinted_spread = saturation_first.iter().map(spread).min().unwrap();
+    let grey_spread = tint_first.iter().map(spread).max().unwrap();
+    assert!(
+        tinted_spread >= 40,
+        "saturation before the tint leaves the body tinted: {:?}",
+        saturation_first[0]
+    );
+    assert!(
+        grey_spread <= 1,
+        "saturation after the tint greys the body: {:?}",
+        tint_first[0]
+    );
+}
+
+/// The base of the reload cases: every colour stage, in all three chains.
+const EVERY_STAGE: &str = "transmit { saturation 0.4; noise 0.1 type=\"white\"; tint; }\n\
+     film { noise 0.1 type=\"fine\"; }\n\
+     source { noise 0.1 type=\"fine\" scale=4; }";
+
+fn reload(f: &mut Fixture, scene: &Scene) {
+    f.niri_state().reload_config(Ok(config(scene)));
+    f.niri_state().refresh_and_flush_clients();
+}
+
+/// A render at rest and one under the identity pose, which binds the view variant.
+fn render_both(f: &mut Fixture) -> (Vec<u8>, Vec<u8>) {
+    take_bound_programs();
+    let rest = render_at(f, REST);
+    let bound = take_bound_programs();
+    assert!(
+        !bound.is_empty() && bound.iter().all(|(v, _)| *v == MaterialVariant::Rest),
+        "the rest render bound {bound:?}"
+    );
+    let _pose = PoseHook::set(Some(ViewPose::identity(DVec2::new(0.6, 0.8), 6.)));
+    let view = render_at(f, REST);
+    let bound = take_bound_programs();
+    assert!(
+        !bound.is_empty() && bound.iter().all(|(v, _)| *v == MaterialVariant::View),
+        "the view render bound {bound:?}"
+    );
+    (rest, view)
+}
+
+/// The idle bound the real-renderer cases run under: a cold compile costs the driver seconds,
+/// so they fill four idle programs, not `IDLE_PROGRAMS` (whose bound the cache's own tests
+/// hold with a counting compiler).
+const IDLE: usize = 4;
+
+fn lower_idle_bound(f: &mut Fixture) {
+    f.niri_state()
+        .backend
+        .with_primary_renderer(|r| material_programs::programs(r).borrow_mut().set_idle(IDLE))
+        .unwrap();
+}
+
+/// `n` chain texts of distinct shapes, none of them `EVERY_STAGE`'s.
+fn other_shapes(n: usize) -> Vec<String> {
+    let orders = [
+        ["saturation 1", "tint", "noise 0.1 slot=S"],
+        ["saturation 1", "noise 0.1 slot=S", "tint"],
+        ["tint", "saturation 1", "noise 0.1 slot=S"],
+        ["tint", "noise 0.1 slot=S", "saturation 1"],
+        ["noise 0.1 slot=S", "saturation 1", "tint"],
+        ["noise 0.1 slot=S", "tint", "saturation 1"],
+    ];
+    let mut shapes = Vec::new();
+    for slot in 1..4 {
+        for order in orders {
+            let stages = order.join("; ").replace('S', &slot.to_string());
+            shapes.push(format!("transmit {{ {stages}; }}"));
+        }
+    }
+    assert!(shapes.len() >= n);
+    shapes.truncate(n);
+    shapes
+}
+
+/// Values never compile: a reload that changes only stage values runs on the programs the
+/// context already holds, at rest and in view, with the idle set full too. Only a new shape
+/// compiles.
+#[test]
+fn material_chain_program_value_reloads_compile_nothing() {
+    let (mut f, _pane) = papered_pane(EVERY_STAGE);
+    let mut last = render_both(&mut f);
+    let compiled = compiled_count();
+    assert!(
+        compiled > 0,
+        "the first configuration compiled its programs"
+    );
+
+    let values = [
+        ("saturation 0.4", "saturation 0.9"),
+        ("noise 0.1 type=\"white\"", "noise 0.3 type=\"white\""),
+        ("noise 0.3 type=\"white\"", "noise 0.3 type=\"lightness\""),
+        (
+            "noise 0.3 type=\"lightness\"",
+            "noise 0.3 type=\"lightness\" scale=5",
+        ),
+        (
+            "film { noise 0.1 type=\"fine\"; }",
+            "film { noise 0.25 type=\"white\" scale=3; }",
+        ),
+        (
+            "source { noise 0.1 type=\"fine\" scale=4; }",
+            "source { noise 0.3 type=\"white\"; }",
+        ),
+    ];
+    let mut chains = EVERY_STAGE.to_owned();
+    for (from, to) in values {
+        assert!(chains.contains(from), "{from}");
+        chains = chains.replace(from, to);
+        reload(&mut f, &papered(&chains));
+        let now = render_both(&mut f);
+        assert_eq!(compiled_count(), compiled, "{to} compiled a program");
+        assert_ne!(
+            diff(&last.0, &now.0),
+            (0, 0),
+            "{to} changed the rest render"
+        );
+        assert_ne!(
+            diff(&last.1, &now.1),
+            (0, 0),
+            "{to} changed the view render"
+        );
+        last = now;
+    }
+
+    // A swap of two stages is another shape, and that does compile.
+    let swapped = chains
+        .replace("saturation 0.9; noise", "noise")
+        .replace("scale=5; tint;", "scale=5; saturation 0.9; tint;");
+    assert_ne!(swapped, chains);
+    reload(&mut f, &papered(&swapped));
+    render_both(&mut f);
+    assert!(compiled_count() > compiled, "a new shape compiles");
+
+    // Fill the idle set: enough other shapes that the context holds its bound.
+    lower_idle_bound(&mut f);
+    let others = other_shapes(IDLE / 2 + 1);
+    for shape in &others {
+        reload(&mut f, &papered(shape));
+    }
+    let held = f
+        .niri_state()
+        .backend
+        .with_primary_renderer(|r| material_programs::programs(r).borrow().len())
+        .unwrap();
+    assert_eq!(held, 2 + IDLE, "the active pair and a full idle set");
+    render_both(&mut f);
+    let compiled = compiled_count();
+    let current = others.last().unwrap();
+    reload(
+        &mut f,
+        &papered(&current.replace("noise 0.1", "noise 0.35")),
+    );
+    reload(
+        &mut f,
+        &papered(&current.replace("saturation 1", "saturation 0.2")),
+    );
+    render_both(&mut f);
+    assert_eq!(
+        compiled_count(),
+        compiled,
+        "a value reload compiled with the idle set full"
+    );
+}
+
+/// Every kind of shape draws through its own program, at rest and in view: an upload of a
+/// uniform the program did not declare fails the draw, so each case also shows its values and
+/// its text agree. The identity pose gives the view variant the rest variant's picture.
+#[test]
+fn material_chain_program_every_shape_draws_at_rest_and_in_view() {
+    let cases = [
+        ("no colour stage", "transmit { }"),
+        ("saturation alone", "transmit { saturation 0.3; }"),
+        ("tint alone", "transmit { tint; }"),
+        ("noise alone", "transmit { noise 0.3 type=\"white\"; }"),
+        (
+            "a noise run split by the tint, and film grain",
+            "transmit { noise 0.2; tint; noise 0.2 type=\"white\"; }\n\
+             film { noise 0.1 type=\"fine\"; }",
+        ),
+        ("every stage", EVERY_STAGE),
+    ];
+    // One compositor, reloaded from shape to shape, so the pictures compare.
+    let (mut f, _pane) = papered_pane(cases[0].1);
+    let mut renders = Vec::new();
+    for (name, chains) in cases {
+        reload(&mut f, &papered(chains));
+        let (rest, view) = render_both(&mut f);
+        assert_eq!(diff(&rest, &view), (0, 0), "{name}: view at the identity");
+        renders.push((name, rest));
+    }
+    // No two of these shapes draw the same picture.
+    for (i, (a_name, a)) in renders.iter().enumerate() {
+        for (b_name, b) in &renders[i + 1..] {
+            assert_ne!(diff(a, b), (0, 0), "{a_name} and {b_name}");
+        }
+    }
+}
+
+/// A renderer created after a reload prepares the configuration current then, not the one
+/// the compositor started with.
+#[test]
+fn material_chain_program_a_late_renderer_prepares_the_reloaded_shape() {
+    let started = tinted("transmit { saturation 0.3; tint; }");
+    let reloaded = tinted("transmit { tint; saturation 0.3; }");
+    let mut f = Fixture::with_config(config(&started));
+    f.niri_state().reload_config(Ok(config(&reloaded)));
+    assert_eq!(compiled_count(), 0, "no renderer, no program");
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (OUT_W, OUT_H));
+
+    let shape = |scene: &Scene| {
+        let glass = config(scene).materials[0].resolve().glass;
+        shape_of(&glass)
+    };
+    let (has_started, has_reloaded) = f
+        .niri_state()
+        .backend
+        .with_primary_renderer(|r| {
+            let programs = material_programs::programs(r);
+            let programs = programs.borrow();
+            (
+                programs.has(&shape(&started)),
+                programs.has(&shape(&reloaded)),
+            )
+        })
+        .unwrap();
+    assert!(has_reloaded, "the reloaded shape is ready");
+    assert!(!has_started, "the replaced shape was never compiled");
+
+    let client = f.add_client();
+    super::frozen_clock::open(&mut f, client, (640, 480), CLEAR);
+    f.niri_state().update_keyboard_focus();
+    f.niri().refresh_window_rules();
+    let compiled = compiled_count();
+    render_both(&mut f);
+    assert_eq!(compiled_count(), compiled, "the draw compiled nothing");
+}
+
+/// A legal shape that fails to compile rejects the whole reload: the running configuration
+/// and its picture stay, a value-only reload still applies (it compiles nothing), and the
+/// same candidate applies once the compiler works.
+#[test]
+fn material_chain_program_a_failed_compile_rejects_the_reload() {
+    struct Broken;
+    impl Drop for Broken {
+        fn drop(&mut self) {
+            break_compiles(false);
+        }
+    }
+
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let candidate = tinted("transmit { tint; saturation 0.3; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let before = render_both(&mut f);
+    let kinds = |f: &mut Fixture| -> Vec<StageKind> {
+        pane_glass(f, pane.window)
+            .chains
+            .transmit
+            .iter()
+            .map(|s| s.kind())
+            .collect()
+    };
+
+    {
+        break_compiles(true);
+        let _broken = Broken;
+        let compiled = compiled_count();
+        reload(&mut f, &candidate);
+        assert!(
+            compiled_count() > compiled,
+            "the candidate's shape was tried"
+        );
+        assert_eq!(kinds(&mut f), [StageKind::Saturation, StageKind::Tint]);
+        let after = render_both(&mut f);
+        assert_eq!(diff(&before.0, &after.0), (0, 0), "the rest render stayed");
+        assert_eq!(diff(&before.1, &after.1), (0, 0), "the view render stayed");
+
+        // The running shape with another value needs no compiler.
+        let compiled = compiled_count();
+        reload(&mut f, &tinted("transmit { saturation 0.9; tint; }"));
+        assert_eq!(compiled_count(), compiled);
+        let revalued = render_both(&mut f);
+        assert_ne!(diff(&before.0, &revalued.0), (0, 0), "the value applied");
+    }
+
+    reload(&mut f, &candidate);
+    assert_eq!(kinds(&mut f), [StageKind::Tint, StageKind::Saturation]);
+    let applied = render_both(&mut f);
+    assert_ne!(diff(&before.0, &applied.0), (0, 0), "the candidate applied");
+}
+
+/// A program an element still holds outlives its eviction from the cache: the GL program is
+/// deleted only after the last holder lets go, through the context's retire queue.
+#[test]
+fn material_chain_program_a_held_program_survives_eviction_on_the_renderer() {
+    let first = "transmit { saturation 0.3; tint; }";
+    let (mut f, pane) = fixture_pane(&tinted(first));
+    take_bound_programs();
+    render_at(&mut f, REST);
+    let held: Vec<ShaderProgram> = take_bound_programs()
+        .into_iter()
+        .map(|(_, program)| program)
+        .collect();
+    let (normal, debug) = held[0].handles();
+    let shape = shape_of(&pane_glass(&mut f, pane.window));
+
+    // Enough other shapes to push the first out of the idle set.
+    lower_idle_bound(&mut f);
+    for shape in other_shapes(IDLE / 2 + 1) {
+        reload(&mut f, &tinted(&shape));
+    }
+    let live = |f: &mut Fixture, handle: u32| {
+        f.niri_state()
+            .backend
+            .with_primary_renderer(|r| {
+                r.with_context(|gl| unsafe { gl.IsProgram(handle) != 0 })
+                    .unwrap()
+            })
+            .unwrap()
+    };
+    let (cached, pending) = f
+        .niri_state()
+        .backend
+        .with_primary_renderer(|r| {
+            (
+                material_programs::programs(r).borrow().has(&shape),
+                RetireQueue::of(r).pending(),
+            )
+        })
+        .unwrap();
+    assert!(!cached, "the first shape left the cache");
+    assert!(!pending.contains(&normal) && !pending.contains(&debug));
+    assert!(
+        live(&mut f, normal) && live(&mut f, debug),
+        "held, so alive"
+    );
+
+    drop(held);
+    let pending = f
+        .niri_state()
+        .backend
+        .with_primary_renderer(|r| RetireQueue::of(r).pending())
+        .unwrap();
+    assert!(
+        pending.contains(&normal) && pending.contains(&debug),
+        "the last holder queued both links: {pending:?}"
+    );
+    // The next reload drains the queue.
+    reload(&mut f, &tinted(first));
+    // A deleted program lingers while it is the context's current one: draw with another.
+    render_at(&mut f, REST);
+    assert!(!live(&mut f, normal) && !live(&mut f, debug), "deleted");
 }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::rc::Rc;
@@ -21,7 +22,7 @@ use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 /// Renders a shader with optional texture input, on the primary GPU.
 #[derive(Debug, Clone)]
 pub struct ShaderRenderElement {
-    program: ProgramType,
+    program: ProgramRef,
     id: Id,
     commit_counter: CommitCounter,
     area: Rectangle<f64, Logical>,
@@ -34,6 +35,14 @@ pub struct ShaderRenderElement {
     kind: Kind,
 }
 
+/// The program an element draws with: one of the context's shared programs, looked up at
+/// draw, or a program the element holds for as long as it lives.
+#[derive(Debug, Clone)]
+enum ProgramRef {
+    Shared(ProgramType),
+    Bound(ShaderProgram),
+}
+
 #[derive(Debug, Clone)]
 pub struct ShaderProgram(Rc<ShaderProgramInner>);
 
@@ -42,6 +51,58 @@ struct ShaderProgramInner {
     normal: ShaderProgramInternal,
     debug: ShaderProgramInternal,
     uniform_tint: ffi::types::GLint,
+    /// The deletion queue of the GL context the two programs belong to.
+    retire: RetireQueue,
+}
+
+impl Drop for ShaderProgramInner {
+    /// The last release queues both handles on the owning context. No context needs to be
+    /// current here; the owner deletes them when it next drains its queue.
+    fn drop(&mut self) {
+        self.retire
+            .0
+            .borrow_mut()
+            .extend([self.normal.program, self.debug.program]);
+    }
+}
+
+/// GL program handles waiting to be deleted on the GL context that owns them. The queue
+/// lives in that context's user data, so a handle is only ever deleted on its own context,
+/// and a context that is gone takes its queue with it.
+#[derive(Debug, Clone, Default)]
+pub struct RetireQueue(Rc<RefCell<Vec<ffi::types::GLuint>>>);
+
+impl RetireQueue {
+    /// The queue of `renderer`'s GL context.
+    pub fn of(renderer: &GlesRenderer) -> Self {
+        renderer
+            .egl_context()
+            .user_data()
+            .get_or_insert(RetireQueue::default)
+            .clone()
+    }
+
+    /// Deletes the queued programs, with `renderer`'s context current.
+    pub fn drain(renderer: &mut GlesRenderer) {
+        let handles = std::mem::take(&mut *Self::of(renderer).0.borrow_mut());
+        if handles.is_empty() {
+            return;
+        }
+        let deleted = renderer.with_context(move |gl| unsafe {
+            for handle in handles {
+                gl.DeleteProgram(handle);
+            }
+        });
+        if let Err(err) = deleted {
+            warn!("error deleting retired shader programs: {err:?}");
+        }
+    }
+
+    /// The handles waiting for deletion.
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> Vec<ffi::types::GLuint> {
+        self.0.borrow().clone()
+    }
 }
 
 #[derive(Debug)]
@@ -69,13 +130,19 @@ unsafe fn compile_program(
     src: &str,
     additional_uniforms: &[UniformName<'_>],
     texture_uniforms: &[&str],
-    // destruction_callback_sender: Sender<CleanupResource>,
+    retire: RetireQueue,
 ) -> Result<ShaderProgram, GlesError> {
     let shader = format!("#version 100\n{src}");
     let program = unsafe { link_program(gl, include_str!("shaders/texture.vert"), &shader)? };
     let debug_shader = format!("#version 100\n#define DEBUG_FLAGS\n{src}");
     let debug_program =
-        unsafe { link_program(gl, include_str!("shaders/texture.vert"), &debug_shader)? };
+        match unsafe { link_program(gl, include_str!("shaders/texture.vert"), &debug_shader) } {
+            Ok(debug_program) => debug_program,
+            Err(err) => {
+                gl.DeleteProgram(program);
+                return Err(err);
+            }
+        };
 
     let vert = c"vert";
     let vert_position = c"vert_position";
@@ -154,6 +221,7 @@ unsafe fn compile_program(
                 .collect(),
         },
         uniform_tint: gl.GetUniformLocation(debug_program, tint.as_ptr()),
+        retire,
     })))
 }
 
@@ -164,16 +232,44 @@ impl ShaderProgram {
         additional_uniforms: &[UniformName<'_>],
         texture_uniforms: &[&str],
     ) -> Result<Self, GlesError> {
+        let retire = RetireQueue::of(renderer);
         renderer.with_context(move |gl| unsafe {
-            compile_program(gl, src, additional_uniforms, texture_uniforms)
+            compile_program(gl, src, additional_uniforms, texture_uniforms, retire)
         })?
     }
 
-    pub fn destroy(self, renderer: &mut GlesRenderer) -> Result<(), GlesError> {
-        renderer.with_context(move |gl| unsafe {
-            gl.DeleteProgram(self.0.normal.program);
-            gl.DeleteProgram(self.0.debug.program);
-        })
+    /// A program with the GL handles `normal` and `debug` and no uniforms: what a
+    /// substituted compiler hands out.
+    #[cfg(test)]
+    pub(crate) fn fake(
+        normal: ffi::types::GLuint,
+        debug: ffi::types::GLuint,
+        retire: RetireQueue,
+    ) -> Self {
+        let internal = |program| ShaderProgramInternal {
+            program,
+            uniform_tex_matrix: -1,
+            uniform_matrix: -1,
+            uniform_size: -1,
+            uniform_scale: -1,
+            uniform_alpha: -1,
+            attrib_vert: -1,
+            attrib_vert_position: -1,
+            additional_uniforms: HashMap::new(),
+            texture_uniforms: HashMap::new(),
+        };
+        Self(Rc::new(ShaderProgramInner {
+            normal: internal(normal),
+            debug: internal(debug),
+            uniform_tint: -1,
+            retire,
+        }))
+    }
+
+    /// The GL handles of the normal and the debug program.
+    #[cfg(test)]
+    pub(crate) fn handles(&self) -> (ffi::types::GLuint, ffi::types::GLuint) {
+        (self.0.normal.program, self.0.debug.program)
     }
 }
 
@@ -191,7 +287,34 @@ impl ShaderRenderElement {
         kind: Kind,
     ) -> Self {
         Self {
-            program,
+            program: ProgramRef::Shared(program),
+            id: Id::new(),
+            commit_counter: CommitCounter::default(),
+            area: Rectangle::from_size(size),
+            opaque_regions: opaque_regions.unwrap_or_default(),
+            scale,
+            alpha,
+            additional_uniforms,
+            textures,
+            kind,
+        }
+    }
+
+    /// An element that draws with `program` itself and keeps it alive, whatever the
+    /// context's caches hold by the time it is drawn or released.
+    #[allow(clippy::too_many_arguments)]
+    pub fn bound(
+        program: ShaderProgram,
+        size: Size<f64, Logical>,
+        opaque_regions: Option<Vec<Rectangle<f64, Logical>>>,
+        scale: f32,
+        alpha: f32,
+        additional_uniforms: Rc<[Uniform<'static>]>,
+        textures: HashMap<String, GlesTexture>,
+        kind: Kind,
+    ) -> Self {
+        Self {
+            program: ProgramRef::Bound(program),
             id: Id::new(),
             commit_counter: CommitCounter::default(),
             area: Rectangle::from_size(size),
@@ -206,7 +329,7 @@ impl ShaderRenderElement {
 
     pub fn empty(program: ProgramType, kind: Kind) -> Self {
         Self {
-            program,
+            program: ProgramRef::Shared(program),
             id: Id::new(),
             commit_counter: CommitCounter::default(),
             area: Rectangle::default(),
@@ -300,7 +423,11 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
 
         let frame = frame.as_gles_frame();
 
-        let Some(shader) = Shaders::get_from_frame(frame).program(self.program) else {
+        let shader = match &self.program {
+            ProgramRef::Shared(program) => Shaders::get_from_frame(frame).program(*program),
+            ProgramRef::Bound(program) => Some(program.clone()),
+        };
+        let Some(shader) = shader else {
             return Ok(());
         };
 

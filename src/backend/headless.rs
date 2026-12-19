@@ -3,11 +3,13 @@
 //! This can eventually grow into a more complete backend if needed, but for now it's missing some
 //! crucial parts like dmabufs.
 
+use std::cell::RefCell;
 use std::mem;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use anyhow::Context as _;
-use niri_config::OutputName;
+use anyhow::{anyhow, Context as _};
+use niri_config::{Config, OutputName};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::egl::native::EGLSurfacelessDisplay;
 use smithay::backend::egl::{EGLContext, EGLDisplay};
@@ -20,10 +22,14 @@ use smithay::wayland::presentation::Refresh;
 
 use super::{IpcOutputMap, OutputId, RenderResult};
 use crate::niri::{Niri, RedrawState};
+use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::{resources, shaders};
 use crate::utils::{get_monotonic_time, logical_output};
 
 pub struct Headless {
+    /// Niri's shared config, from `init`: a renderer added later prepares the material
+    /// programs of the config current then.
+    config: Option<Rc<RefCell<Config>>>,
     renderer: Option<GlesRenderer>,
     ipc_outputs: Arc<Mutex<IpcOutputMap>>,
 }
@@ -31,12 +37,15 @@ pub struct Headless {
 impl Headless {
     pub fn new() -> Self {
         Self {
+            config: None,
             renderer: None,
             ipc_outputs: Default::default(),
         }
     }
 
-    pub fn init(&mut self, _niri: &mut Niri) {}
+    pub fn init(&mut self, niri: &mut Niri) {
+        self.config = Some(niri.config.clone());
+    }
 
     pub fn add_renderer(&mut self) -> anyhow::Result<()> {
         if self.renderer.is_some() {
@@ -53,6 +62,12 @@ impl Headless {
 
         resources::init(&mut renderer);
         shaders::init(&mut renderer);
+        // Nothing draws before its programs exist: prepare the current config's, including
+        // one loaded or reloaded while there was no renderer.
+        if let Some(config) = &self.config {
+            material_programs::prepare(&mut renderer, &config.borrow())
+                .map_err(|err| anyhow!("{err}"))?;
+        }
 
         self.renderer = Some(renderer);
         Ok(())

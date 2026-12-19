@@ -24,7 +24,7 @@ covers in its first paragraph. Upstream niri's own documentation is in `../wiki/
   rendering change.
 - [Glass optics](glass-optics.md): what the glass shader computes at a fragment.
 - [Pipeline schema](pipeline-schema.md): the glass pipeline as data
-  (`resources/materials/pipeline.json`), format version 1.
+  (`resources/materials/pipeline.json`), format version 2.
 - [Adding an optic](adding-an-optic.md): the recipe for a new pipeline stage.
 
 ## Measuring

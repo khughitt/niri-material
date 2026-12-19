@@ -1,8 +1,12 @@
-//! `noise`: up to four layers, each at its selected behind/source/post
-//! placement, neutral at amount 0. Only slot 0's amount inherits, and only
-//! when no node is written; type, site and scale never do.
+//! `noise`: the material's `transmit` and `film` layers, up to four across the
+//! two chains, each neutral at amount 0. A layer's values ride the component
+//! of its seed slot. Only the layer an absent `transmit` block supplies
+//! inherits its amount, and only when the glass writes no noise stage; type
+//! and scale never do. The `source` chain's layers belong to the output's
+//! grain pass (`render_helpers/grain.rs`), not to this optic.
 
-use niri_config::ResolvedGlass;
+use niri_config::material::chains::{Site, StageKind};
+use niri_config::{ResolvedGlass, NOISE_LAYERS};
 use smithay::backend::renderer::gles::{Uniform, UniformType};
 
 use super::{Optic, OpticFrame};
@@ -15,33 +19,30 @@ impl Optic for NoiseOptic {
     const UNIFORMS: &'static [(&'static str, UniformType)] = &[
         ("mat_noise", UniformType::_4f),
         ("mat_noise_type", UniformType::_4f),
-        ("mat_noise_site", UniformType::_4f),
         ("mat_noise_scale", UniformType::_4f),
     ];
+    const COLOUR: Option<StageKind> = Some(StageKind::Noise);
 
     fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
-        let mut amount = [0f32; 4];
-        let mut kind = [0f32; 4];
-        let mut site = [0f32; 4];
-        let mut scale = [1f32; 4];
-        if glass.noise.is_omitted() {
-            amount[0] = if ctx.backdrop_blur {
-                ctx.blur.noise
-            } else {
-                0.
-            } as f32;
-        }
-        for (k, layer) in glass.noise.layers.iter().enumerate() {
-            let Some(layer) = layer else { continue };
-            amount[k] = layer.amount as f32;
-            kind[k] = layer.kind as u8 as f32;
-            site[k] = layer.site as u8 as f32;
-            scale[k] = layer.scale as f32;
+        let mut amount = [0f32; NOISE_LAYERS];
+        let mut kind = [0f32; NOISE_LAYERS];
+        let mut scale = [1f32; NOISE_LAYERS];
+        let inherited = if ctx.backdrop_blur {
+            ctx.blur.noise
+        } else {
+            0.
+        };
+        for site in [Site::Transmit, Site::Film] {
+            for layer in glass.chains.noise(site) {
+                let k = usize::from(layer.slot);
+                amount[k] = layer.amount.unwrap_or(inherited) as f32;
+                kind[k] = layer.kind as u8 as f32;
+                scale[k] = layer.scale as f32;
+            }
         }
         vec![
             Uniform::new("mat_noise", amount),
             Uniform::new("mat_noise_type", kind),
-            Uniform::new("mat_noise_site", site),
             Uniform::new("mat_noise_scale", scale),
         ]
     }
@@ -52,13 +53,12 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
 
-    use niri_config::{
-        Blur, NoiseSite, NoiseType, ResolvedGlass, ResolvedNoise, ResolvedNoiseLayer,
-    };
+    use niri_config::{Blur, ResolvedGlass};
     use smithay::backend::renderer::gles::UniformValue;
 
     use super::*;
     use crate::render_helpers::material::optics::OpticFrame;
+    use crate::render_helpers::material::test_chains;
 
     fn frame(backdrop_blur: bool, blur: &Blur) -> OpticFrame<'_> {
         OpticFrame {
@@ -71,19 +71,15 @@ mod tests {
         }
     }
 
-    /// The four uniform vectors: amount, type, site, scale.
-    fn vectors(glass: &ResolvedGlass, backdrop_blur: bool, blur: &Blur) -> [[f32; 4]; 4] {
-        let values = NoiseOptic::values(glass, &frame(backdrop_blur, blur));
+    /// The three uniform vectors: amount, type, scale.
+    fn vectors(chains: &str, backdrop_blur: bool, blur: &Blur) -> [[f32; 4]; 3] {
+        let glass = ResolvedGlass {
+            chains: test_chains(chains),
+            ..Default::default()
+        };
+        let values = NoiseOptic::values(&glass, &frame(backdrop_blur, blur));
         let names: Vec<_> = values.iter().map(|u| u.name.clone()).collect();
-        assert_eq!(
-            names,
-            [
-                "mat_noise",
-                "mat_noise_type",
-                "mat_noise_site",
-                "mat_noise_scale"
-            ]
-        );
+        assert_eq!(names, ["mat_noise", "mat_noise_type", "mat_noise_scale"]);
         let v = |u: &UniformValue| match *u {
             UniformValue::_4f(a, b, c, d) => [a, b, c, d],
             ref other => panic!("{other:?}"),
@@ -92,78 +88,91 @@ mod tests {
             v(&values[0].value),
             v(&values[1].value),
             v(&values[2].value),
-            v(&values[3].value),
         ]
     }
 
-    fn layer(
-        amount: f64,
-        kind: NoiseType,
-        site: NoiseSite,
-        scale: f64,
-    ) -> Option<ResolvedNoiseLayer> {
-        Some(ResolvedNoiseLayer {
-            amount,
-            kind,
-            site,
-            scale,
-        })
-    }
-
     #[test]
-    fn written_layers_pack_in_config_order() {
-        let glass = ResolvedGlass {
-            noise: ResolvedNoise {
-                layers: [
-                    layer(0.04, NoiseType::Lightness, NoiseSite::Glass, 1.),
-                    layer(0.03, NoiseType::White, NoiseSite::Glass, 4.),
-                    layer(0.02, NoiseType::Fine, NoiseSite::Film, 2.5),
-                    None,
-                ],
-            },
-            ..Default::default()
-        };
+    fn written_layers_ride_their_slots_across_transmit_and_film() {
         assert_eq!(
-            vectors(&glass, true, &Blur::default()),
-            [
-                [0.04, 0.03, 0.02, 0.],
-                [2., 0., 1., 0.],
-                [0., 0., 2., 0.],
-                [1., 4., 2.5, 1.],
-            ]
+            vectors(
+                "transmit { noise 0.04 type=\"lightness\"; noise 0.03 scale=4; tint; }\n\
+                 film { noise 0.02 type=\"fine\" scale=2.5; }",
+                true,
+                &Blur::default()
+            ),
+            [[0.04, 0.03, 0.02, 0.], [2., 0., 1., 0.], [1., 4., 2.5, 1.],]
         );
     }
 
     #[test]
-    fn omitted_noise_inherits_into_slot_zero_only_while_backdrop_blur_is_effective() {
-        let glass = ResolvedGlass::default();
-        let blur = Blur {
-            noise: 0.02,
-            ..Default::default()
-        };
-        let on = vectors(&glass, true, &blur);
-        assert_eq!(on[0], [0.02, 0., 0., 0.]);
-        assert_eq!(on[1], [0.; 4]);
-        assert_eq!(on[2], [0.; 4]);
-        assert_eq!(on[3], [1.; 4]);
-        assert_eq!(vectors(&glass, false, &blur)[0], [0.; 4]);
+    fn a_pinned_slot_moves_the_layer_to_that_component() {
+        // The film layer claims slot 0 explicitly; the two implicit transmit
+        // layers take the lowest free slots in reading order.
+        assert_eq!(
+            vectors(
+                "transmit { noise 0.04; tint; noise 0.03 slot=3; }\n\
+                 film { noise 0.02 type=\"fine\" slot=0; }",
+                true,
+                &Blur::default()
+            ),
+            [[0.02, 0.04, 0., 0.03], [1., 0., 0., 0.], [1., 1., 1., 1.],]
+        );
     }
 
     #[test]
-    fn a_written_layer_stops_inheritance_at_every_site() {
+    fn source_layers_are_not_the_material_programs() {
+        // Source and transmit both use seed 0 of their own namespace; only
+        // the transmit layer reaches the material program.
         let blur = Blur {
             noise: 0.05,
             ..Default::default()
         };
-        for site in [NoiseSite::Glass, NoiseSite::Backdrop, NoiseSite::Film] {
-            let glass = ResolvedGlass {
-                noise: ResolvedNoise::single(0.2, NoiseType::White, site),
-                ..Default::default()
-            };
-            let v = vectors(&glass, true, &blur);
-            assert_eq!(v[0], [0.2, 0., 0., 0.], "{site:?}");
-            assert_eq!(v[2], [site as u8 as f32, 0., 0., 0.], "{site:?}");
+        assert_eq!(
+            vectors(
+                "source { noise 0.3 slot=0; }\ntransmit { noise 0.1 slot=0; tint; }",
+                true,
+                &blur
+            )[0],
+            [0.1, 0., 0., 0.]
+        );
+        // A source layer is a written noise stage, so nothing inherits.
+        assert_eq!(vectors("source { noise 0.3; }", true, &blur)[0], [0.; 4]);
+    }
+
+    #[test]
+    fn omitted_noise_inherits_into_slot_zero_only_while_backdrop_blur_is_effective() {
+        let blur = Blur {
+            noise: 0.02,
+            ..Default::default()
+        };
+        let on = vectors("", true, &blur);
+        assert_eq!(on[0], [0.02, 0., 0., 0.]);
+        assert_eq!(on[1], [0.; 4]);
+        assert_eq!(on[2], [1.; 4]);
+        assert_eq!(vectors("", false, &blur)[0], [0.; 4]);
+    }
+
+    #[test]
+    fn a_written_layer_stops_inheritance_in_every_chain() {
+        let blur = Blur {
+            noise: 0.05,
+            ..Default::default()
+        };
+        for chains in [
+            "transmit { saturation 1; noise 0.2; tint; }",
+            "film { noise 0.2; }",
+        ] {
+            assert_eq!(
+                vectors(chains, true, &blur)[0],
+                [0.2, 0., 0., 0.],
+                "{chains}"
+            );
         }
+        // A written transmit block without noise has no layer to inherit into.
+        assert_eq!(
+            vectors("transmit { saturation 1; tint; }", true, &blur)[0],
+            [0.; 4]
+        );
     }
 
     /// Correlation of two fine-lattice values `d` apart, from the high-pass

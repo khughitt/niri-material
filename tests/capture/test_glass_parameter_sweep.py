@@ -157,6 +157,42 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
                 self.assertFalse((out / 'niri.version').exists())
                 self.assertFalse((out / 'weston.log').exists())
 
+    def swept_config(self, block, key, value):
+        writer = SCRIPT.read_text().split(' config writing\n', 1)[1].split('\n# ----', 1)[0]
+        script = ('set -eu\nfail() { echo "FAIL: $*" >&2; exit 1; }\n' + writer +
+                  '\nBLOCK=$1; KEY=$2; BACKDROP_BLUR=false; [ "$BLOCK" != blur ] || BACKDROP_BLUR=true\n'
+                  'write_config "$4" wall.png "$3" 1\n')
+        path = self.root / f'{block}-{key}.kdl'
+        result = subprocess.run(['bash', '-c', script, 'test', block, key, value, str(path)],
+                                env=self.base_env(), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = path.read_text()
+        blur = config.split('\nblur {\n', 1)[1].split('\n}\n', 1)[0]
+        glass = config.split('    glass {\n', 1)[1].split('\n    }\n', 1)[0]
+        return ([line.strip() for line in blur.splitlines()],
+                [line.strip() for line in glass.splitlines()])
+
+    def test_glass_colour_sweeps_write_a_transmit_chain_and_blur_sweeps_keep_the_blur_block(self):
+        for key, value, chain in (
+                ('noise', '0.5', 'transmit { saturation 1; noise 0.5; tint; }'),
+                ('saturation', '2', 'transmit { saturation 2; noise 0; tint; }')):
+            with self.subTest(block='glass', key=key):
+                blur, glass = self.swept_config('glass', key, value)
+                self.assertEqual(glass.count(chain), 1)
+                self.assertEqual([line for line in glass if line.split()[0] in ('noise', 'saturation', 'transmit')],
+                                 [chain])
+                self.assertEqual(blur, ['passes 1', 'offset 8', 'noise 0', 'saturation 1'])
+            with self.subTest(block='blur', key=key):
+                blur, glass = self.swept_config('blur', key, value)
+                self.assertEqual(blur[-1], f'{key} {value}')
+                self.assertEqual(sorted(line.split()[0] for line in blur),
+                                 ['noise', 'offset', 'passes', 'saturation'])
+                self.assertFalse([line for line in glass
+                                  if line.split()[0] in ('noise', 'saturation', 'transmit')])
+        blur, glass = self.swept_config('glass', 'ior', '1.7')
+        self.assertIn('ior 1.7', glass)
+        self.assertFalse([line for line in glass if line.split()[0] in ('noise', 'saturation', 'transmit')])
+
     def prepared_captures(self):
         out = self.root / 'retained'
         out.mkdir()
@@ -222,7 +258,7 @@ class GlassParameterSweepSkipTest(unittest.TestCase):
         'tests.capture.test_glass_parameter_sweep.GlassParameterSweepTest.test_capture_refuses_to_relabel_retained_captures',
     }
 
-    def test_without_magick_skips_four_cases_and_passes_two_offline_cases(self):
+    def test_without_magick_skips_four_cases_and_passes_three_offline_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = root / 'home'
@@ -256,7 +292,7 @@ class GlassParameterSweepSkipTest(unittest.TestCase):
                 timeout=30,
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn('Ran 6 tests', run.stderr)
+            self.assertIn('Ran 7 tests', run.stderr)
             self.assertIn('OK (skipped=4)', run.stderr)
             self.assertTrue(self.MAGICK_CASES.issubset(OPTIONAL_SKIPS))
             self.assertEqual(len(OPTIONAL_SKIPS), 13)

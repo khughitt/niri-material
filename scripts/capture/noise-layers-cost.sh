@@ -10,6 +10,7 @@
 # in NOISE_LAYERS_COST_AB_CASES (default `none one-fine-1`) runs a, b1, b2,
 # ..., then again, so a shift between sessions cannot pass for a shift
 # between binaries. metrics.txt maps each side to its binary (ab_side_<s>=).
+# Every side runs the same config, so each binary must read chain blocks.
 # Clock samples (CAPTURE_GPU_CLOCKS, on by default here) are joined to the
 # material draws in <case>.draw-clocks.csv, and metrics.txt adds the median of
 # the in-window draws that ran at the idle clock: the start-up burst runs at P0
@@ -32,14 +33,14 @@ source "$(dirname "$0")/glass-optic-smoke-lib.sh"
 trap cleanup_cost EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-FINE=$'noise 0.15 type="fine"'
+FINE='noise 0.15 type="fine"'
 declare -A CASES=(
-    [none]='noise 0'
-    [one-fine-1]='noise 0.3 type="fine"'
-    [four-fine-1]="$FINE"$'\n'"$FINE"$'\n'"$FINE"$'\n'"$FINE"
-    [four-fine-8]=$(printf '%s scale=8\n' "$FINE" "$FINE" "$FINE" "$FINE")
-    [backdrop-fine-1]='noise 0.3 type="fine" site="backdrop"'
-    [backdrop-fine-8]='noise 0.3 type="fine" site="backdrop" scale=8'
+    [none]='transmit { saturation 1; noise 0; tint; }'
+    [one-fine-1]='transmit { saturation 1; noise 0.3 type="fine"; tint; }'
+    [four-fine-1]="transmit { saturation 1; $FINE; $FINE; $FINE; $FINE; tint; }"
+    [four-fine-8]="transmit { saturation 1; $FINE scale=8; $FINE scale=8; $FINE scale=8; $FINE scale=8; tint; }"
+    [backdrop-fine-1]=$'transmit { saturation 1; tint; }\nsource { noise 0.3 type="fine"; }'
+    [backdrop-fine-8]=$'transmit { saturation 1; tint; }\nsource { noise 0.3 type="fine" scale=8; }'
 )
 ORDER=(none one-fine-1 four-fine-1 four-fine-8 backdrop-fine-1 backdrop-fine-8)
 if [ "$#" -gt 0 ]; then
@@ -91,8 +92,8 @@ if [ -n "$AB" ]; then
         done; done
     done
 fi
-write_cost_config() {   # $1 path, $2 glass noise lines
-    GLASS_EXTRA=$'ior 1\nattenuation-color "#ffffff"\nsaturation 1\n'"$2" \
+write_cost_config() {   # $1 path, $2 glass chain blocks
+    GLASS_EXTRA=$'ior 1\nattenuation-color "#ffffff"\n'"$2" \
         TOP_EXTRA='blur { passes 3; offset 3; noise 0; saturation 1; }' write_config "$1.tmp"
     # This script owns and reaps every wallpaper PID.
     sed '/^spawn-at-startup "swaybg" /d' "$1.tmp" > "$1"

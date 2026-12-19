@@ -56,8 +56,7 @@ material "terminal-glass" {
             color "#3dffb0"
             color "#7a5cff"
         }
-        noise 0.03 type="white"
-        saturation 0.95
+        transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0066
         jelly-ripple 0.23
@@ -95,8 +94,7 @@ material "terminal-glass-inactive" {
             color "#3dffb0"
             color "#7a5cff"
         }
-        noise 0.13 type="white"
-        saturation 0.85
+        transmit { saturation 0.85; noise 0.13 type="white"; tint; }
         backdrop-blur false
         jelly-flex 0.0066
         jelly-ripple 0.23

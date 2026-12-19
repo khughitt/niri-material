@@ -113,8 +113,8 @@ KITTY=(kitty -o cursor_blink_interval=0 -o cursor_stop_blinking_after=0 -o backg
 kdl_args() { local a out=; for a in "$@"; do out+="\"$a\" "; done; echo "$out"; }
 
 # Glass of the two live definitions, pinned; aurora is appended per fixture.
-ACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 31.2; attenuation-color "#152F30"; attenuation-distance 16; chromatic-aberration 0.36; distortion 0 scale=0.09; anisotropic-blur 0; roughness 0.24; iridescence 0; noise 0.03 type="white"; saturation 0.95; backdrop-blur true; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
-INACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 49.5; attenuation-color "#0C1314"; attenuation-distance 28; chromatic-aberration 0.34; distortion 0.42 scale=0.08; anisotropic-blur 0; roughness 0.03; iridescence 0; noise 0.03 type="white"; saturation 0.8; backdrop-blur false; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
+ACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 31.2; attenuation-color "#152F30"; attenuation-distance 16; chromatic-aberration 0.36; distortion 0 scale=0.09; anisotropic-blur 0; roughness 0.24; iridescence 0; transmit { saturation 0.95; noise 0.03 type="white"; tint; }; backdrop-blur true; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
+INACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 49.5; attenuation-color "#0C1314"; attenuation-distance 28; chromatic-aberration 0.34; distortion 0.42 scale=0.08; anisotropic-blur 0; roughness 0.03; iridescence 0; transmit { saturation 0.8; noise 0.03 type="white"; tint; }; backdrop-blur false; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
 AURORA_OFF='aurora 0 { drift-hz 4; color "#3dffb0"; color "#7a5cff"; };'
 AURORA_PINNED='aurora 0.6 { drift-hz 0; color "#3dffb0"; color "#7a5cff"; };'
 response() {   # $1 = ring-beam-speed

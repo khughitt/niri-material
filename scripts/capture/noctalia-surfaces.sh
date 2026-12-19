@@ -115,8 +115,7 @@ GLASS='material "nsf-glass" {
         reflection 0.6
         edge-highlight 0
         iridescence 0
-        noise 0.03 type="white"
-        saturation 0.95
+        transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0156
         jelly-ripple 0.085

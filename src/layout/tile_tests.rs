@@ -6,7 +6,9 @@ use super::*;
 use crate::animation::Clock;
 use crate::layout::tests::{TestWindow, TestWindowParams};
 use crate::render_helpers::material::optics::{self, OpticFrame};
+use crate::render_helpers::material::test_chains;
 use crate::render_helpers::material::view::SwingFrom;
+use crate::render_helpers::shaders::material_programs::MaterialShape;
 use crate::window::ResolvedWindowRules;
 
 fn options_for(glass: niri_config::ResolvedGlass, blur: niri_config::Blur) -> Options {
@@ -55,7 +57,8 @@ fn post_uniforms(options: &Options) -> Vec<smithay::backend::renderer::gles::Uni
         blur: &options.blur,
         seed: 0.,
     };
-    optics::values(&resolved.material.glass, &frame)
+    let glass = &resolved.material.glass;
+    optics::values(glass, &frame, &MaterialShape::from_chains(&glass.chains))
 }
 
 /// Slot 0 of a four-slot optic uniform (the noise layers).
@@ -133,8 +136,23 @@ fn material_postprocess_follows_effective_backdrop_blur() {
     }
 }
 
+/// A uniform's value when the material's shape declares it.
+fn uploaded(
+    uniforms: &[smithay::backend::renderer::gles::Uniform<'static>],
+    name: &str,
+) -> Option<f32> {
+    use smithay::backend::renderer::gles::UniformValue;
+    uniforms
+        .iter()
+        .find(|u| u.name == name)
+        .map(|u| match u.value {
+            UniformValue::_1f(v) | UniformValue::_4f(v, _, _, _) => v,
+            ref other => panic!("{name}: {other:?}"),
+        })
+}
+
 #[test]
-fn written_noise_and_saturation_resolve_independently_of_each_other_and_of_blur() {
+fn written_noise_and_saturation_resolve_independently_of_blur() {
     // Non-neutral globals so "inherited" and "neutral" are distinguishable
     // from "written", and so an explicit neutral value is visibly a choice.
     let global = niri_config::Blur {
@@ -146,34 +164,48 @@ fn written_noise_and_saturation_resolve_independently_of_each_other_and_of_blur(
         off: true,
         ..global
     };
-    // (written noise, written saturation, backdrop-blur, blur block, expected pair)
-    for (noise, saturation, backdrop_blur, blur, expected) in [
+    let both = "transmit { saturation 0.5; noise 0.3; tint; }";
+    // (chains, backdrop-blur, blur block, uploaded slot-0 noise and saturation)
+    for (chains, backdrop_blur, blur, expected) in [
         // both written: the pair survives every switch
-        (Some(0.3), Some(0.5), true, global, (0.3, 0.5)),
-        (Some(0.3), Some(0.5), false, global, (0.3, 0.5)),
-        (Some(0.3), Some(0.5), true, global_off, (0.3, 0.5)),
-        // both omitted: today's inheritance
-        (None, None, true, global, (0.02, 1.5)),
-        (None, None, false, global, (0., 1.)),
-        (None, None, true, global_off, (0., 1.)),
-        // one written, one omitted: each side decided on its own
-        (Some(0.3), None, true, global, (0.3, 1.5)),
-        (Some(0.3), None, false, global, (0.3, 1.)),
-        (None, Some(0.5), true, global, (0.02, 0.5)),
-        (None, Some(0.5), false, global, (0., 0.5)),
+        (both, true, global, (Some(0.3), Some(0.5))),
+        (both, false, global, (Some(0.3), Some(0.5))),
+        (both, true, global_off, (Some(0.3), Some(0.5))),
+        // no block: today's inheritance
+        ("", true, global, (Some(0.02), Some(1.5))),
+        ("", false, global, (Some(0.), Some(1.))),
+        ("", true, global_off, (Some(0.), Some(1.))),
+        // a noise stage written in another chain: the absent transmit block
+        // supplies saturation, which inherits, and no noise layer
+        ("film { noise 0.3; }", true, global, (Some(0.3), Some(1.5))),
+        ("film { noise 0.3; }", false, global, (Some(0.3), Some(1.))),
+        ("source { noise 0.3; }", true, global, (None, Some(1.5))),
+        // a written transmit block inherits nothing: a stage it leaves out
+        // is not in the chain, and its uniform is not uploaded
+        (
+            "transmit { saturation 0.5; tint; }",
+            true,
+            global,
+            (None, Some(0.5)),
+        ),
+        (
+            "transmit { noise 0.3; tint; }",
+            true,
+            global,
+            (Some(0.3), None),
+        ),
+        ("transmit { tint; }", true, global, (None, None)),
         // explicit neutral beats non-neutral globals
-        (Some(0.), Some(1.), true, global, (0., 1.)),
+        (
+            "transmit { saturation 1; noise 0; tint; }",
+            true,
+            global,
+            (Some(0.), Some(1.)),
+        ),
     ] {
         let options = options_for(
             niri_config::ResolvedGlass {
-                noise: noise.map_or_else(niri_config::ResolvedNoise::default, |amount| {
-                    niri_config::ResolvedNoise::single(
-                        amount,
-                        niri_config::NoiseType::White,
-                        niri_config::NoiseSite::Glass,
-                    )
-                }),
-                saturation: niri_config::ResolvedSaturation { amount: saturation },
+                chains: test_chains(chains),
                 backdrop_blur,
                 ..Default::default()
             },
@@ -182,11 +214,11 @@ fn written_noise_and_saturation_resolve_independently_of_each_other_and_of_blur(
         let uniforms = post_uniforms(&options);
         assert_eq!(
             (
-                uniform_slot0(&uniforms, "mat_noise"),
-                uniform_f32(&uniforms, "mat_saturation")
+                uploaded(&uniforms, "mat_noise"),
+                uploaded(&uniforms, "mat_saturation")
             ),
             expected,
-            "noise {noise:?} saturation {saturation:?} backdrop {backdrop_blur} off {}",
+            "{chains:?} backdrop {backdrop_blur} off {}",
             blur.off
         );
     }
@@ -211,13 +243,12 @@ fn noise_type_reaches_the_render_config_regardless_of_blur() {
             niri_config::Blur::default(),
         ),
     ] {
+        let name = niri_config::NoiseType::NAMES[noise_type as usize];
         let options = options_for(
             niri_config::ResolvedGlass {
-                noise: niri_config::ResolvedNoise::single(
-                    0.3,
-                    noise_type,
-                    niri_config::NoiseSite::Glass,
-                ),
+                chains: test_chains(&format!(
+                    "transmit {{ saturation 1; noise 0.3 type=\"{name}\"; tint; }}"
+                )),
                 backdrop_blur,
                 ..Default::default()
             },

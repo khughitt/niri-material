@@ -1,17 +1,22 @@
 //! Optics: the self-contained stages of the glass pipeline, renderer side.
 //!
-//! `OPTICS` registers the public v1 optics and their timed uniform values.
-//! `FIXED_STAGES` adds shader source and exclusively owned static uniforms.
-//! The fixed stages have no independent redraw deadlines.
+//! `OPTICS` registers the public optics and their timed uniform values: an
+//! inventory, not an order. The colour stages among them (`saturation`,
+//! `noise`, `tint`) run in the order a material's chains give, and a program
+//! carries only the ones its shape uses; the others sit at fixed places in the
+//! skeleton. `FIXED_STAGES` adds shader source and exclusively owned static
+//! uniforms. The fixed stages have no independent redraw deadlines.
 //! Stages: `docs/materials/render-pipeline.md`.
 
 use std::time::Duration;
 
+use niri_config::material::chains::StageKind;
 use niri_config::signal::SignalMotionPolicy;
 use niri_config::{Blur, ResolvedGlass};
 use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
 
 use crate::activity::OpticTime;
+use crate::render_helpers::shaders::material_programs::MaterialShape;
 
 pub mod aurora;
 pub mod edge_highlight;
@@ -19,6 +24,7 @@ pub mod iridescence;
 pub mod noise;
 pub mod reflection;
 pub mod saturation;
+pub mod tint;
 
 /// One pipeline stage. Implemented on a marker type per optic; the resolved
 /// configuration arrives as `ResolvedGlass`, which owns every optic's state.
@@ -32,6 +38,9 @@ pub trait Optic {
     const GLSL: &'static str;
     /// The uniforms the GLSL declares, in declaration order.
     const UNIFORMS: &'static [(&'static str, UniformType)];
+    /// The colour stage this optic is, when it is one: a program carries its
+    /// GLSL and uniforms only when the program's shape uses that stage.
+    const COLOUR: Option<StageKind> = None;
     /// This frame's uniforms, one per entry of `UNIFORMS`, in the same order.
     fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>>;
     /// The next instant `values` changes with no config change, as a logical
@@ -62,6 +71,7 @@ pub struct OpticEntry {
     pub name: &'static str,
     pub glsl: &'static str,
     pub uniforms: &'static [(&'static str, UniformType)],
+    pub colour: Option<StageKind>,
     pub values: fn(&ResolvedGlass, &OpticFrame<'_>) -> Vec<Uniform<'static>>,
     pub next_change: fn(&ResolvedGlass, &OpticFrame<'_>) -> Option<Duration>,
 }
@@ -72,16 +82,24 @@ impl OpticEntry {
             name: O::NAME,
             glsl: O::GLSL,
             uniforms: O::UNIFORMS,
+            colour: O::COLOUR,
             values: O::values,
             next_change: O::next_change,
         }
     }
+
+    /// Whether a program of `shape` carries this optic: every optic that is
+    /// not a colour stage, and the colour stages the shape uses.
+    pub fn in_shape(&self, shape: &MaterialShape) -> bool {
+        self.colour.is_none_or(|kind| shape.uses(kind))
+    }
 }
 
-/// The optics in render order.
+/// The optics, in `niri_config::material::optics::ORDER`.
 pub static OPTICS: &[OpticEntry] = &[
     OpticEntry::of::<saturation::SaturationOptic>(),
     OpticEntry::of::<noise::NoiseOptic>(),
+    OpticEntry::of::<tint::TintOptic>(),
     OpticEntry::of::<aurora::AuroraOptic>(),
     OpticEntry::of::<reflection::ReflectionOptic>(),
     OpticEntry::of::<edge_highlight::EdgeHighlightOptic>(),
@@ -121,11 +139,6 @@ pub(crate) static FIXED_STAGES: &[FixedStage] = &[
             name: "mat_anisotropic_blur",
             value: |g| g.anisotropic_blur as f32,
         }],
-    },
-    FixedStage {
-        name: "tint",
-        glsl: include_str!("../../shaders/material/tint.frag"),
-        uniforms: &[],
     },
     FixedStage {
         name: "ring",
@@ -172,10 +185,12 @@ pub(crate) fn fixed_uniform_values(
     })
 }
 
-/// Every optic's uniform names, in `OPTICS` order, for the program.
-pub fn uniform_names() -> Vec<UniformName<'static>> {
+/// The uniform names of the optics a program of `shape` carries, in `OPTICS`
+/// order.
+pub fn uniform_names(shape: &MaterialShape) -> Vec<UniformName<'static>> {
     OPTICS
         .iter()
+        .filter(|entry| entry.in_shape(shape))
         .flat_map(|entry| {
             entry
                 .uniforms
@@ -185,10 +200,16 @@ pub fn uniform_names() -> Vec<UniformName<'static>> {
         .collect()
 }
 
-/// Every optic's uniform values for this frame, in `OPTICS` order.
-pub fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
+/// This frame's uniform values for the optics a program of `shape` carries,
+/// in `OPTICS` order: exactly the uniforms `uniform_names` declares.
+pub fn values(
+    glass: &ResolvedGlass,
+    ctx: &OpticFrame<'_>,
+    shape: &MaterialShape,
+) -> Vec<Uniform<'static>> {
     OPTICS
         .iter()
+        .filter(|entry| entry.in_shape(shape))
         .flat_map(|entry| (entry.values)(glass, ctx))
         .collect()
 }
@@ -220,12 +241,15 @@ pub(crate) fn next_change(
 
 #[cfg(test)]
 mod tests {
-    use niri_config::{
-        NoiseSite, NoiseType, ResolvedIridescence, ResolvedNoise, ResolvedSaturation,
-    };
+    use niri_config::ResolvedIridescence;
 
     use super::*;
     use crate::animation::Clock;
+    use crate::render_helpers::material::test_chains;
+
+    fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
+        super::values(glass, ctx, &MaterialShape::from_chains(&glass.chains))
+    }
 
     #[test]
     fn optic_settling_translates_deadline_and_suppresses_it_while_paused() {
@@ -295,8 +319,7 @@ mod tests {
                 drift_hz: 4.,
                 ..Default::default()
             },
-            saturation: ResolvedSaturation { amount: Some(0.7) },
-            noise: ResolvedNoise::single(0.2, NoiseType::White, NoiseSite::Glass),
+            chains: test_chains("transmit { saturation 0.7; noise 0.2; tint; }"),
             iridescence: ResolvedIridescence { amount: 0.8 },
             ..Default::default()
         };
@@ -431,5 +454,74 @@ mod tests {
             values(&glass, &frame(&before_wrap)),
             values(&glass, &frame(&at_wrap))
         );
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use niri_config::Blur;
+
+    use super::*;
+    use crate::render_helpers::material::test_chains;
+
+    fn names(values: &[Uniform<'static>]) -> Vec<String> {
+        values.iter().map(|u| u.name.to_string()).collect()
+    }
+
+    #[test]
+    fn material_chain_program_values_are_the_uniforms_the_shape_declares() {
+        let blur = Blur::default();
+        let ctx = OpticFrame {
+            logical_now: Duration::ZERO,
+            motion: SignalMotionPolicy::Full,
+            animations_off: false,
+            backdrop_blur: true,
+            blur: &blur,
+            seed: 0.,
+        };
+        for chains in [
+            "",
+            "transmit { }",
+            "transmit { saturation 0.5; }",
+            "transmit { tint; }",
+            "transmit { tint; }\nfilm { noise 0.2; }",
+            "transmit { noise 0.1; tint; saturation 2; }\nfilm { noise 0.2; noise 0.1 slot=3; }",
+        ] {
+            let glass = ResolvedGlass {
+                chains: test_chains(chains),
+                ..Default::default()
+            };
+            let shape = MaterialShape::from_chains(&glass.chains);
+            let declared: Vec<String> = uniform_names(&shape)
+                .into_iter()
+                .map(|name| name.name.into_owned())
+                .collect();
+            assert_eq!(names(&values(&glass, &ctx, &shape)), declared, "{chains}");
+            assert_eq!(
+                declared.iter().any(|name| name == "mat_saturation"),
+                shape.uses(StageKind::Saturation),
+                "{chains}"
+            );
+            assert_eq!(
+                declared.iter().any(|name| name == "mat_noise"),
+                shape.uses(StageKind::Noise),
+                "{chains}"
+            );
+        }
+    }
+
+    #[test]
+    fn optics_and_the_placement_table_name_the_same_colour_stages() {
+        let colour: Vec<StageKind> = OPTICS.iter().filter_map(|entry| entry.colour).collect();
+        let placed: Vec<StageKind> = niri_config::PLACEMENTS
+            .iter()
+            .map(|placement| placement.kind)
+            .collect();
+        assert_eq!(colour, placed);
+        for entry in OPTICS {
+            if let Some(kind) = entry.colour {
+                assert_eq!(entry.name, kind.name());
+            }
+        }
     }
 }

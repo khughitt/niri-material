@@ -838,7 +838,7 @@ const SHEET_GLASS: &str = r##"
                 roughness 0.02
                 reflection 0.02
                 edge-highlight 0.18
-                saturation 0.85
+                transmit { saturation 0.85; noise 0; tint; }
                 backdrop-blur false
                 bevel 14
                 bevel-profile 1.4

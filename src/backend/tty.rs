@@ -67,6 +67,7 @@ use crate::frame_clock::FrameClock;
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
 use crate::render_helpers::renderer::AsGlesRenderer;
+use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, is_laptop_panel, logical_output, PanelOrientation};
 
@@ -842,6 +843,11 @@ impl Tty {
             }
             if let Some(src) = config.animations.window_open.custom_shader.as_deref() {
                 shaders::set_custom_open_program(gles_renderer, Some(src));
+            }
+            // Nothing draws before its programs exist. A legal shape that fails to compile
+            // is a renderer defect: its tiles draw without the material.
+            if let Err(err) = material_programs::prepare(gles_renderer, &config) {
+                error!("{err}");
             }
             drop(config);
 

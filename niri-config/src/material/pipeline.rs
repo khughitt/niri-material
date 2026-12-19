@@ -2,10 +2,13 @@
 //!
 //! Reference: `docs/materials/pipeline-schema.md`. The tables below are the renderer's statement of
 //! what runs where; tests pin them to `all_params()`, `ORDER`, the response
-//! block, and (in niri) the shader hook calls, and `resources/materials/
-//! pipeline.json` is generated from them.
+//! block, the colour chains' placement table, and (in niri) the shader hook
+//! calls, and `resources/materials/pipeline.json` is generated from them.
 
-use serde::Serialize;
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
+
+use super::chains::{self, StageKind, PLACEMENTS};
 
 /// The value that leaves a site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -90,12 +93,6 @@ pub struct OpticRef {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Selector {
-    pub param: &'static str,
-    pub variant: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Stage {
     pub id: &'static str,
     pub site: &'static str,
@@ -108,9 +105,21 @@ pub struct Stage {
     pub responses: &'static [&'static str],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub optic: Option<OpticRef>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub selector: Option<Selector>,
     pub animated: bool,
+}
+
+/// The hook of a colour stage's optic: one function a chain calls in the
+/// order the material gives.
+pub const COLOUR_HOOK: &str = "colour";
+
+impl Stage {
+    /// The chain placement of a colour stage, `None` for a fixed stage.
+    pub fn placement(&self) -> Option<&'static chains::Placement> {
+        let optic = self.optic.filter(|optic| optic.hook == COLOUR_HOOK)?;
+        PLACEMENTS
+            .iter()
+            .find(|placement| placement.kind.name() == optic.name)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -149,11 +158,22 @@ const fn site(
     }
 }
 
+/// A site that is a colour chain: a material orders the colour stages in it.
+const fn chain(site: chains::Site, carrier: Carrier, coverage: Coverage, cost: Cost) -> Site {
+    Site {
+        id: site.name(),
+        carrier,
+        law: Law::Sequence,
+        orderable: true,
+        coverage,
+        cost,
+    }
+}
+
 pub static SITES: &[Site] = &[
-    site(
-        "source",
+    chain(
+        chains::Site::Source,
         Carrier::Texture,
-        Law::Sequence,
         Coverage::Backdrop,
         Cost::Cached,
     ),
@@ -171,17 +191,9 @@ pub static SITES: &[Site] = &[
         Coverage::Glass,
         Cost::Fragment,
     ),
-    site(
-        "behind",
+    chain(
+        chains::Site::Transmit,
         Carrier::Linear,
-        Law::Sequence,
-        Coverage::Glass,
-        Cost::Fragment,
-    ),
-    site(
-        "attenuation",
-        Carrier::Linear,
-        Law::Product,
         Coverage::Glass,
         Cost::Fragment,
     ),
@@ -213,10 +225,9 @@ pub static SITES: &[Site] = &[
         Coverage::Glass,
         Cost::Fragment,
     ),
-    site(
-        "post",
+    chain(
+        chains::Site::Film,
         Carrier::Encoded,
-        Law::Sequence,
         Coverage::Glass,
         Cost::Fragment,
     ),
@@ -247,7 +258,6 @@ const fn stage(
         reads,
         responses,
         optic,
-        selector: None,
         animated,
     }
 }
@@ -260,21 +270,10 @@ const fn optic(name: &'static str, hook: &'static str) -> Option<OpticRef> {
     })
 }
 
-const fn effect_optic(name: &'static str, hook: &'static str) -> Option<OpticRef> {
-    Some(OpticRef {
-        name,
-        hook,
-        program: Program::Effect,
-    })
-}
-
-/// A stage active only while an enum parameter picks it
-/// (`docs/materials/pipeline-schema.md#stages`).
-const fn select(stage: Stage, param: &'static str, variant: &'static str) -> Stage {
-    Stage {
-        selector: Some(Selector { param, variant }),
-        ..stage
-    }
+/// A colour stage's optic. The record sits at its canonical site; the chain
+/// placement table says where else it may be written.
+const fn colour(kind: StageKind) -> Option<OpticRef> {
+    optic(kind.name(), COLOUR_HOOK)
 }
 
 const RING_RESPONSES: &[&str] = &[
@@ -323,22 +322,9 @@ const VIEW_RESPONSES: &[&str] = &["view-tilt", "view-tilt-settle", "view-distanc
 
 /// The stages in pipeline order (`docs/materials/pipeline-schema.md#stages`): impulse-driven and
 /// presence-driven stages are animated and list the responses that drive them, and every taps stage
-/// reads the prefilter controls.
+/// reads the prefilter controls. A colour stage has one record, at its canonical site `transmit`
+/// in the default chain's order; a material's chains decide where and in what order it runs.
 pub static STAGES: &[Stage] = &[
-    select(
-        stage(
-            "backdrop-grain",
-            "source",
-            Scope::Output,
-            &[],
-            &["noise", "noise type=", "noise site=", "noise scale="],
-            &[],
-            effect_optic("noise", "source"),
-            false,
-        ),
-        "noise site=",
-        "backdrop",
-    ),
     stage(
         "blur",
         "source",
@@ -459,38 +445,34 @@ pub static STAGES: &[Stage] = &[
     ),
     stage(
         "saturation",
-        "behind",
+        "transmit",
         Scope::Material,
         &["saturation"],
         &["saturation", "blur saturation", "backdrop-blur"],
         &[],
-        optic("saturation", "behind"),
+        colour(StageKind::Saturation),
         false,
     ),
-    select(
-        stage(
+    stage(
+        "noise",
+        "transmit",
+        Scope::Material,
+        &["noise", "noise type=", "noise scale=", "noise slot="],
+        &[
             "noise",
-            "behind",
-            Scope::Material,
-            &["noise", "noise type=", "noise site=", "noise scale="],
-            &[
-                "noise",
-                "noise type=",
-                "noise site=",
-                "noise scale=",
-                "blur noise",
-                "backdrop-blur",
-            ],
-            &[],
-            optic("noise", "behind"),
-            false,
-        ),
-        "noise site=",
-        "glass",
+            "noise type=",
+            "noise scale=",
+            "noise slot=",
+            "blur noise",
+            "backdrop-blur",
+        ],
+        &[],
+        colour(StageKind::Noise),
+        false,
     ),
     stage(
         "tint",
-        "attenuation",
+        "transmit",
         Scope::Material,
         &["attenuation-color", "attenuation-distance"],
         &[
@@ -502,7 +484,7 @@ pub static STAGES: &[Stage] = &[
             "bevel-profile",
         ],
         &["accent-tint", "accent"],
-        None,
+        colour(StageKind::Tint),
         true,
     ),
     stage(
@@ -537,7 +519,7 @@ pub static STAGES: &[Stage] = &[
             "thickness",
         ],
         &[],
-        optic("aurora", "within"),
+        optic("aurora", "light"),
         true,
     ),
     stage(
@@ -637,20 +619,6 @@ pub static STAGES: &[Stage] = &[
         None,
         false,
     ),
-    select(
-        stage(
-            "film-grain",
-            "post",
-            Scope::Material,
-            &[],
-            &["noise", "noise type=", "noise site=", "noise scale="],
-            &[],
-            optic("noise", "post"),
-            false,
-        ),
-        "noise site=",
-        "film",
-    ),
     stage(
         "effect-saturation",
         "background-effect",
@@ -682,125 +650,70 @@ pub static INTERACTIONS: &[Interaction] = &[
     },
 ];
 
-/// The selector rules (`docs/materials/pipeline-schema.md#invariants`): a selector names an `Enum`
-/// parameter the stage owns or reads and one of its variants; across the
-/// stages that select on one parameter, every variant selects exactly one
-/// stage and every stage is the same optic. Checked on `STAGES` by a test,
-/// and on fixtures so the negatives are proven while `STAGES` has none.
-pub fn check_selectors(stages: &[Stage], specs: &[super::params::ParamSpec]) -> Result<(), String> {
-    use std::collections::BTreeMap;
+/// A stage as the file carries it: a colour stage adds where it may be
+/// written and how many of it one material may hold, from the chain table.
+#[derive(Serialize)]
+struct StageRecord {
+    #[serde(flatten)]
+    stage: &'static Stage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placements: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instances: Option<usize>,
+}
 
-    use super::params::ParamKind;
+/// The default order of each chain, as optic ids keyed by site id.
+struct DefaultChains;
 
-    let mut by_param: BTreeMap<&str, Vec<&Stage>> = BTreeMap::new();
-    for stage in stages {
-        let Some(selector) = stage.selector else {
-            continue;
-        };
-        let spec = specs
-            .iter()
-            .find(|spec| spec.node == selector.param)
-            .ok_or_else(|| {
-                format!(
-                    "{}: selector names unknown parameter {}",
-                    stage.id, selector.param
-                )
-            })?;
-        let ParamKind::Enum { variants, .. } = &spec.kind else {
-            return Err(format!(
-                "{}: selector {} is not an enum parameter",
-                stage.id, selector.param
-            ));
-        };
-        if !variants.contains(&selector.variant) {
-            return Err(format!(
-                "{}: {} has no variant {}",
-                stage.id, selector.param, selector.variant
-            ));
-        }
-        if !stage.owns.contains(&selector.param) && !stage.reads.contains(&selector.param) {
-            return Err(format!(
-                "{}: selector parameter {} must be in owns or reads",
-                stage.id, selector.param
-            ));
-        }
-        if stage.optic.is_none() {
-            return Err(format!(
-                "{}: a selected stage must be an optic stage",
-                stage.id
-            ));
-        }
-        by_param.entry(selector.param).or_default().push(stage);
-    }
-    for (param, selected) in by_param {
-        let spec = specs
-            .iter()
-            .find(|spec| spec.node == param)
-            .expect("checked above");
-        let ParamKind::Enum { variants, .. } = &spec.kind else {
-            unreachable!()
-        };
-        for variant in *variants {
-            let ids: Vec<&str> = selected
+impl Serialize for DefaultChains {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(chains::Site::ALL.len()))?;
+        for site in chains::Site::ALL {
+            let order: Vec<&str> = chains::default_order(site)
                 .iter()
-                .filter(|stage| stage.selector.map(|s| s.variant) == Some(*variant))
-                .map(|stage| stage.id)
+                .map(|kind| kind.name())
                 .collect();
-            if ids.len() > 1 {
-                return Err(format!(
-                    "{param}: variant {variant} selects two stages ({})",
-                    ids.join(", ")
-                ));
-            }
+            map.serialize_entry(site.name(), &order)?;
         }
-        let missing: Vec<&str> = variants
-            .iter()
-            .copied()
-            .filter(|variant| {
-                !selected
-                    .iter()
-                    .any(|stage| stage.selector.map(|s| s.variant) == Some(*variant))
-            })
-            .collect();
-        if !missing.is_empty() {
-            return Err(format!(
-                "{param}: variants {} select no stage",
-                missing.join(", ")
-            ));
-        }
-        let mut optics: Vec<&str> = selected
-            .iter()
-            .filter_map(|stage| stage.optic.map(|o| o.name))
-            .collect();
-        optics.sort_unstable();
-        optics.dedup();
-        if optics.len() > 1 {
-            return Err(format!(
-                "{param}: its stages belong to two optics ({})",
-                optics.join(", ")
-            ));
-        }
+        map.end()
     }
-    Ok(())
 }
 
 #[derive(Serialize)]
 struct Schema {
     version: u32,
     sites: &'static [Site],
-    stages: &'static [Stage],
+    stages: Vec<StageRecord>,
     interactions: &'static [Interaction],
+    chains: DefaultChains,
 }
 
-/// The schema as `resources/materials/pipeline.json` carries it: version 1,
-/// the three tables verbatim, pretty-printed with a trailing newline so the
-/// file is stable across regenerations.
+/// The schema's version: 2 since sites `behind` and `attenuation` became
+/// `transmit`, `post` became `film`, and selectors gave way to placements.
+pub const VERSION: u32 = 2;
+
+/// The schema as `resources/materials/pipeline.json` carries it: the three
+/// tables, each colour stage's placements and instance limit, and the default
+/// chains, pretty-printed with a trailing newline so the file is stable
+/// across regenerations.
 pub fn render_schema() -> String {
     let schema = Schema {
-        version: 1,
+        version: VERSION,
         sites: SITES,
-        stages: STAGES,
+        stages: STAGES
+            .iter()
+            .map(|stage| {
+                let placement = stage.placement();
+                StageRecord {
+                    stage,
+                    placements: placement
+                        .map(|placement| placement.sites.iter().map(|site| site.name()).collect()),
+                    instances: placement.map(|placement| placement.instances),
+                }
+            })
+            .collect(),
         interactions: INTERACTIONS,
+        chains: DefaultChains,
     };
     let mut out = serde_json::to_string_pretty(&schema).expect("the schema serializes");
     out.push('\n');
@@ -1038,7 +951,9 @@ mod tests {
     }
 
     #[test]
-    fn optic_stages_follow_the_registry_within_each_program_and_site() {
+    fn optic_stages_and_the_registry_name_the_same_optics() {
+        // Membership only: `ORDER` is an inventory, and a colour stage's
+        // order is its chain's.
         for name in ORDER {
             assert!(
                 STAGES
@@ -1047,7 +962,7 @@ mod tests {
                 "optic {name} has no stage"
             );
         }
-        let mut pairs = HashSet::new();
+        let mut seen = HashSet::new();
         for stage in STAGES {
             if let Some(optic) = stage.optic {
                 assert!(
@@ -1057,33 +972,110 @@ mod tests {
                     optic.name
                 );
                 assert!(
-                    pairs.insert((optic.name, optic.hook)),
-                    "{}: ({}, {}) appears twice",
+                    seen.insert(optic.name),
+                    "{}: optic {} has two stages",
                     stage.id,
-                    optic.name,
+                    optic.name
+                );
+                assert_eq!(optic.program, Program::Material, "{}", stage.id);
+                assert!(
+                    [COLOUR_HOOK, "light", "specular"].contains(&optic.hook),
+                    "{}: unknown hook {}",
+                    stage.id,
                     optic.hook
                 );
             }
         }
-        // Within one (program, site), optic stages keep ORDER relative to one another.
-        let mut groups: HashMap<(Program, &str), Vec<usize>> = HashMap::new();
-        for stage in STAGES {
-            if let Some(optic) = stage.optic {
-                let rank = ORDER.iter().position(|n| *n == optic.name).unwrap();
-                groups
-                    .entry((optic.program, stage.site))
-                    .or_default()
-                    .push(rank);
-            }
-        }
-        for ((program, site), ranks) in groups {
-            let mut sorted = ranks.clone();
-            sorted.sort_unstable();
+    }
+
+    #[test]
+    fn colour_stage_records_follow_the_chain_table() {
+        use crate::material::chains::{default_order, Site as ChainSite, PLACEMENTS};
+
+        // Every entry of the placement table is one colour stage record,
+        // named for its optic, at the canonical site.
+        for placement in PLACEMENTS {
+            let name = placement.kind.name();
+            let stage = STAGES
+                .iter()
+                .find(|s| s.id == name)
+                .unwrap_or_else(|| panic!("no stage record for {name}"));
+            assert_eq!(stage.site, "transmit", "{name}");
             assert_eq!(
-                ranks, sorted,
-                "optic stages at ({program:?}, {site}) are out of ORDER"
+                stage.optic,
+                Some(OpticRef {
+                    name,
+                    hook: COLOUR_HOOK,
+                    program: Program::Material,
+                }),
+                "{name}"
             );
+            assert_eq!(stage.placement(), Some(placement), "{name}");
         }
+        // And no other stage is a colour stage.
+        let colour: Vec<&str> = STAGES
+            .iter()
+            .filter(|s| s.placement().is_some())
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(colour, ["saturation", "noise", "tint"]);
+        assert_eq!(
+            colour,
+            default_order(ChainSite::Transmit)
+                .iter()
+                .map(|kind| kind.name())
+                .collect::<Vec<_>>(),
+            "the records sit in the default chain's order"
+        );
+
+        // The orderable sites are exactly the chains.
+        let orderable: Vec<&str> = SITES.iter().filter(|s| s.orderable).map(|s| s.id).collect();
+        assert_eq!(
+            orderable,
+            ChainSite::ALL.map(|site| site.name()),
+            "orderable sites are the three chains, in pipeline order"
+        );
+        for site in SITES.iter().filter(|s| s.orderable) {
+            assert_eq!(site.law, Law::Sequence, "{}", site.id);
+        }
+
+        // What the file carries for them.
+        let value: serde_json::Value = serde_json::from_str(&render_schema()).unwrap();
+        let record = |id: &str| {
+            value["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            record("noise")["placements"],
+            serde_json::json!(["source", "transmit", "film"])
+        );
+        assert_eq!(record("noise")["instances"], 4);
+        for id in ["saturation", "tint"] {
+            assert_eq!(record(id)["placements"], serde_json::json!(["transmit"]));
+            assert_eq!(record(id)["instances"], 1, "{id}");
+        }
+        for stage in STAGES.iter().filter(|s| s.placement().is_none()) {
+            let record = record(stage.id);
+            assert!(record.get("placements").is_none(), "{}", stage.id);
+            assert!(record.get("instances").is_none(), "{}", stage.id);
+        }
+        assert_eq!(
+            value["chains"],
+            serde_json::json!({
+                "source": [],
+                "transmit": ["saturation", "noise", "tint"],
+                "film": [],
+            })
+        );
+        // The chains object lists the sites in pipeline order.
+        let text = render_schema();
+        let at = |key: &str| text.rfind(&format!("\"{key}\": [")).unwrap();
+        assert!(at("source") < at("transmit") && at("transmit") < at("film"));
     }
 
     #[test]
@@ -1100,103 +1092,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn todays_stages_pass_the_selector_rules() {
-        check_selectors(STAGES, &all_params()).unwrap();
-    }
-
-    /// A stage selected by `noise type=`; the fixtures below break one rule each.
-    const fn selected(id: &'static str, variant: &'static str, optic_name: &'static str) -> Stage {
-        Stage {
-            id,
-            site: "behind",
-            scope: Scope::Material,
-            owns: &[],
-            reads: &["noise type="],
-            responses: &[],
-            optic: Some(OpticRef {
-                name: optic_name,
-                hook: "behind",
-                program: Program::Material,
-            }),
-            selector: Some(Selector {
-                param: "noise type=",
-                variant,
-            }),
-            animated: false,
-        }
-    }
-
-    #[test]
-    fn selector_rules_refuse_each_defect() {
-        let specs = all_params();
-        let complete = [
-            selected("a", "white", "noise"),
-            selected("b", "fine", "noise"),
-            selected("c", "lightness", "noise"),
-        ];
-        check_selectors(&complete, &specs).unwrap();
-
-        let missing = [selected("a", "white", "noise")];
-        assert_eq!(
-            check_selectors(&missing, &specs).unwrap_err(),
-            "noise type=: variants fine, lightness select no stage"
-        );
-
-        let twice = [
-            selected("a", "white", "noise"),
-            selected("b", "white", "noise"),
-            selected("c", "fine", "noise"),
-            selected("d", "lightness", "noise"),
-        ];
-        assert_eq!(
-            check_selectors(&twice, &specs).unwrap_err(),
-            "noise type=: variant white selects two stages (a, b)"
-        );
-
-        let mixed = [
-            selected("a", "white", "noise"),
-            selected("b", "fine", "saturation"),
-            selected("c", "lightness", "noise"),
-        ];
-        assert_eq!(
-            check_selectors(&mixed, &specs).unwrap_err(),
-            "noise type=: its stages belong to two optics (noise, saturation)"
-        );
-
-        let mut unknown = selected("a", "coarse", "noise");
-        unknown.id = "a";
-        assert_eq!(
-            check_selectors(&[unknown], &specs).unwrap_err(),
-            "a: noise type= has no variant coarse"
-        );
-
-        let mut not_enum = selected("a", "white", "noise");
-        not_enum.selector = Some(Selector {
-            param: "ior",
-            variant: "white",
-        });
-        not_enum.reads = &["ior"];
-        assert_eq!(
-            check_selectors(&[not_enum], &specs).unwrap_err(),
-            "a: selector ior is not an enum parameter"
-        );
-
-        let mut unread = selected("a", "white", "noise");
-        unread.reads = &[];
-        assert_eq!(
-            check_selectors(&[unread], &specs).unwrap_err(),
-            "a: selector parameter noise type= must be in owns or reads"
-        );
-
-        let mut plain = selected("a", "white", "noise");
-        plain.optic = None;
-        assert_eq!(
-            check_selectors(&[plain], &specs).unwrap_err(),
-            "a: a selected stage must be an optic stage"
-        );
     }
 
     #[test]
@@ -1233,59 +1128,51 @@ mod tests {
                 "source",
                 "normal",
                 "taps",
-                "behind",
-                "attenuation",
+                "transmit",
                 "within",
                 "specular",
                 "emissive",
                 "encode",
-                "post",
+                "film",
                 "background-effect",
             ]
         );
+        let at = |site: &str| -> Vec<&str> {
+            STAGES
+                .iter()
+                .filter(|s| s.site == site)
+                .map(|s| s.id)
+                .collect()
+        };
+        // The fixed stages of the source site; the source chain's noise
+        // layers are written ahead of them.
+        assert_eq!(at("source"), ["blur", "prefilter"]);
+        assert_eq!(at("transmit"), ["saturation", "noise", "tint"]);
         assert!(
-            SITES.iter().all(|s| !s.orderable),
-            "no site is orderable yet"
+            at("film").is_empty(),
+            "film holds only what a chain puts there"
         );
-        let behind: Vec<&str> = STAGES
+        let noise = STAGES.iter().find(|s| s.id == "noise").unwrap();
+        assert_eq!(
+            noise.owns,
+            ["noise", "noise type=", "noise scale=", "noise slot="]
+        );
+        let hooks: Vec<(&str, &str)> = STAGES
             .iter()
-            .filter(|s| s.site == "behind")
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(behind, ["saturation", "noise"]);
-        let selected: Vec<(&str, &str, &str)> = STAGES
-            .iter()
-            .filter_map(|s| s.selector.map(|sel| (s.id, sel.param, sel.variant)))
+            .filter_map(|s| s.optic.map(|o| (s.id, o.hook)))
             .collect();
         assert_eq!(
-            selected,
+            hooks,
             [
-                ("backdrop-grain", "noise site=", "backdrop"),
-                ("noise", "noise site=", "glass"),
-                ("film-grain", "noise site=", "film"),
+                ("saturation", "colour"),
+                ("noise", "colour"),
+                ("tint", "colour"),
+                ("aurora", "light"),
+                ("reflection", "specular"),
+                ("edge-highlight", "specular"),
+                ("iridescence", "specular"),
             ]
         );
-        let source: Vec<&str> = STAGES
-            .iter()
-            .filter(|s| s.site == "source")
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(source, ["backdrop-grain", "blur", "prefilter"]);
-        let post: Vec<&str> = STAGES
-            .iter()
-            .filter(|s| s.site == "post")
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(post, ["film-grain"]);
-        let film = STAGES.iter().find(|s| s.id == "film-grain").unwrap();
-        assert_eq!(film.optic.map(|o| o.program), Some(Program::Material));
-        let grain = STAGES.iter().find(|s| s.id == "backdrop-grain").unwrap();
-        assert_eq!(
-            grain.optic.map(|o| (o.program, o.hook)),
-            Some((Program::Effect, "source"))
-        );
-        assert_eq!(grain.scope, Scope::Output);
-        assert!(grain.owns.is_empty() && film.owns.is_empty());
         assert_eq!(INTERACTIONS.len(), 1);
         assert_eq!(
             (
@@ -1320,9 +1207,14 @@ mod tests {
         assert_eq!(once, render_schema(), "two renders are identical");
         assert!(once.ends_with('\n'));
         let value: serde_json::Value = serde_json::from_str(&once).unwrap();
-        assert_eq!(value["version"], 1);
+        assert_eq!(value["version"], 2);
+        assert_eq!(
+            value.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["chains", "interactions", "sites", "stages", "version"]
+        );
         assert_eq!(value["sites"][0]["id"], "source");
-        assert_eq!(value["sites"][0]["orderable"], false);
+        assert_eq!(value["sites"][0]["orderable"], true);
+        assert_eq!(value["sites"][1]["orderable"], false);
         let noise = value["stages"]
             .as_array()
             .unwrap()
@@ -1331,12 +1223,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             noise["optic"],
-            serde_json::json!({"name": "noise", "hook": "behind", "program": "material"})
+            serde_json::json!({"name": "noise", "hook": "colour", "program": "material"})
         );
-        assert_eq!(
-            noise["selector"],
-            serde_json::json!({"param": "noise site=", "variant": "glass"})
-        );
+        assert!(!once.contains("selector"), "selectors are gone");
+        assert!(!once.contains("noise site="), "so is the site parameter");
         let slab = value["stages"]
             .as_array()
             .unwrap()
@@ -1344,8 +1234,8 @@ mod tests {
             .find(|s| s["id"] == "slab")
             .unwrap();
         assert!(
-            slab.get("selector").is_none(),
-            "an unselected stage omits the field rather than writing null"
+            slab.get("optic").is_none(),
+            "a stage without an optic omits the field rather than writing null"
         );
         let encode = value["stages"]
             .as_array()

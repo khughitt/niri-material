@@ -70,8 +70,8 @@ lengths are logical pixels.
 | `saturation` | float | inherit | 0–3 | — |
 | `noise` | float | inherit | 0–1 | — |
 | `noise` `type=` | `white` / `fine` / `lightness` | `white` | — | — |
-| `noise` `site=` | `glass` / `backdrop` / `film` | `glass` | — | — |
 | `noise` `scale=` | float | 1 | 1–16 | px |
+| `noise` `slot=` | integer | automatic | 0–3 | — |
 | `aurora` | float | 0 | 0–1 | — |
 | `aurora` `drift-hz` | float | 4 | 0–30 | Hz |
 | `aurora` `color` | color | `#3dffb0` | any color | — |
@@ -162,19 +162,55 @@ strength — the amount of blur comes from the global `blur` block's `passes` an
 `offset`, shared with every other blur consumer. Setting `blur { off }`
 disables it along with all other blur, regardless of this parameter.
 
-`saturation` then glass-site `noise` transform the averaged backdrop before attenuation,
-through the `behind` hook. Their formulas run in sRGB (Oklab for lightness
-grain) and return linear light. Additive glint, reflection, edge highlight,
-ring, aurora and sweeps are not postprocessed; the bevel still transmits
-attenuated grain. A written
-value is a material optic and applies regardless of `backdrop-blur` and of
-`blur { off }`. An omitted
-value inherits the global `blur` block's `noise` or `saturation` while
-`backdrop-blur` is effective and is neutral otherwise (`noise 0`,
-`saturation 1`); each parameter decides on its own, so `blur { off }` and
-material opt-out neutralise only inherited values. Per-window
+The glass colours its light in three ordered chains. Each is a block under
+`glass` that holds colour stages:
+
+| Block | Runs on | Stages it may hold |
+| --- | --- | --- |
+| `source` | The output's shared backdrop buffers, before the Kawase blur and the roughness pyramids. | `noise` |
+| `transmit` | The averaged refracted backdrop, in linear light, before the interior and surface light is added. | `saturation`, `noise`, `tint` |
+| `film` | The finished encoded glass, after ring, aurora, glint and sweeps, on glass coverage only. | `noise` |
+
+```kdl
+glass {
+    transmit { saturation 0.9; noise 0.03 type="white"; tint; }
+    film { noise 0.02 type="fine"; }
+    source { noise 0.1 type="fine" scale=4; }
+}
+```
+
+A chain runs its stages in the order written. A stage sits on its own line
+or ends with `;`, the last one before `}` included. `saturation` and `tint`
+may appear once each, in `transmit`; `noise` may appear up to four times
+across the three blocks. A stage in a block that cannot hold it, a second
+`saturation` or `tint`, or a fifth `noise` refuses the config and names the
+chain and the stage (``transmit: at most 4 noise stages across `source`,
+`transmit` and `film`, found 5``). `noise` or `saturation` written directly
+under `glass`, and `noise site=`, refuse the config and name the block to
+write them in.
+
+Order changes the result. `transmit { saturation 0; tint; }` greys the
+backdrop and then tints it with the body; `transmit { tint; saturation 0; }`
+greys the tinted light. Noise before `tint` is attenuated with the backdrop;
+noise after it is not.
+
+An absent `transmit` block is `saturation`, `noise`, `tint`, with inherited
+values. Its `saturation` is the global `blur` block's while `backdrop-blur`
+is effective and 1 otherwise. Its `noise` stage exists only when the glass
+writes no `noise` in any block; it is white grain at scale 1 whose amount is
+the global `blur` block's `noise` while `backdrop-blur` is effective and 0
+otherwise. Each decides on its own, so `blur { off }` and material opt-out
+neutralise only inherited values. Absent `source` and `film` blocks are
+empty. A written block inherits nothing: it holds exactly the stages it
+lists, each with its written value, applied regardless of `backdrop-blur`
+and of `blur { off }`, and `transmit { }` is no stage at all. Per-window
 `background-effect` overrides remain independent and do not alter the
 material.
+
+The stages' formulas run in sRGB (Oklab for lightness grain) and return the
+carrier they were given. Additive glint, reflection, edge highlight, ring,
+aurora and sweeps are added after `transmit`, so only `film` grains them;
+the bevel still transmits attenuated grain.
 
 `noise` takes an optional `type="..."` property naming its grain. `white` is the
 original per-pixel uniform hash added equally to the three channels. `fine`
@@ -185,32 +221,41 @@ applies the `fine` value to Oklab lightness instead, so the backdrop's chroma
 and hue hold except where the result leaves the sRGB gamut and clamps. The
 type has no inheritance and an omitted type is `white`.
 
-`noise` also accepts `site="glass"` (default), `"backdrop"`, or `"film"`.
-`backdrop` grains the output's shared backdrop buffers before the Kawase
-blur and roughness pyramids. Every material placing noise there must agree on
-the ordered list of its backdrop layers (amount, type, scale); disagreement
-refuses the config and names both materials and both lists (`materials "a" and
-"b" place different noise at the backdrop ([0.3 fine], [0.1 fine]) ...`).
-Grain applies even with `blur { off }`; a window asking for a blurred
-`background-effect` also samples it. `film` grains the finished encoded glass
-after ring, aurora, glint and sweeps, on glass coverage only.
-[performance.md](performance.md) gives each site's cost.
+`scale=` is the grain's cell size in physical output pixels, 1 (the default,
+per-pixel grain) to 16; above 1 the grain is smooth value noise normalised so
+an amount means the same strength at every size.
 
-A material may write `noise` up to four times; each node is a layer with its
-own amount, `type=`, `site=` and `scale=`, and a fifth node refuses the
-config. Each site applies its layers in the order written; sites run backdrop,
-glass, film. `scale=` is the grain's cell size in physical output pixels, 1
-(the default, per-pixel grain) to 16; above 1 the grain is smooth value noise
-normalised so an amount means the same strength at every size. A layer's
-grain pattern follows its position: glass and film layers their position among
-the material's nodes, backdrop layers theirs among the backdrop layers. Layers
-in different positions get different patterns; the k-th backdrop layer shares
-its pattern with a glass or film layer in position k, which blur and
-refraction decorrelate.
-Independent white or fine layers of one type and size at one site, with
+Each noise layer has a seed slot, 0 to 3, that picks its grain pattern.
+`slot=` pins it; the other layers take the lowest free slots in reading
+order, `transmit`'s layers and then `film`'s. `transmit` and `film` share one
+set of slots, so no two of their layers have the same pattern. `source` has
+a set of its own: its layer on slot k shares its pattern with a `transmit`
+or `film` layer on slot k, which blur and refraction decorrelate. A slot
+written twice in one set refuses the config (``film: noise slot 1 is already
+used in `transmit` ``).
+
+`source` grains the output's shared backdrop buffers, so it is one setting
+per output: every material that writes `source` noise must write the same
+layers in the same order (amount, type, scale and slot); disagreement
+refuses the config and names both materials and both lists (``materials "a"
+and "b" write different `source` noise (...); source grain is one setting
+per output``). Source grain applies even with `blur { off }`; a window asking
+for a blurred `background-effect` also samples it.
+[performance.md](performance.md) gives each chain's cost.
+
+Independent white or fine layers of one type and size in one chain, with
 nothing clipping, have the variance of one layer of amount `sqrt(a² + b²)` but
 not its distribution, so they are close to redundant: layers are for
-different types, sites or sizes.
+different types, chains or sizes.
+
+A material's programs are generated for its chain shape: which stages its
+`transmit` and `film` hold, in which order, and each noise layer's slot.
+Stage values (amounts, `type=`, `scale=`) and the `source` chain are not part
+of the shape. A reload that changes only values reuses the programs it has;
+one that changes a shape compiles that shape's programs before the new
+configuration applies, and a shape the driver fails to compile rejects the
+reload like a parse error
+([render-pipeline.md](render-pipeline.md#programs-per-chain-shape)).
 
 `anisotropic-blur` instead smears the refraction itself along one axis.
 
@@ -241,29 +286,38 @@ corners add the drawn chamfer.
 The glass pipeline is a slab plus an ordered list of optics. Each optic owns
 its node, resolved values, uniforms, and GLSL stage. Its explicit neutral
 changes nothing; omission can instead inherit where stated below.
-Optics are listed in render order: `saturation`, `noise`, `aurora`, `reflection`,
-`edge-highlight`, `iridescence`.
+The colour stages `saturation`, `noise` and `tint` run where the chains
+place them; the other optics run at fixed places, in this order: `aurora`,
+`reflection`, `edge-highlight`, `iridescence`.
 Contributors: see `adding-an-optic.md`.
 
 ### saturation
 
-Stage 3a (`behind`). `saturation <amount>` mixes the encoded averaged backdrop
-toward its luma, then returns linear light before attenuation. Its explicit
-neutral is 1; 0 makes the backdrop grayscale, but tint and additive light can
-still colour the result. An omitted amount inherits
-the global `blur` block's `saturation` while backdrop blur is effective and
-resolves to 1 otherwise.
+A `transmit` stage. `saturation <amount>` mixes the encoded carrier toward
+its luma and returns linear light. Its neutral is 1; 0 makes the carrier
+grayscale, and a `tint` after it or additive light can still colour the
+result. The absent `transmit` block's saturation inherits the global `blur`
+block's `saturation` while backdrop blur is effective and resolves to 1
+otherwise.
 
 ### noise
 
-Stage 3b (`behind`) at `site="glass"`; a source grain pass at
-`site="backdrop"`; stage 9 (`post`) at `site="film"`.
-`noise <amount> type=<type> site=<site> scale=<px>`, up to four nodes, grains
-the selected carrier; `white`, `fine`, and `lightness` are described above.
-Its explicit neutral is amount 0, which keeps the node's slot. When no node is
-written, the amount inherits the global `blur` block's `noise` while backdrop
-blur is effective and resolves to 0 otherwise, as white grain at the glass
-site; a written node never inherits, and type, site and scale never do.
+A stage of any chain: `noise <amount> type=<type> scale=<px> slot=<n>`, up
+to four across a material's chains, grains the chain's carrier; `white`,
+`fine`, and `lightness` are described above. Its neutral is amount 0, which
+still holds its slot. The absent `transmit` block's noise, present only when
+the glass writes no noise anywhere, inherits the global `blur` block's
+`noise` while backdrop blur is effective and resolves to 0 otherwise, as
+white grain on slot 0; a written layer never inherits, and type, scale and
+slot never do.
+
+### tint
+
+A `transmit` stage with no value: `tint` multiplies the carrier by the
+body's Beer-Lambert transmittance, `attenuation-color ^ (L /
+attenuation-distance)` over the structural ray's path `L`. A `transmit`
+block without it passes the backdrop untinted; the reflection's piped
+edge-light term and the interior light keep the body colour.
 
 ### iridescence
 

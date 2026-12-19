@@ -1,4 +1,4 @@
-// Optic: aurora (render-pipeline.md within stage). Neutral at amount 0.
+// Optic: aurora (render-pipeline.md lights stage). Neutral at amount 0.
 // Uses snoise, snoiseJelly, and mat_jelly_seed from the prelude.
 uniform float mat_aurora;
 uniform float mat_aurora_phase;
@@ -13,7 +13,7 @@ const float AURORA_SCALE = 0.004;
 // about 5 px per second.
 const float AURORA_LOOP_RADIUS = 2.0;
 
-vec3 aurora_within(Frag f) {
+vec3 aurora_light(Frag f) {
     if (mat_aurora <= 0.0)
         return vec3(0.0);
     float ior = 1.0 + (mat_ior - 1.0) * mat_light_ior;

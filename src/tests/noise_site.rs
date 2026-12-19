@@ -1,10 +1,11 @@
 //! Noise placement (docs/materials/glass-optics.md#noise-placement): the
-//! three sites' identities, the backdrop grain's softening under blur, the
+//! three chains' identities, the backdrop grain's softening under blur, the
 //! coverage facts, and the damage contract, rendered in process through the
 //! headless GLES renderer under a frozen clock.
 
 use std::time::Duration;
 
+use niri_config::material::chains::Site;
 use niri_config::Config;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
@@ -24,10 +25,20 @@ const H: u16 = 240;
 const BEVEL: u16 = 12;
 const OFFSET: u16 = 6;
 
-/// `noise` lines for the focused material (`a`) and the second one (`b`).
+/// One chain block holding `layers` (`noise` stages, `;` between them). The
+/// transmit block writes the default's other stages around them; saturation
+/// is 1 in every case here, written or inherited neutral.
+fn chain(site: &str, layers: &str) -> String {
+    match site {
+        "transmit" => format!("transmit {{ saturation 1; {layers}; tint; }}"),
+        site => format!("{site} {{ {layers}; }}"),
+    }
+}
+
+/// Chain blocks for the focused material (`a`) and the second one (`b`).
 struct Look<'a> {
-    noise_a: &'a str,
-    noise_b: &'a str,
+    chains_a: &'a str,
+    chains_b: &'a str,
     ior: &'a str,
     backdrop_blur: bool,
     blur_passes: u8,
@@ -38,8 +49,8 @@ struct Look<'a> {
 impl Default for Look<'static> {
     fn default() -> Self {
         Self {
-            noise_a: "",
-            noise_b: "",
+            chains_a: "",
+            chains_b: "",
             ior: "1",
             backdrop_blur: false,
             blur_passes: 3,
@@ -48,7 +59,7 @@ impl Default for Look<'static> {
     }
 }
 
-fn glass(noise: &str, ior: &str, backdrop_blur: bool) -> String {
+fn glass(chains: &str, ior: &str, backdrop_blur: bool) -> String {
     format!(
         r##"
             glass {{
@@ -66,10 +77,9 @@ fn glass(noise: &str, ior: &str, backdrop_blur: bool) -> String {
                 backdrop-blur {backdrop_blur}
                 jelly-flex 0
                 jelly-ripple 0
-                saturation 1
                 aurora 0 {{ drift-hz 0; }}
                 iridescence 0
-                {noise}
+                {chains}
             }}
             response "default" {{ focus "none"; accent "none"; ring-beam-speed 0; }}
         "##
@@ -77,8 +87,8 @@ fn glass(noise: &str, ior: &str, backdrop_blur: bool) -> String {
 }
 
 fn config(look: &Look) -> Config {
-    let a = glass(look.noise_a, look.ior, look.backdrop_blur);
-    let b = glass(look.noise_b, look.ior, look.backdrop_blur);
+    let a = glass(look.chains_a, look.ior, look.backdrop_blur);
+    let b = glass(look.chains_b, look.ior, look.backdrop_blur);
     Config::parse_mem(&format!(
         r##"
         hotkey-overlay {{ skip-at-startup; }}
@@ -230,10 +240,10 @@ fn region_sd(a: &[u8], b: &[u8], rect: Rectangle<i32, Logical>) -> f64 {
 }
 
 #[test]
-fn omitted_site_equals_glass_pixel_for_pixel() {
+fn an_omitted_slot_equals_slot_zero_pixel_for_pixel() {
     for kind in ["white", "fine", "lightness"] {
         let omitted = Look {
-            noise_a: &format!("noise 0.3 type=\"{kind}\""),
+            chains_a: &chain("transmit", &format!("noise 0.3 type=\"{kind}\"")),
             ..Default::default()
         };
         let mut f = fixture(&omitted);
@@ -241,7 +251,7 @@ fn omitted_site_equals_glass_pixel_for_pixel() {
         reload(
             &mut f,
             &Look {
-                noise_a: &format!("noise 0.3 type=\"{kind}\" site=\"glass\""),
+                chains_a: &chain("transmit", &format!("noise 0.3 type=\"{kind}\" slot=0")),
                 ..Default::default()
             },
         );
@@ -249,15 +259,54 @@ fn omitted_site_equals_glass_pixel_for_pixel() {
         assert_eq!(diff(&a, &b), (0, 0), "{kind}");
     }
 }
+/// The legacy pair: one transmit layer and one source layer, neither with a slot. The source
+/// chain seeds apart from the material program's chains, so both take slot 0 of their own
+/// namespace, and the source layer on another slot is another pattern.
 #[test]
-fn amount_zero_is_neutral_at_every_site() {
+fn colour_chain_source_slots_a_transmit_and_a_source_layer_both_seed_from_zero() {
+    let pair = |transmit_slot: &str, source_slot: &str| {
+        format!(
+            "{}\nsource {{ noise 0.3 type=\"fine\"{source_slot}; }}",
+            chain(
+                "transmit",
+                &format!("noise 0.3 type=\"white\"{transmit_slot}")
+            )
+        )
+    };
+    fn look(chains_a: &str) -> Look<'_> {
+        Look {
+            chains_a,
+            ..Default::default()
+        }
+    }
+    let omitted = pair("", "");
+    let material = config(&look(&omitted)).materials[0].resolve();
+    let slots = |site| -> Vec<u8> { material.glass.chains.noise(site).map(|l| l.slot).collect() };
+    assert_eq!(slots(Site::Transmit), [0]);
+    assert_eq!(slots(Site::Source), [0]);
+
+    let mut f = fixture(&look(&omitted));
+    let (a, _) = render(&mut f);
+    reload(&mut f, &look(&pair(" slot=0", " slot=0")));
+    let (b, _) = render(&mut f);
+    assert_eq!(diff(&a, &b), (0, 0), "both omitted slots are slot 0");
+    reload(&mut f, &look(&pair("", " slot=1")));
+    let (c, _) = render(&mut f);
+    assert_ne!(diff(&a, &c), (0, 0), "the source layer on slot 1");
+    reload(&mut f, &look(&pair(" slot=1", "")));
+    let (d, _) = render(&mut f);
+    assert_ne!(diff(&a, &d), (0, 0), "the transmit layer on slot 1");
+}
+
+#[test]
+fn amount_zero_is_neutral_in_every_chain() {
     let mut f = fixture(&Look::default());
     let (none, _) = render(&mut f);
-    for site in ["glass", "backdrop", "film"] {
+    for site in ["transmit", "source", "film"] {
         reload(
             &mut f,
             &Look {
-                noise_a: &format!("noise 0 type=\"fine\" site=\"{site}\""),
+                chains_a: &chain(site, "noise 0 type=\"fine\""),
                 ..Default::default()
             },
         );
@@ -270,14 +319,14 @@ fn amount_zero_is_neutral_at_every_site() {
 fn film_equals_glass_on_the_face_within_one_code() {
     for kind in ["white", "fine", "lightness"] {
         let mut f = fixture(&Look {
-            noise_a: &format!("noise 0.3 type=\"{kind}\" site=\"glass\""),
+            chains_a: &chain("transmit", &format!("noise 0.3 type=\"{kind}\"")),
             ..Default::default()
         });
         let (glass, face) = render(&mut f);
         reload(
             &mut f,
             &Look {
-                noise_a: &format!("noise 0.3 type=\"{kind}\" site=\"film\""),
+                chains_a: &chain("film", &format!("noise 0.3 type=\"{kind}\"")),
                 ..Default::default()
             },
         );
@@ -301,14 +350,14 @@ fn film_equals_glass_on_the_face_within_one_code() {
 #[test]
 fn backdrop_equals_glass_on_the_face_at_blur_off_within_two_codes() {
     let mut f = fixture(&Look {
-        noise_a: "noise 0.3 type=\"fine\" site=\"glass\"",
+        chains_a: "transmit { saturation 1; noise 0.3 type=\"fine\"; tint; }",
         ..Default::default()
     });
     let (glass, face) = render(&mut f);
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.3 type=\"fine\" site=\"backdrop\"",
+            chains_a: "source { noise 0.3 type=\"fine\"; }",
             ..Default::default()
         },
     );
@@ -324,7 +373,7 @@ fn backdrop_equals_glass_on_the_face_at_blur_off_within_two_codes() {
 #[test]
 fn backdrop_grain_softens_under_three_blur_passes() {
     let sharp = Look {
-        noise_a: "noise 0.3 type=\"fine\" site=\"backdrop\"",
+        chains_a: "source { noise 0.3 type=\"fine\"; }",
         ..Default::default()
     };
     let mut f = fixture(&sharp);
@@ -361,7 +410,7 @@ fn backdrop_grain_softens_under_three_blur_passes() {
 #[test]
 fn backdrop_to_glass_reload_clears_the_grain() {
     let glass_look = Look {
-        noise_a: "noise 0.3 type=\"fine\" site=\"glass\"",
+        chains_a: "transmit { saturation 1; noise 0.3 type=\"fine\"; tint; }",
         ..Default::default()
     };
     let mut f = fixture(&glass_look);
@@ -369,7 +418,7 @@ fn backdrop_to_glass_reload_clears_the_grain() {
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.3 type=\"fine\" site=\"backdrop\"",
+            chains_a: "source { noise 0.3 type=\"fine\"; }",
             ..Default::default()
         },
     );
@@ -391,7 +440,7 @@ fn backdrop_grain_leaves_transparent_texels_alone() {
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.3 type=\"fine\" site=\"backdrop\"",
+            chains_a: "source { noise 0.3 type=\"fine\"; }",
             ..Default::default()
         },
     );
@@ -427,7 +476,7 @@ fn window_site_element_sees_backdrop_grain() {
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.3 type=\"fine\" site=\"backdrop\"",
+            chains_a: "source { noise 0.3 type=\"fine\"; }",
             ..plain
         },
     );
@@ -445,8 +494,8 @@ fn window_site_element_sees_backdrop_grain() {
 #[test]
 fn a_backdrop_only_reload_rerenders_the_unchanged_glass_window() {
     let look = Look {
-        noise_a: "noise 0.2 type=\"fine\" site=\"backdrop\"",
-        noise_b: "noise 0.1 type=\"fine\" site=\"glass\"",
+        chains_a: "source { noise 0.2 type=\"fine\"; }",
+        chains_b: "transmit { saturation 1; noise 0.1 type=\"fine\"; tint; }",
         ..Default::default()
     };
     let mut f = fixture(&look);
@@ -485,7 +534,7 @@ fn a_backdrop_only_reload_rerenders_the_unchanged_glass_window() {
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.4 type=\"fine\" site=\"backdrop\"",
+            chains_a: "source { noise 0.4 type=\"fine\"; }",
             ..look
         },
     );
@@ -504,9 +553,8 @@ fn a_backdrop_only_reload_rerenders_the_unchanged_glass_window() {
 #[test]
 fn a_backdrop_layer_scale_change_publishes_damage() {
     let look = Look {
-        noise_a: "noise 0.2 type=\"fine\" site=\"backdrop\"\n\
-                  noise 0.1 type=\"white\" site=\"backdrop\" scale=4",
-        noise_b: "noise 0.1 type=\"fine\" site=\"glass\"",
+        chains_a: "source { noise 0.2 type=\"fine\"; noise 0.1 type=\"white\" scale=4; }",
+        chains_b: "transmit { saturation 1; noise 0.1 type=\"fine\"; tint; }",
         ..Default::default()
     };
     let mut f = fixture(&look);
@@ -530,8 +578,7 @@ fn a_backdrop_layer_scale_change_publishes_damage() {
     reload(
         &mut f,
         &Look {
-            noise_a: "noise 0.2 type=\"fine\" site=\"backdrop\"\n\
-                      noise 0.1 type=\"white\" site=\"backdrop\" scale=8",
+            chains_a: "source { noise 0.2 type=\"fine\"; noise 0.1 type=\"white\" scale=8; }",
             ..look
         },
     );
@@ -545,4 +592,56 @@ fn a_backdrop_layer_scale_change_publishes_damage() {
         window_1, window_0,
         "the glass window's fingerprint carries the buffer's commit"
     );
+}
+
+/// The source grain's change detection end to end: equal layers publish
+/// nothing, and the same layers on other seeds or in the other order are a
+/// change the effect buffer regrains for.
+#[test]
+fn colour_chain_source_slots_reload_publishes_only_a_changed_order_or_seed() {
+    let look = |chains_a| Look {
+        chains_a,
+        ..Default::default()
+    };
+    let pinned = "source { noise 0.2 type=\"fine\" slot=3; noise 0.1 type=\"white\" slot=1; }";
+    let mut f = fixture(&look(pinned));
+    let (first, _) = render(&mut f);
+    let buffer = |f: &mut Fixture| {
+        let output = f.niri_output(1);
+        f.niri().output_state[&output].xray.background[RenderTarget::ScreenCapture as usize]
+            .borrow()
+            .commit()
+    };
+    let commit_0 = buffer(&mut f);
+
+    reload(&mut f, &look(pinned));
+    let (again, _) = render(&mut f);
+    assert_eq!(
+        buffer(&mut f),
+        commit_0,
+        "equal source grain publishes nothing"
+    );
+    assert_eq!(diff(&first, &again), (0, 0));
+
+    // The same two layers on the seeds an unpinned list takes (0 and 1).
+    reload(
+        &mut f,
+        &look("source { noise 0.2 type=\"fine\"; noise 0.1 type=\"white\"; }"),
+    );
+    let (reseeded, _) = render(&mut f);
+    let commit_1 = buffer(&mut f);
+    assert_ne!(commit_1, commit_0, "a changed seed slot publishes");
+    assert_ne!(
+        diff(&first, &reseeded),
+        (0, 0),
+        "another seed is another pattern"
+    );
+
+    // The pinned layers again, in the other order.
+    reload(
+        &mut f,
+        &look("source { noise 0.1 type=\"white\" slot=1; noise 0.2 type=\"fine\" slot=3; }"),
+    );
+    let _ = render(&mut f);
+    assert_ne!(buffer(&mut f), commit_1, "a changed order publishes");
 }

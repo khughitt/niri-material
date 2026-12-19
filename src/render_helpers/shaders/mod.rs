@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use glam::Mat3;
 use smithay::backend::renderer::gles::{
@@ -6,48 +7,14 @@ use smithay::backend::renderer::gles::{
     UniformValue,
 };
 
+use self::material_programs::MaterialPrograms;
 use super::renderer::NiriRenderer;
-use super::shader_element::ShaderProgram;
+use super::shader_element::{RetireQueue, ShaderProgram};
 use crate::render_helpers::blur::BlurProgram;
-use crate::render_helpers::material::optics::{self, FIXED_STAGES, OPTICS};
 
-/// The material fragment shader assembles shared helpers, the geometry prelude,
-/// the noise core, registered stages and main. Markers locate compile errors.
-pub(crate) fn material_source() -> String {
-    let mut source = String::from("precision highp float;\n// ---- common\n");
-    source.push_str(include_str!("material/common.frag"));
-    source.push_str("\n// ---- prelude\n");
-    source.push_str(include_str!("material/prelude.frag"));
-    source.push_str("\n// ---- noise core\n");
-    source.push_str(include_str!("material/noise_core.frag"));
-    for entry in OPTICS {
-        source.push_str(&format!("\n// ---- optic: {}\n", entry.name));
-        source.push_str(entry.glsl);
-    }
-    for stage in FIXED_STAGES {
-        source.push_str(&format!("\n// ---- fixed stage: {}\n", stage.name));
-        source.push_str(stage.glsl);
-    }
-    source.push_str("\n// ---- main\n");
-    source.push_str(include_str!("material/main.frag"));
-    source
-}
+pub mod material_programs;
 
-/// The material program's view variant
-/// (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt): the same source
-/// with `MATERIAL_VIEW` defined after the precision line, so the rigid tilt's `#ifdef` blocks
-/// compile in. The rest program omits those blocks. The view variant is bound only while a
-/// swing runs.
-pub(crate) fn material_view_source() -> String {
-    let precision = "precision highp float;\n";
-    let source = material_source();
-    let rest = source
-        .strip_prefix(precision)
-        .expect("material_source starts with the precision line");
-    format!("{precision}#define MATERIAL_VIEW\n{rest}")
-}
-
-/// The effect-program grain pass (`noise site=backdrop`): a complete
+/// The effect-program grain pass (the `source` chain's noise): a complete
 /// `#version 100` fragment program over `blur.vert`'s `v_coords`, built from
 /// the shared helpers, the noise core, the source wrapper and grain.frag.
 pub(crate) fn grain_source() -> String {
@@ -65,75 +32,6 @@ pub(crate) fn grain_source() -> String {
     source
 }
 
-/// The shared and stage-owned uniforms of the material program.
-pub(crate) fn material_uniform_names() -> Vec<UniformName<'static>> {
-    let mut names = vec![
-        UniformName::new("mat_win_rect", UniformType::_4f),
-        UniformName::new("mat_geo_rect", UniformType::_4f),
-        UniformName::new("mat_slab_rect", UniformType::_4f),
-        UniformName::new("mat_area_size", UniformType::_2f),
-        UniformName::new("mat_chamfer", UniformType::_1f),
-        UniformName::new("mat_corner_radius", UniformType::_4f),
-        UniformName::new("mat_jelly_move", UniformType::_2f),
-        UniformName::new("mat_jelly_resize", UniformType::_2f),
-        UniformName::new("mat_jelly_activity", UniformType::_1f),
-        UniformName::new("mat_jelly_time", UniformType::_1f),
-        UniformName::new("mat_jelly_seed", UniformType::_3f),
-        UniformName::new("mat_bg_rect", UniformType::_4f),
-        UniformName::new("mat_backdrop_rect", UniformType::_4f),
-        UniformName::new("mat_ws_rect", UniformType::_4f),
-        UniformName::new("mat_ws_color", UniformType::_4f),
-        UniformName::new("mat_backdrop_color", UniformType::_4f),
-        UniformName::new("mat_bg_prefilter_mix", UniformType::_1f),
-        UniformName::new("mat_backdrop_prefilter_mix", UniformType::_1f),
-        UniformName::new("mat_ior", UniformType::_1f),
-        UniformName::new("mat_thickness", UniformType::_1f),
-        UniformName::new("mat_attenuation_color", UniformType::_4f),
-        UniformName::new("mat_attenuation_distance", UniformType::_1f),
-        UniformName::new("mat_chromatic_aberration", UniformType::_1f),
-        UniformName::new("mat_distortion", UniformType::_1f),
-        UniformName::new("mat_samples", UniformType::_1f),
-        UniformName::new("mat_jelly_ripple", UniformType::_1f),
-        UniformName::new("mat_sig_accent", UniformType::_4f),
-        UniformName::new("mat_sig_level", UniformType::_1f),
-        UniformName::new("mat_sig_breath", UniformType::_1f),
-        UniformName::new("mat_sig_attention", UniformType::_3f),
-        UniformName::new("mat_sig_attention_light", UniformType::_3f),
-        UniformName::new("mat_sig_impulse_env", UniformType::_4f),
-        UniformName::new("mat_sig_impulse_prog", UniformType::_4f),
-        UniformName::new("mat_sig_impulse_rgb0", UniformType::_3f),
-        UniformName::new("mat_sig_impulse_rgb1", UniformType::_3f),
-        UniformName::new("mat_sig_impulse_rgb2", UniformType::_3f),
-        UniformName::new("mat_sig_impulse_rgb3", UniformType::_3f),
-        UniformName::new("mat_sig_impulse_resp", UniformType::_4i),
-        UniformName::new("mat_sig_response", UniformType::_3i),
-        UniformName::new("mat_sig_ring", UniformType::_4f),
-        UniformName::new("mat_sig_focus", UniformType::_4f),
-        UniformName::new("mat_sig_ring_color", UniformType::_3f),
-        UniformName::new("mat_sig_ring_accent", UniformType::_1f),
-        UniformName::new("mat_light_ior", UniformType::_1f),
-        UniformName::new("mat_key_light_color", UniformType::_3f),
-        UniformName::new("mat_key_light_dir", UniformType::_2f),
-        UniformName::new("mat_bevel_profile", UniformType::_1f),
-    ];
-    names.extend(optics::fixed_uniform_names());
-    names.extend(optics::uniform_names());
-    names
-}
-
-/// The view variant's uniforms: the material program's, then the five view uniforms.
-pub(crate) fn material_view_uniform_names() -> Vec<UniformName<'static>> {
-    let mut names = material_uniform_names();
-    names.extend([
-        UniformName::new("mat_view_on", UniformType::_1i),
-        UniformName::new("mat_view", UniformType::_4f),
-        UniformName::new("mat_view_dir", UniformType::_2f),
-        UniformName::new("mat_view_quad", UniformType::_4f),
-        UniformName::new("mat_view_seed", UniformType::_4f),
-    ]);
-    names
-}
-
 pub struct Shaders {
     pub border: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
@@ -143,9 +41,8 @@ pub struct Shaders {
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
-    pub material: Option<ShaderProgram>,
-    /// The material program with the rigid tilt's view path compiled in.
-    pub material_view: Option<ShaderProgram>,
+    /// The material programs, one per colour-chain shape and variant.
+    pub material_programs: Rc<RefCell<MaterialPrograms>>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
     pub custom_open: RefCell<Option<ShaderProgram>>,
@@ -156,8 +53,6 @@ pub enum ProgramType {
     Border,
     Shadow,
     Resize,
-    Material,
-    MaterialView,
     Close,
     Open,
 }
@@ -300,39 +195,6 @@ impl Shaders {
             })
             .ok();
 
-        let material_textures = [
-            "niri_tex_win",
-            "niri_tex_bg",
-            "niri_tex_bg_high",
-            "niri_tex_backdrop",
-            "niri_tex_backdrop_high",
-        ];
-        let material_source = material_source();
-        let material_uniforms = material_uniform_names();
-        let material = ShaderProgram::compile(
-            renderer,
-            &material_source,
-            &material_uniforms,
-            &material_textures,
-        )
-        .map_err(|err| {
-            warn!("error compiling material shader: {err:?}");
-        })
-        .ok();
-
-        let material_view_source = material_view_source();
-        let material_view_uniforms = material_view_uniform_names();
-        let material_view = ShaderProgram::compile(
-            renderer,
-            &material_view_source,
-            &material_view_uniforms,
-            &material_textures,
-        )
-        .map_err(|err| {
-            warn!("error compiling material view shader: {err:?}");
-        })
-        .ok();
-
         Self {
             border,
             shadow,
@@ -342,8 +204,7 @@ impl Shaders {
             resize,
             gradient_fade,
             blur,
-            material,
-            material_view,
+            material_programs: Rc::default(),
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
             custom_open: RefCell::new(None),
@@ -393,8 +254,6 @@ impl Shaders {
                 .borrow()
                 .clone()
                 .or_else(|| self.resize.clone()),
-            ProgramType::Material => self.material.clone(),
-            ProgramType::MaterialView => self.material_view.clone(),
             ProgramType::Close => self.custom_close.borrow().clone(),
             ProgramType::Open => self.custom_open.borrow().clone(),
         }
@@ -450,11 +309,9 @@ pub fn set_custom_resize_program(renderer: &mut GlesRenderer, src: Option<&str>)
         None
     };
 
-    if let Some(prev) = Shaders::get(renderer).replace_custom_resize_program(program) {
-        if let Err(err) = prev.destroy(renderer) {
-            warn!("error destroying previous custom resize shader: {err:?}");
-        }
-    }
+    // The previous program is deleted once nothing draws with it any more.
+    drop(Shaders::get(renderer).replace_custom_resize_program(program));
+    RetireQueue::drain(renderer);
 }
 
 fn compile_close_program(
@@ -493,11 +350,9 @@ pub fn set_custom_close_program(renderer: &mut GlesRenderer, src: Option<&str>) 
         None
     };
 
-    if let Some(prev) = Shaders::get(renderer).replace_custom_close_program(program) {
-        if let Err(err) = prev.destroy(renderer) {
-            warn!("error destroying previous custom close shader: {err:?}");
-        }
-    }
+    // The previous program is deleted once nothing draws with it any more.
+    drop(Shaders::get(renderer).replace_custom_close_program(program));
+    RetireQueue::drain(renderer);
 }
 
 fn compile_open_program(
@@ -536,11 +391,9 @@ pub fn set_custom_open_program(renderer: &mut GlesRenderer, src: Option<&str>) {
         None
     };
 
-    if let Some(prev) = Shaders::get(renderer).replace_custom_open_program(program) {
-        if let Err(err) = prev.destroy(renderer) {
-            warn!("error destroying previous custom open shader: {err:?}");
-        }
-    }
+    // The previous program is deleted once nothing draws with it any more.
+    drop(Shaders::get(renderer).replace_custom_open_program(program));
+    RetireQueue::drain(renderer);
 }
 
 pub fn mat3_uniform(name: &str, mat: Mat3) -> Uniform<'_> {
@@ -557,8 +410,34 @@ pub fn mat3_uniform(name: &str, mat: Mat3) -> Uniform<'_> {
 mod tests {
     use std::collections::HashSet;
 
+    use niri_config::material::chains::StageKind;
+
+    use super::material_programs::{MaterialShape, MaterialVariant};
     use super::*;
     use crate::render_helpers::material::optics::OPTICS;
+    use crate::render_helpers::material::test_chains;
+
+    /// The shape of a glass that writes no chain block.
+    fn default_shape() -> MaterialShape {
+        MaterialShape::from_chains(&niri_config::Chains::default())
+    }
+
+    /// The rest program of the default shape: what the skeleton tests read.
+    fn material_source() -> String {
+        material_programs::material_source(&default_shape(), MaterialVariant::Rest)
+    }
+
+    fn material_view_source() -> String {
+        material_programs::material_source(&default_shape(), MaterialVariant::View)
+    }
+
+    fn material_uniform_names() -> Vec<UniformName<'static>> {
+        material_programs::material_uniform_names(&default_shape(), MaterialVariant::Rest)
+    }
+
+    fn material_view_uniform_names() -> Vec<UniformName<'static>> {
+        material_programs::material_uniform_names(&default_shape(), MaterialVariant::View)
+    }
 
     #[test]
     fn optic_order_matches_the_config_crate() {
@@ -586,24 +465,19 @@ mod tests {
     }
 
     #[test]
-    fn material_uniform_names_are_unique() {
-        for names in [material_uniform_names(), material_view_uniform_names()] {
-            let unique: HashSet<_> = names.iter().map(|n| n.name.clone()).collect();
-            assert_eq!(unique.len(), names.len());
-        }
-    }
-
-    #[test]
     fn material_source_is_prelude_then_optics_in_order_then_main() {
         let source = material_source();
         let mut last = 0;
         for marker in [
             "// ---- optic: saturation",
             "// ---- optic: noise",
+            "// ---- optic: tint",
             "// ---- optic: aurora",
             "// ---- optic: reflection",
             "// ---- optic: edge-highlight",
             "// ---- optic: iridescence",
+            "// ---- fixed stage: distortion",
+            "// ---- chains",
             "// ---- main",
         ] {
             let at = source
@@ -616,7 +490,7 @@ mod tests {
         assert!(!source.starts_with("#version"));
         assert!(source.contains("iridescence_specular(specular"));
         assert!(source.contains("uniform float mat_scatter;"));
-        assert!(source.contains("aurora_within(f)"));
+        assert!(source.contains("within += aurora_light(f);"));
         assert!(source.contains("filamentBand(f, q0, gap, width, mat_scatter)"));
         assert!(source.contains("uniform vec4 mat_sig_focus;"));
         assert!(source.contains("uniform vec4 mat_sig_ring;"));
@@ -626,11 +500,11 @@ mod tests {
             .any(|name| { name.name == "mat_scatter" && name.type_ == UniformType::_1f }));
         let main = source.split_once("void main()").unwrap().1;
         let averaged = main.find("sampled = backdrop_taps_sample(").unwrap();
-        let saturation = main.find("sampled = saturation_behind(").unwrap();
-        let noise = main.find("sampled = noise_behind(").unwrap();
         let context = main.find("Frag f = buildFrag(").unwrap();
-        let attenuation = main
-            .find("vec3 transmitted = tint_colour(sampled, f, 0) * (1.0 - f.fresnel);")
+        // The transmit chain runs on the averaged backdrop; Fresnel is applied
+        // to what it returns.
+        let transmit = main
+            .find("vec3 transmitted = chain_transmit(sampled, f) * (1.0 - f.fresnel);")
             .unwrap();
         assert!(context < averaged);
         assert!(material_uniform_names()
@@ -645,30 +519,39 @@ mod tests {
         assert!(!main.contains("innerDist / slabChamfer"));
         let within = main.find("vec3 within = ring_light(f);").unwrap();
         let specular = main.find("vec3 specular =").unwrap();
-        assert!(averaged < saturation && saturation < noise && noise < attenuation);
-        assert!(attenuation < within && within < specular);
+        assert!(averaged < transmit);
+        assert!(transmit < within && within < specular);
         assert!(include_str!("material/ring.frag").contains("float depth = mat_thickness * 0.2;"));
         assert!(!include_str!("material/ring.frag").contains("float mask"));
         assert!(!include_str!("material/ring.frag").contains("* mask"));
         assert!(!main.contains("aurora_emissive"));
-        assert!(!main.contains("saturation_post("));
+        // No colour stage is called from main: the chains hold them all.
+        let code = strip_comments(main);
+        for colour in [
+            "saturation_colour",
+            "noise_colour",
+            "tint_colour",
+            "setFragOptics",
+        ] {
+            assert!(!code.contains(colour), "main calls {colour}");
+        }
         let encode = main.find("vec3 glassColor = linearToSrgb(").unwrap();
-        let post = main
-            .find("glassColor = noise_post(glassColor, f);")
+        let film = main
+            .find("glassColor = chain_film(glassColor, f);")
             .unwrap();
         let coverage = main
             .find("glassed = vec4(glassColor, 1.0) * coverage;")
             .unwrap();
         assert!(
-            encode < post && post < coverage,
-            "the post hook sits between encode and coverage"
+            encode < film && film < coverage,
+            "the film chain sits between encode and coverage"
         );
         // GLSL ES needs the float precision declared before the first float
         // function; the shared helpers come right after it, before the prelude.
         assert!(source.starts_with("precision highp float;\n// ---- common\n"));
         assert_eq!(source.matches("precision highp float;").count(), 1);
         assert!(source.find("// ---- common").unwrap() < source.find("// ---- prelude").unwrap());
-        assert!(source.contains("uniform vec4 mat_noise_site;"));
+        assert!(!source.contains("mat_noise_site"));
     }
 
     use niri_config::material::pipeline::{Program, STAGES};
@@ -778,14 +661,33 @@ mod tests {
         strip_comments(&source[at + marker.len()..])
     }
 
+    /// The generated chain functions of `shape`'s rest program, comments stripped.
+    fn chains_body(shape: &MaterialShape) -> String {
+        let source = variant(
+            &material_programs::material_source(shape, MaterialVariant::Rest),
+            false,
+        );
+        let chains = source
+            .split_once("\n// ---- chains\n")
+            .expect("the chains marker")
+            .1
+            .split_once("\n// ---- main\n")
+            .expect("the main marker")
+            .0;
+        strip_comments(chains)
+    }
+
     #[test]
-    fn pipeline_material_hooks_are_called_exactly_once_in_stage_order() {
+    fn pipeline_fixed_optic_hooks_are_called_exactly_once_in_stage_order() {
         for view in [false, true] {
             let body = main_body(view);
             let mut last = 0;
             for stage in STAGES {
                 let Some(optic) = stage.optic else { continue };
-                if optic.program != Program::Material {
+                assert_eq!(optic.program, Program::Material, "{}", stage.id);
+                // The colour stages are called from the chains, in the order a
+                // material writes; the schema fixes no order for them.
+                if stage.placement().is_some() {
                     continue;
                 }
                 // GLSL identifiers spell a hyphenated optic name with underscores.
@@ -808,51 +710,50 @@ mod tests {
         }
     }
 
-    /// The non-material programs, each as its files: an Effect hook must be
-    /// called exactly once in exactly one effect file.
-    fn program_files(program: Program) -> Vec<(&'static str, String)> {
-        match program {
-            Program::Material => Vec::new(),
-            Program::Effect => vec![
-                (
-                    "blur_down.frag",
-                    strip_comments(include_str!("blur_down.frag")),
-                ),
-                ("blur_up.frag", strip_comments(include_str!("blur_up.frag"))),
-                ("grain.frag", strip_comments(&grain_source())),
-            ],
-            Program::Postprocess => vec![(
-                "postprocess.frag",
-                strip_comments(include_str!("postprocess.frag")),
-            )],
-        }
-    }
-
     #[test]
-    fn pipeline_other_programs_call_their_hooks_exactly_once() {
+    fn pipeline_colour_stage_hooks_are_called_from_the_chains_only() {
+        // Every colour stage at least once, the noise layers in both chains.
+        let shape = MaterialShape::from_chains(&test_chains(
+            "transmit { saturation 1; noise 0.1; tint; }\nfilm { noise 0.1; }",
+        ));
+        let chains = chains_body(&shape);
+        let mut seen = 0;
         for stage in STAGES {
             let Some(optic) = stage.optic else { continue };
-            if optic.program == Program::Material {
+            if stage.placement().is_none() {
                 continue;
             }
-            // GLSL identifiers spell a hyphenated optic name with underscores.
-            let call = format!("{}_{}(", optic.name.replace('-', "_"), optic.hook);
-            let calling: Vec<&str> = program_files(optic.program)
-                .iter()
-                .filter_map(|(file, source)| match hook_calls(source, &call).len() {
-                    0 => None,
-                    1 => Some(*file),
-                    n => panic!("{}: {file} calls {call} {n} times", stage.id),
-                })
-                .collect();
-            assert_eq!(
-                calling.len(),
-                1,
-                "{}: the {:?} program must call {call} in exactly one file, found {calling:?}",
-                stage.id,
-                optic.program
+            seen += 1;
+            assert_eq!(optic.hook, "colour", "{}", stage.id);
+            // A colour stage's functions share the `<name>_colour` prefix.
+            let call = format!("{}_{}", optic.name.replace('-', "_"), optic.hook);
+            let entry = OPTICS.iter().find(|e| e.name == optic.name).unwrap();
+            assert!(
+                entry.colour.is_some_and(|kind| kind.name() == optic.name),
+                "{} is not registered as a colour stage",
+                stage.id
             );
+            assert!(
+                strip_comments(entry.glsl).contains(&format!(" {call}")),
+                "{}: its GLSL defines no {call} function",
+                stage.id
+            );
+            assert!(
+                !hook_calls(&chains, &call).is_empty(),
+                "{}: the chains never call {call}",
+                stage.id
+            );
+            for view in [false, true] {
+                assert!(
+                    hook_calls(&main_body(view), &call).is_empty(),
+                    "{}: main calls {call}",
+                    stage.id
+                );
+            }
         }
+        assert_eq!(seen, niri_config::PLACEMENTS.len());
+        assert_eq!(hook_calls(&chains, "saturation_colour(").len(), 1);
+        assert_eq!(hook_calls(&chains, "tint_colour(").len(), 1);
     }
 
     #[test]
@@ -876,13 +777,30 @@ mod tests {
         let grain = strip_comments(&grain_source());
         assert!(grain.contains("vec4 noise_source("));
         assert!(!grain.contains("mat_noise_site"));
-        for material_only in ["noise_behind(", "noise_post(", "Frag "] {
+        for material_only in ["noise_colour", "Frag "] {
             assert!(!grain.contains(material_only), "{material_only}");
         }
-        for view in [false, true] {
-            let material = strip_comments(&variant(&material_source(), view));
-            assert!(!material.contains("noise_source("));
-            assert_eq!(material.matches("float noiseValue(").count(), 1);
+        // No material program calls the source wrapper or reads its slot
+        // vector, whatever its shape; the noise core is there once when a
+        // chain uses noise and not at all otherwise.
+        for (chains, noise) in [
+            ("", true),
+            ("transmit { saturation 1; tint; }", false),
+            ("transmit { tint; }\nfilm { noise 0.1; }", true),
+            ("source { noise 0.2; }", false),
+        ] {
+            let shape = MaterialShape::from_chains(&test_chains(chains));
+            assert_eq!(shape.uses(StageKind::Noise), noise, "{chains}");
+            for view in [MaterialVariant::Rest, MaterialVariant::View] {
+                let material = strip_comments(&material_programs::material_source(&shape, view));
+                assert!(!material.contains("noise_source("), "{chains}");
+                assert!(!material.contains("mat_noise_slot"), "{chains}");
+                assert_eq!(
+                    material.matches("float noiseValue(").count(),
+                    usize::from(noise),
+                    "{chains}"
+                );
+            }
         }
     }
 
@@ -908,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn material_pipeline_frag_optics_run_after_noise_behind() {
+    fn material_pipeline_frag_optics_run_in_the_transmit_chain_before_tint() {
         for view in [false, true] {
             let source = variant(&material_source(), view);
             let build_frag = strip_comments(
@@ -922,23 +840,32 @@ mod tests {
             );
             assert!(
                 hook_calls(&build_frag, "setFragOptics(").is_empty(),
-                "buildFrag (view {view}) must not call setFragOptics before noise_behind"
+                "buildFrag (view {view}) must not call setFragOptics: the chain does"
             );
-            let main = main_body(view);
-            let calls = hook_calls(&main, "setFragOptics(");
-            assert_eq!(
-                calls.len(),
-                1,
-                "main (view {view}) must call setFragOptics once, found {}",
-                calls.len()
-            );
-            let noise = hook_calls(&main, "noise_behind(")[0];
-            let tint = hook_calls(&main, "tint_colour(")[0];
             assert!(
-                noise < calls[0] && calls[0] < tint,
-                "setFragOptics (view {view}) must run after noise_behind and before tint_colour"
+                hook_calls(&main_body(view), "setFragOptics(").is_empty(),
+                "main (view {view}) must not call setFragOptics: the chain does"
             );
         }
+        // Once per program, whatever the order: after the noise run in the
+        // default order, just before tint, and last in a chain without tint.
+        for chains in [
+            "",
+            "transmit { tint; saturation 1; noise 0.1; }",
+            "transmit { saturation 1; }",
+            "transmit { }",
+        ] {
+            let body = chains_body(&MaterialShape::from_chains(&test_chains(chains)));
+            let calls = hook_calls(&body, "setFragOptics(");
+            assert_eq!(calls.len(), 1, "{chains}");
+            match hook_calls(&body, "tint_colour(").first() {
+                Some(tint) => assert!(calls[0] < *tint, "{chains}"),
+                None => assert!(body[calls[0]..].contains("return c;"), "{chains}"),
+            }
+        }
+        let default = chains_body(&default_shape());
+        let noise = hook_calls(&default, "noise_colour_lone(")[0];
+        assert!(noise < hook_calls(&default, "setFragOptics(")[0]);
     }
 
     fn assert_fixed_stage(name: &str, call: &str) {
@@ -971,11 +898,6 @@ mod tests {
     #[test]
     fn material_pipeline_stage_boundaries_backdrop_taps() {
         assert_fixed_stage("backdrop-taps", "backdrop_taps_sample(");
-    }
-
-    #[test]
-    fn material_pipeline_stage_boundaries_tint() {
-        assert_fixed_stage("tint", "tint_colour(");
     }
 
     #[test]
@@ -1029,7 +951,6 @@ mod tests {
         match uniform {
             "mat_scatter" => vec!["roughness", "ior"],
             "mat_noise_scale" => vec!["noise scale="],
-            "mat_noise_site" => vec!["noise site="],
             "mat_noise_type" => vec!["noise type="],
             "mat_aurora_color_a" | "mat_aurora_color_b" => vec!["aurora color"],
             "mat_distortion_scale" => vec!["distortion scale="],
@@ -1078,6 +999,11 @@ mod tests {
         let source = material_view_source();
         assert!(
             source.starts_with("precision highp float;\n#define MATERIAL_VIEW\n// ---- common\n")
+        );
+        // The view variant is the rest text with the define and nothing else.
+        assert_eq!(
+            source.replacen("#define MATERIAL_VIEW\n", "", 1),
+            material_source()
         );
         for (name, glsl, ty) in [
             ("mat_view_on", "uniform int mat_view_on;", UniformType::_1i),

@@ -348,7 +348,7 @@ sleep() { :; }
             self.assertIn('PASS: noise layers cost (pilot=1)', result.stdout)
             self.assertIn('none_MaterialRenderElement::draw_gpu_count=3', (root / 'out/metrics.txt').read_text())
             self.assertEqual(sorted(p.name for p in (root / 'out').glob('*.kdl')), ['none.kdl'])
-            self.assertIn('noise 0', (root / 'out/none.kdl').read_text())
+            self.assertIn('        transmit { saturation 1; noise 0; tint; }\n', (root / 'out/none.kdl').read_text())
             check = subprocess.run(['sha256sum', '-c', '--quiet', 'SHA256SUMS'], cwd=root / 'out', capture_output=True, env=process_env(directory))
             self.assertEqual(check.returncode, 0, check.stderr)
 

@@ -176,7 +176,18 @@ write_config() {   # $1 path, $2 wallpaper, $3 swept value, $4 with-material 0|1
     local dst=$1 wall=$2 value=$3 with_material=$4
     local glass_key='' blur_key=''
     if [ "$with_material" = 1 ]; then
-        if [ "$BLOCK" = glass ]; then glass_key=$KEY; else blur_key=$KEY; fi
+        if [ "$BLOCK" = glass ]; then
+            glass_key=$KEY
+            # Glass noise and saturation are stages of the `transmit` chain. A
+            # written chain inherits nothing, so the stage that is not swept
+            # carries the neutral value it resolves to with backdrop blur off.
+            case $KEY in
+                noise)      glass_key=transmit; value="{ saturation 1; noise $value; tint; }" ;;
+                saturation) glass_key=transmit; value="{ saturation $value; noise 0; tint; }" ;;
+            esac
+        else
+            blur_key=$KEY
+        fi
     fi
     {
         cat <<KDL

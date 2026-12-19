@@ -1,5 +1,7 @@
-//! `saturation`: behind, stage 3a, neutral at 1. Applies the inherit-or-neutral rule.
+//! `saturation`: a colour stage of the `transmit` chain, neutral at 1. Applies
+//! the inherit-or-neutral rule.
 
+use niri_config::material::chains::StageKind;
 use niri_config::ResolvedGlass;
 use smithay::backend::renderer::gles::{Uniform, UniformType};
 
@@ -12,13 +14,19 @@ impl Optic for SaturationOptic {
     const GLSL: &'static str = include_str!("../../shaders/material/saturation.frag");
     const UNIFORMS: &'static [(&'static str, UniformType)] =
         &[("mat_saturation", UniformType::_1f)];
+    const COLOUR: Option<StageKind> = Some(StageKind::Saturation);
 
     fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
-        let amount = glass.saturation.amount.unwrap_or(if ctx.backdrop_blur {
+        let inherited = if ctx.backdrop_blur {
             ctx.blur.saturation
         } else {
             1.
-        });
+        };
+        // A chain without the stage has no program that reads the value.
+        let amount = glass
+            .chains
+            .saturation()
+            .map_or(1., |saturation| saturation.amount.unwrap_or(inherited));
         vec![Uniform::new("mat_saturation", amount as f32)]
     }
 }
@@ -27,11 +35,12 @@ impl Optic for SaturationOptic {
 mod tests {
     use std::time::Duration;
 
-    use niri_config::{Blur, ResolvedGlass, ResolvedSaturation};
+    use niri_config::{Blur, ResolvedGlass};
     use smithay::backend::renderer::gles::UniformValue;
 
     use super::*;
     use crate::render_helpers::material::optics::OpticFrame;
+    use crate::render_helpers::material::test_chains;
 
     fn frame(backdrop_blur: bool, blur: &Blur) -> OpticFrame<'_> {
         OpticFrame {
@@ -57,7 +66,7 @@ mod tests {
     #[test]
     fn written_saturation_applies_regardless_of_blur() {
         let glass = ResolvedGlass {
-            saturation: ResolvedSaturation { amount: Some(0.5) },
+            chains: test_chains("transmit { tint; saturation 0.5; }"),
             ..Default::default()
         };
         let blur = Blur {

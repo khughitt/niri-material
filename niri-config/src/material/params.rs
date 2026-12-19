@@ -58,6 +58,12 @@ pub enum ParamKind {
         default: &'static str,
         variants: &'static [&'static str],
     },
+    /// A whole number whose omitted value is chosen automatically
+    /// (`noise slot=`: the lowest free seed slot).
+    IntegerOrAuto {
+        min: u8,
+        max: u8,
+    },
 }
 
 impl ParamKind {
@@ -87,7 +93,8 @@ pub struct ParamSpec {
     pub kind: ParamKind,
     /// The KDL line inside `glass { }` that sets this parameter to a value.
     pub write: fn(&str) -> String,
-    /// The resolved value, for `Float` and `FloatOrInherit` kinds.
+    /// The resolved value, for `Float`, `FloatOrInherit` and `IntegerOrAuto`
+    /// kinds.
     pub read: Option<fn(&ResolvedGlass) -> Option<f64>>,
 }
 
@@ -169,6 +176,12 @@ pub fn render_param_table(specs: &[ParamSpec]) -> String {
                 String::from("—"),
                 String::from("—"),
             ),
+            ParamKind::IntegerOrAuto { min, max } => (
+                String::from("integer"),
+                String::from("automatic"),
+                self::range(f64::from(*min), f64::from(*max), false),
+                String::from("—"),
+            ),
         };
         out.push_str(&format!(
             "| {node} | {ty} | {default} | {range} | {unit} |\n"
@@ -234,6 +247,12 @@ mod tests {
                 write: |v| format!("noise 0.5 type=\"{v}\""),
                 read: None,
             },
+            ParamSpec {
+                node: "noise slot=",
+                kind: ParamKind::IntegerOrAuto { min: 0, max: 3 },
+                write: |v| format!("noise 0.5 slot={v}"),
+                read: None,
+            },
         ];
         let table = render_param_table(&specs);
         let expected = "\
@@ -243,6 +262,7 @@ mod tests {
 | `offset-x` | float | 6 | −64–64 | logical px |
 | `attenuation-distance` | float | 60 | > 0 through 65535 | logical px |
 | `noise` `type=` | `white` / `fine` / `lightness` | `white` | — | — |
+| `noise` `slot=` | integer | automatic | 0–3 | — |
 ";
         assert_eq!(table, expected);
     }
@@ -318,6 +338,26 @@ mod tests {
                 }
                 ParamKind::Color { .. } => {
                     glass_with(&write("#123456")).unwrap_or_else(|e| panic!("{node}: {e}"));
+                    (None, None)
+                }
+                ParamKind::IntegerOrAuto { min, max } => {
+                    let read = spec.read.expect("an integer spec reads back");
+                    for v in [min, max] {
+                        let glass = glass_with(&write(&v.to_string()))
+                            .unwrap_or_else(|e| panic!("{node} {v}: {e}"));
+                        assert_eq!(read(&glass), Some(f64::from(v)), "{node} {v}");
+                    }
+                    let above = (u32::from(max) + 1).to_string();
+                    let below = (i32::from(min) - 1).to_string();
+                    let between = format!("{min}.5");
+                    for v in [above.as_str(), below.as_str(), between.as_str()] {
+                        let err = glass_with(&write(v))
+                            .err()
+                            .unwrap_or_else(|| panic!("{node} accepted {v}"));
+                        assert!(err.contains("must be a whole number"), "{node} {v}: {err}");
+                    }
+                    // Omitted, the value is allocated: the lowest free one.
+                    assert_eq!(read(&neutral), Some(f64::from(min)), "{node} omitted");
                     (None, None)
                 }
             };
