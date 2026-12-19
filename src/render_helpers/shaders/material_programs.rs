@@ -1694,6 +1694,85 @@ mod tests {
         assert!(RetireQueue::of(&replacement).pending().is_empty());
     }
 
+    /// The compile timing of the implementation, for the performance record
+    /// (docs/materials/performance.md): with `MATERIAL_COMPILE_TIMING` naming
+    /// a CSV file, issues the rest and the view program of a few shapes the
+    /// way a reload does, on a context with the driver's compiler threads on,
+    /// and appends per program the issuing call, the time until the driver
+    /// reported it complete and the finish. `MATERIAL_COMPILE_LABEL` names
+    /// the run's condition (driver cache cold or warm, set by the caller's
+    /// environment). Without the variable it measures nothing.
+    #[test]
+    fn material_chain_program_compile_timing() {
+        use std::io::Write as _;
+        use std::time::{Duration, Instant};
+
+        use crate::render_helpers::shader_element::enable_background_compiles;
+
+        let Some(path) = std::env::var_os("MATERIAL_COMPILE_TIMING") else {
+            return;
+        };
+        let label = std::env::var("MATERIAL_COMPILE_LABEL").unwrap_or_else(|_| "unlabelled".into());
+        let mut renderer = renderer();
+        enable_background_compiles(&mut renderer);
+        let ms = |d: Duration| d.as_secs_f64() * 1000.;
+        let shapes = [
+            ("default", ""),
+            ("tint-first", "transmit { tint; saturation 1; noise 0; }"),
+            ("tint-alone", "transmit { tint; }"),
+            (
+                "four-layers",
+                "transmit { saturation 1; noise 0.1; noise 0.1; tint; noise 0.1; }\n\
+                 film { noise 0.1; }",
+            ),
+        ];
+        let mut rows = String::new();
+        for (name, glass) in shapes {
+            let shape = shape(glass);
+            let start = Instant::now();
+            let mut issued = Vec::new();
+            for variant in MaterialVariant::ALL {
+                let before = Instant::now();
+                let program = renderer.issue(&shape, variant).unwrap();
+                issued.push((variant, program, ms(before.elapsed()), None::<f64>));
+            }
+            let mut polls = 0;
+            while issued.iter().any(|(.., complete)| complete.is_none()) {
+                for (_, program, _, complete) in &mut issued {
+                    if complete.is_none() && MaterialCompiler::is_complete(&mut renderer, program) {
+                        *complete = Some(ms(start.elapsed()));
+                    }
+                }
+                polls += 1;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for (variant, program, issue_ms, complete) in issued {
+                let before = Instant::now();
+                MaterialCompiler::finish(&mut renderer, program).unwrap();
+                rows.push_str(&format!(
+                    "{label},{name},{},{issue_ms:.1},{:.1},{:.1},{polls}\n",
+                    variant.name(),
+                    complete.unwrap(),
+                    ms(before.elapsed()),
+                ));
+            }
+        }
+        let new = !std::path::Path::new(&path).exists();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        if new {
+            writeln!(
+                file,
+                "condition,shape,variant,issue_ms,complete_after_ms,finish_ms,polls"
+            )
+            .unwrap();
+        }
+        file.write_all(rows.as_bytes()).unwrap();
+    }
+
     #[test]
     fn material_chain_program_cache_keeps_active_pairs_and_a_bounded_idle_set() {
         let mut compiler = Counting::default();
