@@ -2,6 +2,8 @@
 # Rigid tilt GPU cost (docs/materials/motion.md#rigid-tilt): a same-session A/B of
 # this tree's niri-tracy (a) against a kept baseline built from the branch's base (b),
 # alternating a, b, a, b so a shift between sessions cannot pass for one between binaries.
+# Both sides get the same generated glass, so the baseline must read chain blocks: for a
+# baseline from before them, use the native-config mode below.
 # Rest cases, each with the live look and the beam off: `view-tilt 0`, `view-tilt 10` with no
 # swing running, and one fine noise layer. Each replaces the wallpaper DAMAGE_STEPS times at
 # 1 Hz, so every step redraws resting glass. Bound: a's median material draw within 1 % of

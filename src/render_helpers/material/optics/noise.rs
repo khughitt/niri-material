@@ -3,7 +3,8 @@
 //! of its seed slot. Only the layer an absent `transmit` block supplies
 //! inherits its amount, and only when the glass writes no noise stage; type
 //! and scale never do. The `source` chain's layers belong to the output's
-//! grain pass (`render_helpers/grain.rs`), not to this optic.
+//! grain pass (`render_helpers/grain.rs`), not to this optic: the program
+//! learns only whether one is active (`mat_noise_source`).
 
 use niri_config::material::chains::{Site, StageKind};
 use niri_config::{ResolvedGlass, NOISE_LAYERS};
@@ -20,6 +21,7 @@ impl Optic for NoiseOptic {
         ("mat_noise", UniformType::_4f),
         ("mat_noise_type", UniformType::_4f),
         ("mat_noise_scale", UniformType::_4f),
+        ("mat_noise_source", UniformType::_1f),
     ];
     const COLOUR: Option<StageKind> = Some(StageKind::Noise);
 
@@ -40,10 +42,16 @@ impl Optic for NoiseOptic {
                 scale[k] = layer.scale as f32;
             }
         }
+        let source = glass
+            .chains
+            .noise(Site::Source)
+            .filter_map(|layer| layer.amount)
+            .fold(0., f64::max);
         vec![
             Uniform::new("mat_noise", amount),
             Uniform::new("mat_noise_type", kind),
             Uniform::new("mat_noise_scale", scale),
+            Uniform::new("mat_noise_source", source as f32),
         ]
     }
 }
@@ -71,15 +79,28 @@ mod tests {
         }
     }
 
-    /// The three uniform vectors: amount, type, scale.
-    fn vectors(chains: &str, backdrop_blur: bool, blur: &Blur) -> [[f32; 4]; 3] {
+    fn values(chains: &str, backdrop_blur: bool, blur: &Blur) -> Vec<Uniform<'static>> {
         let glass = ResolvedGlass {
             chains: test_chains(chains),
             ..Default::default()
         };
         let values = NoiseOptic::values(&glass, &frame(backdrop_blur, blur));
         let names: Vec<_> = values.iter().map(|u| u.name.clone()).collect();
-        assert_eq!(names, ["mat_noise", "mat_noise_type", "mat_noise_scale"]);
+        assert_eq!(
+            names,
+            [
+                "mat_noise",
+                "mat_noise_type",
+                "mat_noise_scale",
+                "mat_noise_source"
+            ]
+        );
+        values
+    }
+
+    /// The three uniform vectors: amount, type, scale.
+    fn vectors(chains: &str, backdrop_blur: bool, blur: &Blur) -> [[f32; 4]; 3] {
+        let values = values(chains, backdrop_blur, blur);
         let v = |u: &UniformValue| match *u {
             UniformValue::_4f(a, b, c, d) => [a, b, c, d],
             ref other => panic!("{other:?}"),
@@ -137,6 +158,25 @@ mod tests {
         );
         // A source layer is a written noise stage, so nothing inherits.
         assert_eq!(vectors("source { noise 0.3; }", true, &blur)[0], [0.; 4]);
+    }
+
+    #[test]
+    fn the_material_program_knows_whether_a_source_layer_is_active() {
+        // The largest source amount: the transmit chain's slot-0 layer keeps
+        // its single-layer arithmetic only while this is zero.
+        let source = |chains: &str| match values(chains, true, &Blur::default())[3].value {
+            UniformValue::_1f(v) => v,
+            ref other => panic!("{other:?}"),
+        };
+        assert_eq!(source("transmit { noise 0.1; tint; }"), 0.);
+        assert_eq!(
+            source("source { noise 0.1; noise 0.3; }\ntransmit { noise 0.1; tint; }"),
+            0.3
+        );
+        assert_eq!(
+            source("source { noise 0; }\ntransmit { noise 0.1; tint; }"),
+            0.
+        );
     }
 
     #[test]

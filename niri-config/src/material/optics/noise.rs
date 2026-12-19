@@ -50,6 +50,9 @@ pub struct NoiseSlot(pub u8);
 
 impl NoiseSlot {
     pub const MAX: u8 = NOISE_LAYERS as u8 - 1;
+    /// What a slot the decoder refused decodes to. `Chains::resolve` rejects
+    /// a definition holding one.
+    pub const REFUSED: u8 = u8::MAX;
 }
 
 impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for NoiseSlot {
@@ -84,7 +87,7 @@ impl<S: knuffel::traits::ErrorSpan> knuffel::DecodeScalar<S> for NoiseSlot {
                     val,
                     format!("slot must be a whole number from 0 to {}", Self::MAX),
                 ));
-                Ok(Self::default())
+                Ok(Self(Self::REFUSED))
             }
         }
     }
@@ -184,13 +187,16 @@ impl std::fmt::Display for BackdropGrain {
 /// writes a `source` layer, the agreed list otherwise, and an error naming the
 /// first two materials that disagree. Grain is applied to the output's shared
 /// backdrop buffers, so there is one setting per output and no per-material
-/// value to fall back on. A material whose chains were rejected takes no part:
-/// its own error is already reported.
+/// value to fall back on. A material whose definition was rejected, for its
+/// chains or anything else, takes no part: its own error is already reported.
 pub fn backdrop_grain(
     materials: &[crate::material::Material],
 ) -> Result<Option<BackdropGrain>, String> {
     let mut agreed: Option<(&str, BackdropGrain)> = None;
     for material in materials {
+        if material.validate().is_err() {
+            continue;
+        }
         let Ok(chains) = Chains::resolve(&material.glass) else {
             continue;
         };

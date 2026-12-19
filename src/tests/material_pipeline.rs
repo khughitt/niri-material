@@ -13,8 +13,8 @@ use smithay::reexports::calloop::timer::TimeoutAction;
 
 use super::frozen_clock::{diff, focus_gain, render_at};
 use super::view_tilt::{
-    config, fixture_pane, pane_glass, pane_rect, renders, set_nodes, PoseHook, Scene, SpillHook,
-    CLEAR, GAIN, OUT_H, OUT_W, REST, STOCK,
+    config, fixture_pane, grain0, pane_glass, pane_rect, renders, set_nodes, PoseHook, Scene,
+    SpillHook, CLEAR, GAIN, OUT_H, OUT_W, REST, STOCK,
 };
 use super::*;
 use crate::render_helpers::material::take_bound_programs;
@@ -176,6 +176,48 @@ fn material_pipeline_identity() {
         rest_active != ungrained,
         "source grain must affect the render"
     );
+}
+
+/// The stock body with `chains` as its only grain, over the active scene's wallpaper.
+fn pair_scene(chains: &str) -> Scene {
+    let mut scene = Scene::new(&format!("{}\n{chains}", grain0(STOCK)), "");
+    scene.top = r#"
+        blur { passes 3; offset 3; noise 0; saturation 1; }
+        layer-rule { match namespace="^frost-checker$"; place-within-backdrop true; }
+    "#
+    .into();
+    scene
+}
+
+/// A transmit layer on slot 0 beside an active source layer: before chain blocks, a glass
+/// layer first in the flat list and a backdrop layer second. The old program counted the
+/// backdrop layer among its own and so ran its layered noise path; the dumps are compared
+/// with that build's (`MATERIAL_PIPELINE_DUMP`).
+#[test]
+fn material_pipeline_slot_zero_pair() {
+    let tilt = ViewPose {
+        theta: 10_f64.to_radians(),
+        dir: DVec2::new(0., -1.),
+        weight: 1.,
+        kappa: 6.,
+    };
+    for kind in ["lightness", "white", "fine"] {
+        let transmit = format!("transmit {{ saturation 1; noise 0.2 type=\"{kind}\"; tint; }}");
+        let scene = pair_scene(&format!(
+            "{transmit}\nsource {{ noise 0.1 type=\"fine\" scale=4; }}"
+        ));
+        let rest = render_active(&scene, None, false);
+        save(&format!("pair-{kind}-rest"), &rest);
+        let tilted = render_active(&scene, Some(tilt), false);
+        assert!(rest != tilted, "{kind}: the tilted frame must change");
+        save(&format!("pair-{kind}-tilt"), &tilted);
+        let alone = render_active(&pair_scene(&transmit), None, false);
+        assert!(
+            rest != alone,
+            "{kind}: the source layer must affect the render"
+        );
+        save(&format!("alone-{kind}-rest"), &alone);
+    }
 }
 
 /// A strongly tinted body with every other colour contribution off: no reflection, no edge

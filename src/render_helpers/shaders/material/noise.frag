@@ -6,6 +6,9 @@
 uniform vec4 mat_noise;
 uniform vec4 mat_noise_type;
 uniform vec4 mat_noise_scale;
+// The largest amount among the material's `source` layers, which the output's
+// grain pass renders: here it only keeps the slot-0 layer off its lone path.
+uniform float mat_noise_source;
 
 float materialNoiseValue(Frag f, float type, float scale, vec2 offset) {
 #ifdef MATERIAL_VIEW
@@ -43,7 +46,9 @@ void noise_colour_layer(inout vec3 v, inout bool isLinear, Frag f,
 // computes the same values, but the driver compiles its lightness arithmetic
 // differently, which moved one pixel by one code against the 4a8b2072
 // baseline. The chain picks this path when no other layer of the material is
-// active.
+// active, in any chain: a build before chain blocks carried the backdrop
+// layers in this program's vectors, so one of them active chose the layered
+// path too.
 vec3 noise_colour_lone(vec3 color, Frag f, float amount, float type, vec2 offset) {
     vec3 encoded = linearToSrgb(color);
     vec2 noiseSeed = f.seed + offset;

@@ -160,7 +160,7 @@ fn noise_args(slot: u8, scale: bool) -> String {
 /// neutral check sits outside the conversion, and the layers share one
 /// encode and one decode. The slot-0 layer alone at scale 1 keeps its own
 /// arithmetic (`noise_colour_lone`), chosen while every other layer of the
-/// material is inactive.
+/// material is inactive, its `source` layers included.
 fn transmit_noise_run(shape: &MaterialShape, run: &[u8]) -> String {
     let amount = |slot: &u8| format!("mat_noise.{}", COMPONENTS[usize::from(*slot)]);
     let any_active = run
@@ -188,6 +188,7 @@ fn transmit_noise_run(shape: &MaterialShape, run: &[u8]) -> String {
         for slot in shape.noise_slots().filter(|slot| *slot != 0) {
             lone.push_str(&format!(" && {} <= 0.0", amount(&slot)));
         }
+        lone.push_str(" && mat_noise_source <= 0.0");
         out.push_str(&format!("        if ({lone}) {{\n"));
         out.push_str(&format!(
             "            c = noise_colour_lone(c, f, {});\n",
@@ -1050,7 +1051,8 @@ mod tests {
             [
                 "c = saturation_colour(c, f, 0);",
                 "if (mat_noise.x > 0.0) {",
-                "if (mat_noise_scale.x <= 1.0) {",
+                // The lone path only while no source layer of the material is active.
+                "if (mat_noise_scale.x <= 1.0 && mat_noise_source <= 0.0) {",
                 "c = noise_colour_lone(c, f, mat_noise.x, mat_noise_type.x, NOISE_SEED_0);",
                 "} else {",
                 "vec3 v = linearToSrgb(c);",
@@ -1123,7 +1125,7 @@ mod tests {
                 "if (mat_noise.x > 0.0) {",
                 // The lone path only while every other layer is inactive.
                 "if (mat_noise_scale.x <= 1.0 && mat_noise.y <= 0.0 && mat_noise.z <= 0.0 \
-                 && mat_noise.w <= 0.0) {",
+                 && mat_noise.w <= 0.0 && mat_noise_source <= 0.0) {",
                 "c = noise_colour_lone(c, f, mat_noise.x, mat_noise_type.x, NOISE_SEED_0);",
                 "} else {",
                 "vec3 v = linearToSrgb(c);",
@@ -1179,6 +1181,7 @@ mod tests {
             "mat_noise",
             "mat_noise_type",
             "mat_noise_scale",
+            "mat_noise_source",
         ];
         let colour_code = [
             "saturation_colour(",
@@ -1225,6 +1228,7 @@ mod tests {
                     "uniform vec4 mat_noise;",
                     "uniform vec4 mat_noise_type;",
                     "uniform vec4 mat_noise_scale;",
+                    "uniform float mat_noise_source;",
                     "float noiseValue(",
                 ],
                 vec!["saturation_colour(", "tint_colour(", "mat_saturation"],
@@ -1253,7 +1257,8 @@ mod tests {
                 "mat_saturation",
                 "mat_noise",
                 "mat_noise_type",
-                "mat_noise_scale"
+                "mat_noise_scale",
+                "mat_noise_source"
             ]
         );
     }
@@ -1656,6 +1661,23 @@ mod tests {
         let mut renderer = unsafe { GlesRenderer::new(context) }.unwrap();
         crate::render_helpers::shaders::init(&mut renderer);
         renderer
+    }
+
+    /// Only a context that turned compiler threads on is asked whether a link
+    /// is complete. Elsewhere the driver's own default decides when a link
+    /// runs, and a reload there has to stay inside one call.
+    #[test]
+    fn material_chain_program_completion_is_asked_only_where_threads_were_turned_on() {
+        use crate::render_helpers::shader_element::{
+            asks_for_completion, enable_background_compiles,
+        };
+
+        let mut plain = renderer();
+        assert!(!asks_for_completion(&mut plain));
+        let mut threaded = renderer();
+        let on = enable_background_compiles(&mut threaded);
+        assert_eq!(asks_for_completion(&mut threaded), on);
+        assert!(!asks_for_completion(&mut plain));
     }
 
     /// A render context replaced while a reload is held takes the reload

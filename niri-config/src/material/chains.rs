@@ -9,7 +9,7 @@
 
 use knuffel::errors::DecodeError;
 
-use super::optics::noise::{Noise, NoiseType, ResolvedNoiseLayer, NOISE_LAYERS};
+use super::optics::noise::{Noise, NoiseSlot, NoiseType, ResolvedNoiseLayer, NOISE_LAYERS};
 use super::optics::saturation::{ResolvedSaturation, SaturationNode};
 use super::Glass;
 
@@ -422,6 +422,23 @@ fn resolve_with(glass: &Glass, table: &[Placement]) -> Result<Chains, String> {
                 entry.instances,
                 entry.kind.name(),
                 if entry.instances == 1 { "" } else { "s" },
+            ));
+        }
+    }
+
+    // A slot the decoder refused rejects the definition here too, so the
+    // checks that run on accepted materials leave it out.
+    for (site, stages) in &chains {
+        let refused = |stage: &Pending| {
+            stage
+                .explicit_slot()
+                .is_some_and(|slot| slot > NoiseSlot::MAX)
+        };
+        if stages.iter().any(refused) {
+            return Err(format!(
+                "{}: a noise slot is outside 0 to {}",
+                site.name(),
+                NoiseSlot::MAX
             ));
         }
     }

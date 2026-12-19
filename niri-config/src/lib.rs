@@ -579,7 +579,8 @@ impl Config {
 
     /// The source grain every material writing a `source` layer agrees on
     /// (`None` when none does). Decoding refused a disagreeing table, so
-    /// this never meets one.
+    /// this never meets one. It resolves every material's chains: call it
+    /// when a configuration is installed, not per frame.
     pub fn backdrop_grain(&self) -> Option<BackdropGrain> {
         material::optics::noise::backdrop_grain(&self.materials)
             .expect("the material table was validated when the config was decoded")

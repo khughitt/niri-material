@@ -223,6 +223,10 @@ pub struct Niri {
     /// A reloaded configuration waiting for its material programs.
     pub pending_reload: Option<PendingReload>,
 
+    /// The source grain the configuration's materials agree on, worked out when the
+    /// configuration is installed: every redraw reads it for each output.
+    pub source_grain: Option<GrainOptions>,
+
     pub event_loop: LoopHandle<'static, State>,
     pub scheduler: Scheduler<()>,
     pub stop_signal: LoopSignal,
@@ -1759,6 +1763,7 @@ impl State {
             xwls_changed = true;
         }
 
+        self.niri.source_grain = config.backdrop_grain().map(GrainOptions::from);
         *old_config = config;
 
         if let Some(outputs) = preserved_output_config {
@@ -2608,6 +2613,7 @@ impl Niri {
         let display_handle = display.handle();
         let config_ = config.borrow();
         let config_file_output_config = config_.outputs.clone();
+        let source_grain = config_.backdrop_grain().map(GrainOptions::from);
 
         let mut animation_clock = Clock::default();
 
@@ -2857,6 +2863,7 @@ impl Niri {
             config_file_output_config,
             config_file_watcher: None,
             pending_reload: None,
+            source_grain,
 
             event_loop,
             scheduler,
@@ -4553,11 +4560,7 @@ impl Niri {
                 }
                 state.xray.backdrop_color = state.backdrop_buffer.color();
                 let blur_options = BlurOptions::from(self.config.borrow().blur);
-                let grain_options = self
-                    .config
-                    .borrow()
-                    .backdrop_grain()
-                    .map(GrainOptions::from);
+                let grain_options = self.source_grain;
                 for buf in &state.xray.background {
                     let mut buffer = buf.borrow_mut();
                     buffer.update_size(size, scale);

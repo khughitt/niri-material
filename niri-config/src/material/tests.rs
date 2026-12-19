@@ -1597,6 +1597,11 @@ fn colour_chains_reject_a_slot_outside_zero_to_three() {
             err.contains("slot must be a whole number from 0 to 3"),
             "{value}: {err}"
         );
+        // The definition is rejected as well, by name.
+        assert!(
+            err.contains("material m: transmit: a noise slot is outside 0 to 3"),
+            "{value}: {err}"
+        );
     }
     for slot in 0..=3 {
         assert_eq!(
@@ -1986,9 +1991,11 @@ fn colour_chain_source_slots_are_part_of_the_agreement() {
 /// A valid material that contributes source grain.
 const GRAINED: &str = "material \"good\" { glass { source { noise 0.3 type=\"fine\"; }; }; }\n";
 
-/// Definitions the chain rules reject, each with source grain that
-/// disagrees with `GRAINED`, and the diagnostic each owes.
-const REJECTED: [(&str, &str); 3] = [
+/// Rejected definitions, each with source grain that disagrees with
+/// `GRAINED`, and the diagnostic each owes: three the chain rules refuse, a
+/// slot outside its range, which the decoder reports, and a rule outside the
+/// chains.
+const REJECTED: [(&str, &str); 5] = [
     (
         "source { noise 0.9; }\ntransmit { noise 0.1 slot=2; tint; }\nfilm { noise 0.1 slot=2; }",
         "material bad: film: noise slot 2 is already used in `transmit`",
@@ -2001,6 +2008,14 @@ const REJECTED: [(&str, &str); 3] = [
     (
         "source { noise 0.9; tint; }",
         "material bad: source: tint cannot be placed here",
+    ),
+    (
+        "source { noise 0.9 slot=4; }",
+        "slot must be a whole number from 0 to 3",
+    ),
+    (
+        "source { noise 0.9; }\nbevel 2\noffset-x 6",
+        "offset must not exceed bevel",
     ),
 ];
 

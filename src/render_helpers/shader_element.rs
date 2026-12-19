@@ -158,43 +158,36 @@ const COMPLETION_STATUS_KHR: ffi::types::GLenum = 0x91B1;
 /// How many driver threads compile and link where a context can do so in the background.
 const COMPILER_THREADS: ffi::types::GLuint = 4;
 
-/// Whether a context reports a link's completion, cached in the context's user data.
+/// Marks a context whose driver was given compiler threads, in the context's user data.
 #[derive(Debug, Clone, Copy)]
-struct ReportsCompletion(bool);
+struct CompilesInBackground;
 
-fn reports_completion(renderer: &mut GlesRenderer) -> bool {
-    if let Some(known) = renderer
-        .egl_context()
-        .user_data()
-        .get::<ReportsCompletion>()
-    {
-        return known.0;
-    }
-    let reports = renderer
-        .with_context(|gl| unsafe {
-            let extensions = gl.GetString(ffi::EXTENSIONS);
-            !extensions.is_null()
-                && CStr::from_ptr(extensions.cast())
-                    .to_string_lossy()
-                    .split(' ')
-                    .any(|extension| extension == "GL_KHR_parallel_shader_compile")
-        })
-        .unwrap_or(false);
+/// Whether a link issued on `renderer` is asked for its completion: only where
+/// `enable_background_compiles` turned compiler threads on. On any other context the
+/// driver's default decides when a link runs, so a link there counts as complete at once
+/// and `IssuedProgram::finish` does the waiting.
+pub(crate) fn asks_for_completion(renderer: &mut GlesRenderer) -> bool {
     renderer
         .egl_context()
         .user_data()
-        .insert_if_missing(|| ReportsCompletion(reports));
-    reports
+        .get::<CompilesInBackground>()
+        .is_some()
 }
 
-/// Lets `renderer`'s driver compile and link on its own threads, where it can: issuing a
-/// program then returns before the work is done, and `IssuedProgram::is_complete` says
-/// when it is. A context this is not called on compiles inside the issuing calls.
-pub fn enable_background_compiles(renderer: &mut GlesRenderer) {
-    if !reports_completion(renderer) {
-        return;
-    }
-    let set = renderer.with_context(|_| unsafe {
+/// Lets `renderer`'s driver compile and link on its own threads, where it can, and says
+/// whether it could: issuing a program then returns before the work is done, and
+/// `IssuedProgram::is_complete` says when it is.
+pub fn enable_background_compiles(renderer: &mut GlesRenderer) -> bool {
+    let set = renderer.with_context(|gl| unsafe {
+        let extensions = gl.GetString(ffi::EXTENSIONS);
+        let reports = !extensions.is_null()
+            && CStr::from_ptr(extensions.cast())
+                .to_string_lossy()
+                .split(' ')
+                .any(|extension| extension == "GL_KHR_parallel_shader_compile");
+        if !reports {
+            return false;
+        }
         let set = smithay::backend::egl::get_proc_address("glMaxShaderCompilerThreadsKHR");
         if set.is_null() {
             return false;
@@ -203,9 +196,16 @@ pub fn enable_background_compiles(renderer: &mut GlesRenderer) {
         set(COMPILER_THREADS);
         true
     });
-    if !matches!(set, Ok(true)) {
+    let on = matches!(set, Ok(true));
+    if on {
+        renderer
+            .egl_context()
+            .user_data()
+            .insert_if_missing(|| CompilesInBackground);
+    } else {
         debug!("the driver compiles shader programs on the calling thread");
     }
+    on
 }
 
 /// Makes the compile and link calls of one program and reads no status, so a driver with
@@ -326,8 +326,9 @@ pub struct IssuedProgram {
     links: Option<(ffi::types::GLuint, ffi::types::GLuint)>,
     inputs: LinkInputs,
     label: String,
-    /// Whether the context reports completion. Without that a link is complete once issued.
-    reports_completion: bool,
+    /// Whether the context turned compiler threads on. Without that a link counts as
+    /// complete once issued, and `finish` waits for it.
+    asks_completion: bool,
     retire: RetireQueue,
 }
 
@@ -345,7 +346,7 @@ impl IssuedProgram {
         let Some((normal, _)) = self.links else {
             return true;
         };
-        if !self.reports_completion {
+        if !self.asks_completion {
             return true;
         }
         renderer
@@ -399,7 +400,7 @@ impl ShaderProgram {
         label: String,
     ) -> Result<IssuedProgram, GlesError> {
         let retire = RetireQueue::of(renderer);
-        let reports_completion = reports_completion(renderer);
+        let asks_completion = asks_for_completion(renderer);
         let vert = include_str!("shaders/texture.vert");
         let links = renderer.with_context(|gl| unsafe {
             let normal = issue_link(gl, vert, &format!("#version 100\n{src}"))?;
@@ -422,7 +423,7 @@ impl ShaderProgram {
                 textures: texture_uniforms.iter().map(ToString::to_string).collect(),
             },
             label,
-            reports_completion,
+            asks_completion,
             retire,
         })
     }

@@ -127,6 +127,9 @@ Each is a config error at load, and the whole config is refused:
 | `surface-remap: the source surface has Oklab L <l>; the remap supports a dark Noctalia scheme (L up to 0.4)` | Use a dark shell scheme. |
 | `surface-remap: material "<name>" transmits <x> in its most open channel; the shell match supports dark glass up to 0.01` | Darken the glass: a darker `attenuation-color`, more `thickness` or less `attenuation-distance`. |
 | `surface-remap: material "<name>" sets aurora, which lights the flat face; the shell match supports glass without them` (or `iridescence`) | Set that optic's amount to 0, or name other glass. |
+| `surface-remap: material "<name>" leaves tint out of transmit; the shell match supports glass whose transmitted light is tinted by its body` | Put `tint` back in the `transmit` chain, or name other glass. |
+| `surface-remap: material "<name>" has saturation after tint in <chain>; the shell match supports a saturation of 1 there` | Move `saturation` ahead of `tint`, or set it to 1. |
+| `surface-remap: material "<name>" has noise after tint in <chain>; the shell match supports an amount of 0 there` | Move the `noise` layer ahead of `tint` in `transmit`, or set its amount to 0. |
 
 An unknown material name is reported by the general material-reference
 check.

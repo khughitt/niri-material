@@ -133,7 +133,7 @@ pub struct Interaction {
 }
 
 /// The four global `blur` block fields, owned by the source and
-/// background-effect stages and inherited by the behind optics.
+/// background-effect stages and inherited by the default `transmit` chain.
 pub const BLUR_FIELDS: &[&str] = &[
     "blur passes",
     "blur offset",

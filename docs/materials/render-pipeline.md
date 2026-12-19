@@ -162,9 +162,10 @@ shell remap's check and the schema's `chains` all read it.
   generated `chain_transmit` calls each stage's `<name>_colour` function in
   order. Adjacent noise stages share one encode and decode; a stage between
   them splits the run. The slot-0 layer at scale 1 or less, while the
-  material's other layers are at amount 0, takes the single-layer body
-  (`noise_colour_lone`): the driver compiles the layered arithmetic
-  differently by one code, and the one-layer picture is pinned.
+  material's other layers are at amount 0, its `source` layers included
+  (`mat_noise_source`), takes the single-layer body (`noise_colour_lone`):
+  the driver compiles the layered arithmetic differently by one code, and
+  both pictures are pinned.
 - `film` runs after the encode, on encoded sRGB (`chain_film`).
 - `source` does not run in the material program. Its noise layers are the
   output's grain pass (step 2 of section 1), one setting every material
@@ -213,12 +214,16 @@ asks the driver whether it is done (`GL_KHR_parallel_shader_compile`), and
   takes over the programs both need; a failed parse cancels it. A reload
   still compiling after 10 s is finished in place.
 - **Where the driver has no compiler threads**, or the context did not turn
-  them on (the headless backend), the issuing calls do the work and the
-  reload applies in the same call.
+  them on (the headless backend), the reload applies in the same call:
+  such a context is never asked for completion, and the finish waits for
+  whatever the issuing calls left undone.
 
 A legal shape the driver fails to compile rejects the reload at its finish,
 as a parse error does: the running configuration and its programs stay, and
-the candidate's programs are let go.
+the candidate's programs are let go. At start-up there is no configuration
+to keep: the failure is logged, no material program is published, and every
+material's tiles draw without glass. A later reload that still contains the
+shape compiles it again and is rejected.
 
 Each program has a second link compiled with `DEBUG_FLAGS`, issued with the
 first. Its status is read when debug flags first draw with the program, not

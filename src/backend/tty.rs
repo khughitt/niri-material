@@ -847,7 +847,8 @@ impl Tty {
                 shaders::set_custom_open_program(gles_renderer, Some(src));
             }
             // Nothing draws before its programs exist. A legal shape that fails to compile
-            // is a renderer defect: its tiles draw without the material.
+            // is a renderer defect: no program is published, so every material's tiles
+            // draw without glass, and a reload that still contains the shape is rejected.
             if let Err(err) = material_programs::prepare(gles_renderer, &config) {
                 error!("{err}");
             }

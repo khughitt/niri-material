@@ -952,6 +952,7 @@ mod tests {
             "mat_scatter" => vec!["roughness", "ior"],
             "mat_noise_scale" => vec!["noise scale="],
             "mat_noise_type" => vec!["noise type="],
+            "mat_noise_source" => vec!["noise"],
             "mat_aurora_color_a" | "mat_aurora_color_b" => vec!["aurora color"],
             "mat_distortion_scale" => vec!["distortion scale="],
             "mat_edge_highlight_alpha" => vec!["roughness"],
