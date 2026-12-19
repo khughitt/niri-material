@@ -1,5 +1,6 @@
 //! Frozen RGBA controls for checkpoint-to-checkpoint material shader comparisons.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use glam::DVec2;
 use niri_config::material::chains::StageKind;
 use niri_config::ResolvedGlass;
 use niri_ipc::{ImpulseKind, SignalLevel, SignalMotion};
+use smithay::reexports::calloop::timer::TimeoutAction;
 
 use super::frozen_clock::{diff, focus_gain, render_at};
 use super::view_tilt::{
@@ -17,9 +19,12 @@ use super::view_tilt::{
 use super::*;
 use crate::render_helpers::material::take_bound_programs;
 use crate::render_helpers::material::view::{hooks, ViewPose};
-use crate::render_helpers::shader_element::{RetireQueue, ShaderProgram};
+use crate::render_helpers::shader_element::{debug_faults, RetireQueue, ShaderProgram};
+use crate::render_helpers::shaders::material_programs::hooks::{
+    break_compiles, break_debug_links, finished_count, issued_count, stall_completion,
+};
 use crate::render_helpers::shaders::material_programs::{
-    self, break_compiles, compiled_count, material_source, MaterialShape, MaterialVariant,
+    self, material_source, MaterialShape, MaterialVariant, ProgramKey,
 };
 use crate::window::signal::{parse_accent, SetSlot};
 
@@ -384,7 +389,7 @@ fn other_shapes(n: usize) -> Vec<String> {
 fn material_chain_program_value_reloads_compile_nothing() {
     let (mut f, _pane) = papered_pane(EVERY_STAGE);
     let mut last = render_both(&mut f);
-    let compiled = compiled_count();
+    let compiled = issued_count();
     assert!(
         compiled > 0,
         "the first configuration compiled its programs"
@@ -411,9 +416,15 @@ fn material_chain_program_value_reloads_compile_nothing() {
     for (from, to) in values {
         assert!(chains.contains(from), "{from}");
         chains = chains.replace(from, to);
+        let finished = finished_count();
         reload(&mut f, &papered(&chains));
+        assert!(
+            f.niri().pending_reload.is_none(),
+            "{to} applied in the same call"
+        );
         let now = render_both(&mut f);
-        assert_eq!(compiled_count(), compiled, "{to} compiled a program");
+        assert_eq!(issued_count(), compiled, "{to} compiled a program");
+        assert_eq!(finished_count(), finished, "{to} finished a program");
         assert_ne!(
             diff(&last.0, &now.0),
             (0, 0),
@@ -434,7 +445,7 @@ fn material_chain_program_value_reloads_compile_nothing() {
     assert_ne!(swapped, chains);
     reload(&mut f, &papered(&swapped));
     render_both(&mut f);
-    assert!(compiled_count() > compiled, "a new shape compiles");
+    assert!(issued_count() > compiled, "a new shape compiles");
 
     // Fill the idle set: enough other shapes that the context holds its bound.
     lower_idle_bound(&mut f);
@@ -449,7 +460,7 @@ fn material_chain_program_value_reloads_compile_nothing() {
         .unwrap();
     assert_eq!(held, 2 + IDLE, "the active pair and a full idle set");
     render_both(&mut f);
-    let compiled = compiled_count();
+    let compiled = issued_count();
     let current = others.last().unwrap();
     reload(
         &mut f,
@@ -461,7 +472,7 @@ fn material_chain_program_value_reloads_compile_nothing() {
     );
     render_both(&mut f);
     assert_eq!(
-        compiled_count(),
+        issued_count(),
         compiled,
         "a value reload compiled with the idle set full"
     );
@@ -509,7 +520,7 @@ fn material_chain_program_a_late_renderer_prepares_the_reloaded_shape() {
     let reloaded = tinted("transmit { tint; saturation 0.3; }");
     let mut f = Fixture::with_config(config(&started));
     f.niri_state().reload_config(Ok(config(&reloaded)));
-    assert_eq!(compiled_count(), 0, "no renderer, no program");
+    assert_eq!(issued_count(), 0, "no renderer, no program");
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (OUT_W, OUT_H));
 
@@ -536,9 +547,9 @@ fn material_chain_program_a_late_renderer_prepares_the_reloaded_shape() {
     super::frozen_clock::open(&mut f, client, (640, 480), CLEAR);
     f.niri_state().update_keyboard_focus();
     f.niri().refresh_window_rules();
-    let compiled = compiled_count();
+    let compiled = issued_count();
     render_both(&mut f);
-    assert_eq!(compiled_count(), compiled, "the draw compiled nothing");
+    assert_eq!(issued_count(), compiled, "the draw compiled nothing");
 }
 
 /// A legal shape that fails to compile rejects the whole reload: the running configuration
@@ -569,21 +580,18 @@ fn material_chain_program_a_failed_compile_rejects_the_reload() {
     {
         break_compiles(true);
         let _broken = Broken;
-        let compiled = compiled_count();
+        let compiled = issued_count();
         reload(&mut f, &candidate);
-        assert!(
-            compiled_count() > compiled,
-            "the candidate's shape was tried"
-        );
+        assert!(issued_count() > compiled, "the candidate's shape was tried");
         assert_eq!(kinds(&mut f), [StageKind::Saturation, StageKind::Tint]);
         let after = render_both(&mut f);
         assert_eq!(diff(&before.0, &after.0), (0, 0), "the rest render stayed");
         assert_eq!(diff(&before.1, &after.1), (0, 0), "the view render stayed");
 
         // The running shape with another value needs no compiler.
-        let compiled = compiled_count();
+        let compiled = issued_count();
         reload(&mut f, &tinted("transmit { saturation 0.9; tint; }"));
-        assert_eq!(compiled_count(), compiled);
+        assert_eq!(issued_count(), compiled);
         let revalued = render_both(&mut f);
         assert_ne!(diff(&before.0, &revalued.0), (0, 0), "the value applied");
     }
@@ -655,4 +663,253 @@ fn material_chain_program_a_held_program_survives_eviction_on_the_renderer() {
     // A deleted program lingers while it is the context's current one: draw with another.
     render_at(&mut f, REST);
     assert!(!live(&mut f, normal) && !live(&mut f, debug), "deleted");
+}
+
+/// Puts the compiler hooks back when a case ends, however it ends.
+struct ResetHooks;
+
+impl Drop for ResetHooks {
+    fn drop(&mut self) {
+        break_compiles(false);
+        break_debug_links(false);
+        stall_completion(0);
+    }
+}
+
+fn transmit_kinds(f: &mut Fixture, pane: &super::view_tilt::Pane) -> Vec<StageKind> {
+    pane_glass(f, pane.window)
+        .chains
+        .transmit
+        .iter()
+        .map(|s| s.kind())
+        .collect()
+}
+
+/// The pairs the context's current configuration needs, and whether it holds `shape`.
+fn prepared(f: &mut Fixture, shape: &Rc<MaterialShape>) -> (HashSet<ProgramKey>, bool) {
+    f.niri_state()
+        .backend
+        .with_primary_renderer(|r| {
+            let programs = material_programs::programs(r);
+            let programs = programs.borrow();
+            (programs.active().clone(), programs.has(shape))
+        })
+        .unwrap()
+}
+
+fn scene_shape(scene: &Scene) -> Rc<MaterialShape> {
+    shape_of(&config(scene).materials[0].resolve().glass)
+}
+
+/// A reload whose programs the driver is still compiling is held: the running configuration,
+/// its programs and its picture stay in force, no draw compiles or finishes anything, and the
+/// candidate applies whole when its last program is finished, one program per pass.
+#[test]
+fn material_chain_program_a_held_reload_applies_when_its_last_program_finishes() {
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let candidate = tinted("transmit { tint; saturation 0.3; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let _reset = ResetHooks;
+    let before = render_at(&mut f, REST);
+    let candidate_shape = scene_shape(&candidate);
+    let (running_set, _) = prepared(&mut f, &candidate_shape);
+
+    // The driver is not done at the reload, nor at the next two polls.
+    stall_completion(3);
+    let (issued, finished) = (issued_count(), finished_count());
+    reload(&mut f, &candidate);
+    assert_eq!(issued_count(), issued + 2, "the rest and the view program");
+
+    let held = |f: &mut Fixture| {
+        assert!(f.niri().pending_reload.is_some());
+        assert_eq!(
+            transmit_kinds(f, &pane),
+            [StageKind::Saturation, StageKind::Tint]
+        );
+        assert_eq!(prepared(f, &candidate_shape), (running_set.clone(), false));
+        let now = render_at(f, REST);
+        assert_eq!(diff(&before, &now), (0, 0), "the running picture stays");
+    };
+    held(&mut f);
+    for _ in 0..2 {
+        let next = f.niri_state().poll_pending_reload();
+        assert!(matches!(next, TimeoutAction::ToDuration(wait) if !wait.is_zero()));
+        held(&mut f);
+    }
+    assert_eq!(
+        finished_count(),
+        finished,
+        "nothing is waited for while the driver compiles"
+    );
+
+    // Compiled: one program is finished per pass, and the last one applies the candidate.
+    let next = f.niri_state().poll_pending_reload();
+    assert!(matches!(next, TimeoutAction::ToDuration(wait) if wait.is_zero()));
+    assert_eq!(finished_count(), finished + 1);
+    held(&mut f);
+    let next = f.niri_state().poll_pending_reload();
+    assert!(matches!(next, TimeoutAction::Drop));
+    assert!(f.niri().pending_reload.is_none());
+    f.niri_state().refresh_and_flush_clients();
+    assert_eq!(
+        transmit_kinds(&mut f, &pane),
+        [StageKind::Tint, StageKind::Saturation]
+    );
+    let (active, has_candidate) = prepared(&mut f, &candidate_shape);
+    assert!(has_candidate);
+    assert!(active.iter().all(|(shape, _)| *shape == candidate_shape));
+    let after = render_at(&mut f, REST);
+    assert_ne!(diff(&before, &after), (0, 0), "the candidate applied");
+    assert_eq!(
+        (issued_count(), finished_count()),
+        (issued + 2, finished + 2),
+        "no draw issued or finished a program"
+    );
+    // Nothing is left to poll.
+    assert!(matches!(
+        f.niri_state().poll_pending_reload(),
+        TimeoutAction::Drop
+    ));
+}
+
+/// A reload that arrives while another is held replaces it and is the one applied; a failed
+/// parse that arrives meanwhile cancels the held one.
+#[test]
+fn material_chain_program_a_newer_reload_replaces_a_held_one_and_a_failed_parse_cancels_it() {
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let first = tinted("transmit { tint; saturation 0.3; }");
+    let second = tinted("transmit { tint; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let _reset = ResetHooks;
+    let first_shape = scene_shape(&first);
+    let settle = |f: &mut Fixture| {
+        stall_completion(0);
+        for _ in 0..4 {
+            if matches!(f.niri_state().poll_pending_reload(), TimeoutAction::Drop) {
+                break;
+            }
+        }
+        assert!(f.niri().pending_reload.is_none());
+        f.niri_state().refresh_and_flush_clients();
+    };
+
+    stall_completion(usize::MAX);
+    reload(&mut f, &first);
+    assert!(f.niri().pending_reload.is_some());
+    let issued = issued_count();
+    reload(&mut f, &second);
+    assert!(f.niri().pending_reload.is_some());
+    assert_eq!(issued_count(), issued + 2, "the newer candidate's programs");
+    settle(&mut f);
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
+    assert!(
+        !prepared(&mut f, &first_shape).1,
+        "the replaced candidate's programs never arrived"
+    );
+
+    // A failed parse cancels a held reload, and shows as any failed parse does.
+    stall_completion(usize::MAX);
+    reload(&mut f, &first);
+    assert!(f.niri().pending_reload.is_some());
+    f.niri_state().reload_config(Err(()));
+    assert!(f.niri().pending_reload.is_none());
+    settle(&mut f);
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
+    assert!(!prepared(&mut f, &first_shape).1);
+}
+
+/// A held reload one of whose programs fails when it is finished is rejected: the running
+/// configuration and its programs stay, and nothing of the candidate is kept.
+#[test]
+fn material_chain_program_a_held_reload_whose_program_fails_is_rejected() {
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let candidate = tinted("transmit { tint; saturation 0.3; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let _reset = ResetHooks;
+    let before = render_at(&mut f, REST);
+    let candidate_shape = scene_shape(&candidate);
+    let (running_set, _) = prepared(&mut f, &candidate_shape);
+
+    break_compiles(true);
+    stall_completion(2);
+    reload(&mut f, &candidate);
+    break_compiles(false);
+    assert!(
+        f.niri().pending_reload.is_some(),
+        "issuing reads no status, so the failure is not known yet"
+    );
+    let next = f.niri_state().poll_pending_reload();
+    assert!(matches!(next, TimeoutAction::ToDuration(wait) if !wait.is_zero()));
+    let next = f.niri_state().poll_pending_reload();
+    assert!(matches!(next, TimeoutAction::Drop), "the finish failed");
+    assert!(f.niri().pending_reload.is_none());
+    f.niri_state().refresh_and_flush_clients();
+
+    assert_eq!(
+        transmit_kinds(&mut f, &pane),
+        [StageKind::Saturation, StageKind::Tint]
+    );
+    assert_eq!(prepared(&mut f, &candidate_shape), (running_set, false));
+    let after = render_at(&mut f, REST);
+    assert_eq!(diff(&before, &after), (0, 0), "the running picture stays");
+}
+
+/// A debug link is finished when debug flags first draw with its program. One that fails
+/// then is reported once, and its program draws with its normal link from then on.
+#[test]
+fn material_chain_program_a_debug_link_that_fails_at_first_use_draws_with_the_normal_link() {
+    use smithay::backend::renderer::{DebugFlags, Renderer as _};
+
+    let (mut f, _pane) = fixture_pane(&tinted("transmit { saturation 0.3; tint; }"));
+    let _reset = ResetHooks;
+    let debug_flags = |f: &mut Fixture, flags: DebugFlags| {
+        f.niri_state()
+            .backend
+            .with_primary_renderer(|r| r.set_debug_flags(flags))
+            .unwrap();
+    };
+    let drawn = |f: &mut Fixture| -> Vec<ShaderProgram> {
+        take_bound_programs();
+        render_at(f, REST);
+        let programs: Vec<_> = take_bound_programs().into_iter().map(|(_, p)| p).collect();
+        assert!(!programs.is_empty());
+        programs
+    };
+
+    // A sound debug link: finished at its first draw, with no fault.
+    let faults = debug_faults();
+    debug_flags(&mut f, DebugFlags::TINT);
+    let sound = drawn(&mut f);
+    assert!(sound.iter().all(|program| program.handles().1 != 0));
+    assert_eq!(debug_faults(), faults);
+
+    // A shape whose debug link is broken prepares and draws like any other.
+    debug_flags(&mut f, DebugFlags::empty());
+    break_debug_links(true);
+    reload(&mut f, &tinted("transmit { tint; saturation 0.3; }"));
+    break_debug_links(false);
+    assert!(f.niri().pending_reload.is_none());
+    let plain = drawn(&mut f);
+    assert_ne!(plain[0], sound[0], "the reloaded shape's program");
+    let (_, debug_link) = plain[0].handles();
+    assert_ne!(debug_link, 0);
+    assert_eq!(debug_faults(), faults);
+
+    // Debug flags find the fault, once, and the same program keeps drawing.
+    debug_flags(&mut f, DebugFlags::TINT);
+    let first = drawn(&mut f);
+    assert_eq!(first, plain);
+    assert_eq!(debug_faults(), faults + 1);
+    assert_eq!(first[0].handles().1, 0, "the failed link is let go");
+    let retired = f
+        .niri_state()
+        .backend
+        .with_primary_renderer(|r| RetireQueue::of(r).pending())
+        .unwrap();
+    assert!(
+        retired.contains(&debug_link),
+        "on its own context: {retired:?}"
+    );
+    assert_eq!(drawn(&mut f), plain);
+    assert_eq!(debug_faults(), faults + 1, "reported once");
 }

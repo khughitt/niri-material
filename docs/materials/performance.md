@@ -126,15 +126,27 @@ Arithmetic, by trigger (*code*):
   colour stage the material's chains leave out is not in its program at
   all; one written at its neutral value is, and branches on its uniform
   (`shaders/material_programs.rs`).
-- Programs are compiled per chain shape, a rest and a view variant, each
-  with a normal and a debug link, on the compositor's thread: when a
-  renderer is created and when a reload brings a shape its context does
-  not hold. A value-only reload compiles nothing. A cold compile of one
-  shape's four links took the driver 6.4–9.9 s, 1.0–1.9 s per rest link and
-  2.1–3.2 s per view link (in-process probe on the reference host with the
-  desktop up, driver disk cache off, RTX 3070, 2026-12-18); with the
-  driver's disk cache holding them, 42–54 ms for the four. The compositor
-  does not draw while a reload compiles.
+- Programs are compiled per chain shape: a rest program, and a view variant
+  for a material that can swing, each with a normal and a debug link. A
+  value-only reload compiles nothing. Compiled on the calling thread, one
+  shape's four links took the driver 6.4–9.9 s cold, 1.0–1.9 s per rest
+  link and 2.1–3.2 s per view link, and 42–54 ms with the driver's disk
+  cache holding them (in-process probe on the reference host with the
+  desktop up, RTX 3070, 2026-12-18). That is what start-up and a new render
+  context pay for each shape the driver's cache lacks.
+- A reload that brings a new shape does not stop the compositor for that
+  long. On Winit and Tty the driver compiles on its own threads while the
+  running configuration keeps drawing, and the reload applies when the
+  programs are finished
+  ([render-pipeline.md](render-pipeline.md#programs-per-chain-shape)). In
+  the same probe the issuing calls returned in about 50 ms and the driver
+  reported a rest program complete after 0.8–1.4 s and a view program after
+  1.6–2.4 s. Reading a program's link status then still blocked: 0.6–0.8 s
+  for a rest program and 0.9–1.3 s for a view program the driver's cache
+  lacked, about 0 for a cached one. Each is its own event-loop pass, so a
+  reorder of a material that cannot swing costs one hitch of that size, and
+  one that can swing a second. Debug links are not waited for: the first
+  frame drawn under debug flags finishes the ones it draws with.
 
 Measured:
 
@@ -248,7 +260,7 @@ render, `material_dynamics` and the deadline report are skipped together.
 | `roughness` | Pyramid build per backdrop damage, memory, × 2 reads when fractional | 0, or `ior` 1 |
 | `backdrop-blur` | Blur chain per backdrop damage, 1.33 F per buffer | Same value across definitions, so one pyramid kind |
 | `source { noise }` | 1 F per buffer and a full-frame pass per damage; one setting every material must share | `transmit` or `film`; source grain is erased by 3 blur passes (none left in the 2026-10-05 nested smoke) |
-| a new chain shape | A compile of its programs at the reload that brings it, seconds on a cold driver cache | Keep to shapes already used; change values, not order |
+| a new chain shape | The reload that brings it applies 1.5–2 s late, with a 0.6–1.3 s hitch per program when it does, on a cold driver cache | Keep to shapes already used; change values, not order |
 | `noise type=` | white < fine < lightness | white |
 | `distortion` | 12 simplex per pixel per draw | 0 |
 | `jelly-ripple` | 4 simplex per pixel during motion | Cheap at rest |

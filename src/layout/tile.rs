@@ -2083,7 +2083,12 @@ impl<W: LayoutElement> Tile<W> {
             let backdrop = backdrop.borrow();
             (backdrop.id().clone(), backdrop.commit())
         };
-        let view = dynamics.view.map(|pose| ElementView {
+        // A pose draws with the view variant, which is prepared for a material that can
+        // swing. A swing that outlives a reload to a material without one ends at rest.
+        let view_program = dynamics.view.and(programs.view.as_ref());
+        let program = view_program.unwrap_or(&programs.rest).clone();
+        let view = dynamics.view.filter(|_| view_program.is_some());
+        let view = view.map(|pose| ElementView {
             pose,
             crop: ctx.signal_ticks.as_ref().map(|sink| sink.view),
             wall_spill: view::wall_spill(),
@@ -2113,7 +2118,7 @@ impl<W: LayoutElement> Tile<W> {
             dynamics.glass_signal,
             dynamics.optics,
             view,
-            programs,
+            program,
             self.scale,
             win_alpha,
             ctx.target,

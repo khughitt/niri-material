@@ -24,6 +24,7 @@ use smithay::wayland::presentation::Refresh;
 use super::{IpcOutputMap, OutputId, RenderResult};
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
+use crate::render_helpers::shader_element::enable_background_compiles;
 use crate::render_helpers::shaders::material_programs;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, logical_output};
@@ -158,6 +159,7 @@ impl Winit {
 
         resources::init(renderer);
         shaders::init(renderer);
+        enable_background_compiles(renderer);
 
         let config = self.config.borrow();
         if let Some(src) = config.animations.window_resize.custom_shader.as_deref() {

@@ -21,7 +21,9 @@ use super::effect_buffer::EffectBuffer;
 use super::offscreen::OffscreenBuffer;
 use super::renderer::AsGlesFrame;
 use super::shader_element::{ShaderProgram, ShaderRenderElement};
-use super::shaders::material_programs::{self, MaterialShape, MaterialVariant, ProgramPair};
+#[cfg(test)]
+use super::shaders::material_programs::MaterialVariant;
+use super::shaders::material_programs::{self, MaterialShape, ProgramPair};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::RenderTarget;
 
@@ -249,13 +251,14 @@ impl MaterialState {
     }
 
     /// The programs prepared for `shape` on `renderer`'s context: a tile draws the rest
-    /// program and, while a swing runs, the view variant, so one without the other is no
-    /// material path. Programs are prepared when a configuration loads, never here.
+    /// program and, while a swing runs, the view variant, which is there for a material
+    /// that can swing. Programs are prepared before their configuration applies, never
+    /// here.
     pub fn programs(renderer: &mut GlesRenderer, shape: &Rc<MaterialShape>) -> Option<ProgramPair> {
         material_programs::programs(renderer).borrow().pair(shape)
     }
 
-    /// Whether both programs for `shape` are prepared on `renderer`'s context.
+    /// Whether the rest program for `shape` is prepared on `renderer`'s context.
     pub fn has_program(renderer: &mut GlesRenderer, shape: &Rc<MaterialShape>) -> bool {
         Self::programs(renderer, shape).is_some()
     }
@@ -287,7 +290,7 @@ impl MaterialState {
         glass_signal: GlassSignalInputs,
         optics: Vec<Uniform<'static>>,
         view: Option<ElementView>,
-        programs: &ProgramPair,
+        program: ShaderProgram,
         scale: f64,
         alpha: f32,
         target: RenderTarget,
@@ -300,13 +303,6 @@ impl MaterialState {
         backdrop_color: [f32; 4],
     ) -> MaterialRenderElement {
         let corner_radius = inputs.corner_radius;
-        // The view variant only while a swing runs
-        // (docs/materials/render-pipeline.md#under-a-swing-the-rigid-tilt); at rest the
-        // rest program draws with the rest uniforms.
-        let variant = match view {
-            Some(_) => MaterialVariant::View,
-            None => MaterialVariant::Rest,
-        };
         MaterialRenderElement {
             id: self.id.clone(),
             commit: self.advance_commit(target, inputs),
@@ -323,7 +319,7 @@ impl MaterialState {
             glass_signal,
             optics,
             view,
-            program: programs.get(variant).clone(),
+            program,
             jelly_seed: self.jelly_seed,
             scale,
             alpha,

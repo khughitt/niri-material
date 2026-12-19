@@ -187,19 +187,51 @@ share programs.
 
 Each GL context keeps a cache (`MaterialPrograms`): the programs its current
 configuration needs, and up to 32 others, least recently needed first out.
-Programs are prepared when a renderer is created and, on a reload, before
-the candidate configuration applies, so no draw compiles one. A reload that
-changes only values compiles nothing. A legal shape the driver fails to
-compile rejects the reload, as a parse error does, and the running
-configuration and its programs stay. An element holds its program for as
-long as it lives; a program leaves GL when the cache and every element have
-let it go, through the context's retire queue.
+A configuration needs the rest program of each of its shapes, and the view
+variant for a material that can swing: one with a non-zero `view-tilt` in
+any of its responses. An element holds its program for as long as it lives;
+a program leaves GL when the cache and every element have let it go, through
+the context's retire queue.
+
+Programs are prepared before the configuration that needs them applies, so
+no draw compiles one. Preparing has three steps (`MaterialCompiler`):
+*issue* makes the compile and link calls and reads no status, *is complete*
+asks the driver whether it is done (`GL_KHR_parallel_shader_compile`), and
+*finish* reads the link status and the uniform locations.
+
+- **Start-up and a new render context** issue every program, then finish
+  each, waiting for the driver. Nothing can draw before that.
+- **A reload that needs no new program** applies in the same call. A change
+  of values only is one: it compiles nothing.
+- **A reload that brings a new shape** issues its programs and, where the
+  driver compiles on its own threads (Winit and Tty set
+  `glMaxShaderCompilerThreadsKHR`), is *held*: the running configuration and
+  its programs keep drawing while a timer polls. Once the driver is done the
+  programs are finished, one per event-loop pass, and the candidate applies
+  whole. So every change in such a reload, not only the chain, shows late
+  the first time a shape is used. A newer reload replaces a held one and
+  takes over the programs both need; a failed parse cancels it. A reload
+  still compiling after 10 s is finished in place.
+- **Where the driver has no compiler threads**, or the context did not turn
+  them on (the headless backend), the issuing calls do the work and the
+  reload applies in the same call.
+
+A legal shape the driver fails to compile rejects the reload at its finish,
+as a parse error does: the running configuration and its programs stay, and
+the candidate's programs are let go.
+
+Each program has a second link compiled with `DEBUG_FLAGS`, issued with the
+first. Its status is read when debug flags first draw with the program, not
+when the program is prepared. A debug link that fails then is logged once,
+and the program draws with its normal link.
 
 ## Under a swing (the rigid tilt)
 
 While a swing runs (`view-tilt`),
 the element binds its shape's view variant, the same text
-compiled with `#define MATERIAL_VIEW` (`MaterialVariant::View`). Its `mat_view_on` is 1, and the shader takes
+compiled with `#define MATERIAL_VIEW` (`MaterialVariant::View`). A swing
+that outlives a reload to a configuration without that variant ends at
+rest. The variant's `mat_view_on` is 1, and the shader takes
 one branch before stage 0:
 
 1. The drawn quad is the swing's footprint; `mat_view_quad` maps it back to

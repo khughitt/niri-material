@@ -251,10 +251,12 @@ different types, chains or sizes.
 A material's programs are generated for its chain shape: which stages its
 `transmit` and `film` hold, in which order, and each noise layer's slot.
 Stage values (amounts, `type=`, `scale=`) and the `source` chain are not part
-of the shape. A reload that changes only values reuses the programs it has;
-one that changes a shape compiles that shape's programs before the new
-configuration applies, and a shape the driver fails to compile rejects the
-reload like a parse error
+of the shape. A reload that changes only values reuses the programs it has
+and applies at once. One that brings a shape the compositor has not drawn
+yet compiles that shape's programs first, in the background where the driver
+can: the whole reload, its other changes included, then shows a second or
+two late, and the running look stays until it does. A shape the driver fails
+to compile rejects the reload like a parse error
 ([render-pipeline.md](render-pipeline.md#programs-per-chain-shape)).
 
 `anisotropic-blur` instead smears the refraction itself along one axis.
