@@ -21,7 +21,8 @@ use crate::render_helpers::material::take_bound_programs;
 use crate::render_helpers::material::view::{hooks, ViewPose};
 use crate::render_helpers::shader_element::{debug_faults, RetireQueue, ShaderProgram};
 use crate::render_helpers::shaders::material_programs::hooks::{
-    break_compiles, break_debug_links, finished_count, issued_count, stall_completion,
+    break_compiles, break_debug_links, break_view_programs, finished_count, issued_count,
+    stall_completion,
 };
 use crate::render_helpers::shaders::material_programs::{
     self, material_source, MaterialShape, MaterialVariant, ProgramKey,
@@ -672,6 +673,7 @@ impl Drop for ResetHooks {
     fn drop(&mut self) {
         break_compiles(false);
         break_debug_links(false);
+        break_view_programs(false);
         stall_completion(0);
     }
 }
@@ -852,6 +854,74 @@ fn material_chain_program_a_held_reload_whose_program_fails_is_rejected() {
     assert_eq!(prepared(&mut f, &candidate_shape), (running_set, false));
     let after = render_at(&mut f, REST);
     assert_eq!(diff(&before, &after), (0, 0), "the running picture stays");
+}
+
+/// The view program fails at its finish after the rest program finished, the candidate
+/// still held: the running configuration and its programs stay together, nothing of the
+/// candidate is kept, and a newer reload that arrives between the two finishes is the one
+/// applied.
+#[test]
+fn material_chain_program_a_held_reload_whose_view_program_fails_after_the_rest_finished() {
+    let running = tinted("transmit { saturation 0.3; tint; }");
+    let candidate = tinted("transmit { tint; saturation 0.3; }");
+    let newer = tinted("transmit { tint; }");
+    let (mut f, pane) = fixture_pane(&running);
+    let _reset = ResetHooks;
+    let before = render_at(&mut f, REST);
+    let candidate_shape = scene_shape(&candidate);
+    let (running_set, _) = prepared(&mut f, &candidate_shape);
+    // Holds the candidate and finishes its rest program, leaving the view program.
+    let hold_past_the_rest_program = |f: &mut Fixture| {
+        break_view_programs(true);
+        stall_completion(1);
+        let finished = finished_count();
+        reload(f, &candidate);
+        break_view_programs(false);
+        let next = f.niri_state().poll_pending_reload();
+        assert!(matches!(next, TimeoutAction::ToDuration(wait) if wait.is_zero()));
+        assert_eq!(finished_count(), finished + 1, "the rest program finished");
+        assert!(f.niri().pending_reload.is_some());
+        assert_eq!(
+            transmit_kinds(f, &pane),
+            [StageKind::Saturation, StageKind::Tint]
+        );
+        assert_eq!(prepared(f, &candidate_shape), (running_set.clone(), false));
+    };
+
+    hold_past_the_rest_program(&mut f);
+    let next = f.niri_state().poll_pending_reload();
+    assert!(
+        matches!(next, TimeoutAction::Drop),
+        "the view finish failed"
+    );
+    assert!(f.niri().pending_reload.is_none());
+    f.niri_state().refresh_and_flush_clients();
+    assert_eq!(
+        transmit_kinds(&mut f, &pane),
+        [StageKind::Saturation, StageKind::Tint]
+    );
+    assert_eq!(
+        prepared(&mut f, &candidate_shape),
+        (running_set.clone(), false),
+        "the finished rest program went with the candidate"
+    );
+    let after = render_at(&mut f, REST);
+    assert_eq!(diff(&before, &after), (0, 0), "the running picture stays");
+
+    // The same candidate again; a newer reload arrives before its view program is read.
+    hold_past_the_rest_program(&mut f);
+    reload(&mut f, &newer);
+    assert!(
+        f.niri().pending_reload.is_none(),
+        "the newer one applied in its call"
+    );
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
+    assert!(!prepared(&mut f, &candidate_shape).1);
+    assert!(matches!(
+        f.niri_state().poll_pending_reload(),
+        TimeoutAction::Drop
+    ));
+    assert_eq!(transmit_kinds(&mut f, &pane), [StageKind::Tint]);
 }
 
 /// A debug link is finished when debug flags first draw with its program. One that fails

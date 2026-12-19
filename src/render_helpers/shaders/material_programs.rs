@@ -402,6 +402,7 @@ pub(crate) mod hooks {
         static FINISHED: Cell<usize> = const { Cell::new(0) };
         static BROKEN: Cell<bool> = const { Cell::new(false) };
         static BROKEN_DEBUG: Cell<bool> = const { Cell::new(false) };
+        static BROKEN_VIEW: Cell<bool> = const { Cell::new(false) };
         static STALLS: Cell<usize> = const { Cell::new(0) };
         static VIEW_ONLY_TO_SWING: Cell<bool> = const { Cell::new(false) };
     }
@@ -416,6 +417,12 @@ pub(crate) mod hooks {
     /// fail, its normal link staying sound, or stops doing so.
     pub(crate) fn break_debug_links(broken: bool) {
         BROKEN_DEBUG.set(broken);
+    }
+
+    /// Makes the view variant of every material program issued from now on
+    /// fail, the rest program staying sound, or stops doing so.
+    pub(crate) fn break_view_programs(broken: bool) {
+        BROKEN_VIEW.set(broken);
     }
 
     /// Makes the next `polls` completion checks say the driver is still at
@@ -447,6 +454,8 @@ pub(crate) mod hooks {
             format!("{source}\n#error broken for a test\n")
         } else if BROKEN_DEBUG.get() {
             format!("{source}\n#ifdef DEBUG_FLAGS\n#error broken for a test\n#endif\n")
+        } else if BROKEN_VIEW.get() {
+            format!("{source}\n#ifdef MATERIAL_VIEW\n#error broken for a test\n#endif\n")
         } else {
             source
         }
