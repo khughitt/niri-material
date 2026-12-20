@@ -70,12 +70,12 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `.github/ISSUE_TEMPLATE/bug_report.md` | B | M | +2/-0 |
 | `.github/ISSUE_TEMPLATE/config.yml` | B | M | +6/-9 |
 | `.github/dependabot.yml` | B | D | +0/-24 |
-| `.github/workflows/ci.yml` | B | M | +78/-5 |
+| `.github/workflows/ci.yml` | B | M | +65/-5 |
 | `.github/workflows/release.yml` | B | D | +0/-66 |
 | `.gitignore` | B | M | +3/-1 |
 | `AGENTS.md` | C | A | - |
-| `Cargo.lock` | B | M | +2/-0 |
-| `Cargo.toml` | B | M | +4/-0 |
+| `Cargo.lock` | B | M | +5/-6 |
+| `Cargo.toml` | B | M | +10/-0 |
 | `README.md` | B | M | +37/-0 |
 | `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +55/-0 |
 | `docs/wiki/IPC.md` | B | M | +71/-0 |

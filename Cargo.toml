@@ -117,6 +117,12 @@ features = [
     "wayland_frontend",
 ]
 
+[patch.crates-io]
+# Use the same bindings for niri and smithay-drm-extras. Remove this patch
+# when a crates.io release supports libdisplay-info 0.4.
+# https://github.com/Smithay/libdisplay-info-rs/issues/19
+libdisplay-info = { git = "https://github.com/PolyMeilex/libdisplay-info-rs", rev = "a2890463af474e4ec3f0037d54d53caba2b9f38b" }
+
 [dev-dependencies]
 approx = "0.5.1"
 calloop-wayland-source = "0.4.1"
