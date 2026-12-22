@@ -48,8 +48,6 @@ fn active_scene() -> Scene {
             "transmit { saturation 0.4; noise 0.1 type=\"white\" slot=1; \
              noise 0.1 type=\"lightness\" scale=6 slot=3; tint; }",
             "iridescence 0.6",
-            // The optic timeline starts at process time, independently of the frame clock.
-            "aurora 0.6 { drift-hz 0; }",
             "distortion 0.8 scale=1",
             "anisotropic-blur 0.6",
             "jelly-ripple 0.4",
@@ -235,7 +233,6 @@ const TINTED: &str = r##"
                 reflection 0
                 edge-highlight 0
                 iridescence 0
-                aurora 0 { drift-hz 0; }
                 jelly-flex 0
                 jelly-ripple 0"##;
 

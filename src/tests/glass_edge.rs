@@ -9,8 +9,8 @@
 //! window, face and slab rectangles, the renderer), which
 //! scripts/capture/glass-edge-compare.py reads.
 //!
-//! Each fixture gets the next jelly seed from a process-wide counter, and the
-//! aurora reads the seed. Dumps compare across commits because nextest runs
+//! Each fixture gets the next jelly seed from a process-wide counter. Dumps
+//! compare across commits because nextest runs
 //! every test in its own process, so `every_case_renders_frozen` sees the
 //! same seed sequence each time as long as `cases()` only grows at its end.
 //! Run it through `just test-one`, never `cargo test`.
@@ -83,7 +83,6 @@ const LIVE: Look = Look {
 const RING_OFF: &str = r#"focus "none""#;
 const RING_ON: &str = r#"focus "ring-light"
                 ring-beam-speed 0"#;
-const AURORA_ON: &str = "aurora 0.5 { drift-hz 0; }";
 
 struct Case {
     name: String,
@@ -110,7 +109,7 @@ fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for look in [STOCK, LIVE] {
         cases.push(case(look, "off", "", RING_OFF));
-        cases.push(case(look, "on", AURORA_ON, RING_ON));
+        cases.push(case(look, "on", "", RING_ON));
         cases.push(case(look, "iridescence", "iridescence 0.8", RING_OFF));
     }
     cases.push(Case {

@@ -57,7 +57,7 @@ S = 1_000_000_000
 
 
 class RunTests(unittest.TestCase):
-    """A synthetic 4 Hz Aurora case: active to 10 s, settled to 20 s, active to 24 s."""
+    """A synthetic 4 Hz sustained case: active to 10 s, settled to 20 s, active to 24 s."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -652,7 +652,7 @@ class PrepareTests(unittest.TestCase):
             manifest = json.loads((base / 'out/manifest.json').read_text())
             by_name = {case['name']: case for case in manifest['cases']}
             dedicated = sorted(name for name, case in by_name.items() if case['lane'] == 'dedicated')
-            self.assertEqual(dedicated, ['drm-aurora', 'screencast', 'tty-resume', 'unlock'])
+            self.assertEqual(dedicated, ['drm-attention', 'screencast', 'tty-resume', 'unlock'])
             self.assertEqual(by_name['tty-resume']['edge_in'], [[1, 'vt-return']])
             # Paused on the spare VT, niri cannot redraw: only the return must.
             self.assertEqual(by_name['tty-resume']['stimuli'][:2],
@@ -666,12 +666,53 @@ class PrepareTests(unittest.TestCase):
                 kdl = (base / 'out' / name / 'case.kdl').read_text()
                 self.assertIn('output "DP-1" { mode "3440x1440@59.999"; scale 1; }', kdl)
                 self.assertIn('dbus-interfaces-in-non-session-instances', kdl)
-            self.assertFalse((base / 'out/aurora-full').exists())      # headless configs not written
+            self.assertFalse((base / 'out/sustained-full').exists())   # headless configs not written
             missing = subprocess.run(['bash', str(script), 'prepare', '--lane', 'dedicated'],
                                      env=dict(env, OUT=str(base / 'out2'), DRM_MODE=''),
                                      capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn('DRM_MODE', missing.stderr)
+
+    def test_prepare_cadence_and_policy_match_signal_effective(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            bin_dir = base / 'bin'; bin_dir.mkdir()
+            niri = bin_dir / 'niri'
+            niri.write_text('#!/bin/sh\n[ "$1" = validate ]\n')
+            magick = bin_dir / 'magick'
+            magick.write_text('#!/bin/sh\nfor arg do :; done\nprintf image > "$arg"\n')
+            niri.chmod(0o755); magick.chmod(0o755)
+            source = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True, env=process_env(base)).strip()
+            identity = dict(source_commit=source, features=['profile-with-tracy'],
+                            binary_sha256=hashlib.sha256(niri.read_bytes()).hexdigest())
+            Path(str(niri) + '.identity.json').write_text(json.dumps(identity))
+            env = dict(HOME=str(base), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', OUT=str(base / 'out'), NIRI_BIN=str(niri),
+                       NIRI_MATERIAL_WORK_ROOT=str(base), XDG_RUNTIME_DIR=str(base),
+                       CAPTURE_META='/bin/true', PATH=f'{bin_dir}:{os.environ["PATH"]}')
+            script = root / 'scripts/capture/optic-settling-smoke.sh'
+            run = subprocess.run(['bash', str(script), 'prepare'], env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            manifest = json.loads((base / 'out/manifest.json').read_text())
+            by_name = {case['name']: case for case in manifest['cases']}
+            # F1: ring-pulse Pulse (26.7 Hz) steps down to Breathe (8 Hz) under motion "reduced",
+            # never 4 Hz; and reload-held must not pair rim-orbit-only attention-intensity with ring-pulse.
+            reduced = by_name['sustained-reduced']
+            self.assertEqual(reduced['segments'][0], {'state': 'active', 'min_hz': 8, 'max_hz': 8})
+            self.assertEqual(reduced['segments'][2], {'state': 'active', 'min_hz': 8, 'max_hz': 8})
+            reload_held = by_name['reload-held']
+            self.assertGreaterEqual(reload_held['segments'][0]['min_hz'], 25)
+            self.assertEqual(reload_held['segments'][2], {'state': 'active', 'min_hz': 8, 'max_hz': 8})
+            for kdl in (base / 'out/reload-held').glob('*.kdl'):
+                text = kdl.read_text()
+                if 'attention "ring-pulse"' in text:
+                    self.assertNotIn('attention-intensity', text, kdl.name)
+            # F2: animations { off; } does not stop sustained attention, so no animations-off case expects STATIC.
+            self.assertNotIn('animations-off', by_name)
+            # F3: focus-swap-clips.sh retires the redundant seed sequence.
+            focus_swap = (root / 'scripts/capture/focus-swap-clips.sh').read_text()
+            self.assertNotIn('seed.kdl', focus_swap)
+            self.assertNotIn('seed)', focus_swap)
 
 
 # Stubs for every program the driver launches. Each long-lived one records
@@ -1281,7 +1322,7 @@ class DriverCleanupTests(unittest.TestCase):
         # stop must not wait on it forever, or restoration never runs.
         active = self.base / 'active'
         active.write_text('tty1\n')
-        driver = self.start('drm-aurora', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
+        driver = self.start('drm-attention', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
                             VT_ACTIVE_FILE=str(active), VT_CHVT=str(self.stubs / 'vt/chvt'),
                             VT_LOGINCTL=str(self.stubs / 'vt/loginctl'), STUB_NIRI_IGNORES_TERM='1',
                             OPTIC_SETTLING_STUB_TIMESCALE='0.05', LANE_ARGS='--lane dedicated')
@@ -1290,7 +1331,7 @@ class DriverCleanupTests(unittest.TestCase):
         except subprocess.TimeoutExpired:
             driver.kill()
             self.fail('the driver hung on a niri that ignores TERM')
-        observation = json.loads((self.out / 'drm-aurora/observation.json').read_text())   # the case ran to its stop
+        observation = json.loads((self.out / 'drm-attention/observation.json').read_text())   # the case ran to its stop
         self.assertEqual(observation['topology'],
                          [{'name': 'DP-1', 'scale': 1.0,
                            'mode': {'width': 3440, 'height': 1440, 'refresh_hz': 59.999}}])
@@ -1368,7 +1409,7 @@ class DriverCleanupTests(unittest.TestCase):
         # sample and crop (the stub traces then fail analysis, never the driver).
         stderr = self.run_dedicated('screencast')
         for k in (1, 2, 3):
-            for crop in ('client', 'aurora'):
+            for crop in ('client', 'glass'):
                 self.assertTrue((self.out / f'screencast/{crop}-{k}.rgb').is_file(), stderr)
         self.assertEqual((self.out / 'screen-drm.txt').read_text(), '3440 1440\n')
         self.assertTrue((self.out / 'screencast/observation.json').is_file(), stderr)
@@ -1404,7 +1445,7 @@ class DriverCleanupTests(unittest.TestCase):
     def test_term_during_a_dedicated_capture_reaps_the_bus_and_records_the_vt(self):
         active = self.base / 'active'
         active.write_text('tty1\n')
-        driver = self.start('drm-aurora', STUB_CAPTURE_S='600', DRM_OUTPUT='DP-1',
+        driver = self.start('drm-attention', STUB_CAPTURE_S='600', DRM_OUTPUT='DP-1',
                             DRM_MODE='3440x1440@59.999', VT_ACTIVE_FILE=str(active),
                             VT_CHVT=str(self.stubs / 'vt/chvt'), VT_LOGINCTL=str(self.stubs / 'vt/loginctl'),
                             LANE_ARGS='--lane dedicated')
@@ -1414,13 +1455,13 @@ class DriverCleanupTests(unittest.TestCase):
         self.assertEqual(driver.returncode, 143, stderr)
         self.assertLess(elapsed, self.BOUND_S, stderr)
         self.assertIn('dbus-daemon', (self.stubs / 'pids').read_text())
-        self.assert_cleaned_up('drm-aurora')
+        self.assert_cleaned_up('drm-attention')
         self.assertEqual(json.loads((self.out / 'vt-restore.json').read_text())['outcome'], 'not-needed')
         self.assertEqual(json.loads((self.out / 'vt.json').read_text()), {'home': 1, 'spare': 2})
 
     def test_dedicated_prerequisites_name_the_missing_item(self):
         (self.stubs / 'bin/sudo').write_text('#!/bin/sh\nexit 1\n')
-        driver = self.start('drm-aurora', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
+        driver = self.start('drm-attention', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
                             VT_ACTIVE_FILE=str(self.base / 'active'), LANE_ARGS='--lane dedicated')
         _, stderr = driver.communicate(timeout=60)
         self.assertEqual(driver.returncode, 1)
@@ -1429,7 +1470,7 @@ class DriverCleanupTests(unittest.TestCase):
         self.assertEqual(list(self.runtime.glob('gos.*')), [])
 
     def refused(self, **env):
-        driver = self.start('drm-aurora', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
+        driver = self.start('drm-attention', DRM_OUTPUT='DP-1', DRM_MODE='3440x1440@59.999',
                             VT_ACTIVE_FILE=str(self.base / 'active'), LANE_ARGS='--lane dedicated', **env)
         _, stderr = driver.communicate(timeout=60)
         self.assertEqual(driver.returncode, 1, stderr)

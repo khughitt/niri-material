@@ -367,31 +367,6 @@
       "animated": true
     },
     {
-      "id": "aurora",
-      "site": "within",
-      "scope": "material",
-      "owns": [
-        "aurora",
-        "aurora drift-hz",
-        "aurora color"
-      ],
-      "reads": [
-        "aurora",
-        "aurora drift-hz",
-        "aurora color",
-        "ior",
-        "light-ior",
-        "thickness"
-      ],
-      "responses": [],
-      "optic": {
-        "name": "aurora",
-        "hook": "light",
-        "program": "material"
-      },
-      "animated": true
-    },
-    {
       "id": "glint",
       "site": "specular",
       "scope": "material",

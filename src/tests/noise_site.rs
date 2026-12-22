@@ -77,7 +77,6 @@ fn glass(chains: &str, ior: &str, backdrop_blur: bool) -> String {
                 backdrop-blur {backdrop_blur}
                 jelly-flex 0
                 jelly-ripple 0
-                aurora 0 {{ drift-hz 0; }}
                 iridescence 0
                 {chains}
             }}

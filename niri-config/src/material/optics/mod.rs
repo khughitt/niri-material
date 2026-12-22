@@ -9,7 +9,6 @@
 
 use super::params::ParamSpec;
 
-pub mod aurora;
 pub mod edge_highlight;
 pub mod iridescence;
 pub mod noise;
@@ -23,7 +22,6 @@ pub const ORDER: &[&str] = &[
     "saturation",
     "noise",
     "tint",
-    "aurora",
     "reflection",
     "edge-highlight",
     "iridescence",
@@ -33,7 +31,6 @@ pub const ORDER: &[&str] = &[
 pub fn params() -> Vec<ParamSpec> {
     let mut specs = saturation::params();
     specs.extend(noise::params());
-    specs.extend(aurora::params());
     specs.extend(reflection::params());
     specs.extend(edge_highlight::params());
     specs.extend(iridescence::params());

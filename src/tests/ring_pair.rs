@@ -146,7 +146,6 @@ fn config(glass: &Glass, v: Variant) -> Config {
                 jelly-flex {jelly_flex}
                 jelly-ripple 0
                 backdrop-blur false
-                aurora 0 {{ drift-hz 0; }}
             }}
             response "default" {{
                 focus "{focus}"
@@ -801,7 +800,6 @@ fn meas_config(response: &str, jelly_flex: f64, animations: &str) -> Config {
                 jelly-flex {jelly_flex}
                 jelly-ripple 0
                 backdrop-blur false
-                aurora 0 {{ drift-hz 0; }}
             }}
             response "default" {{
                 ring-color "#ccccff"

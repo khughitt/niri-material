@@ -20,9 +20,6 @@
 # Sequences (SEQUENCES env, space-separated, default all):
 #   swap       live pair; right pane focused and settled, then focus left
 #   same       control: `terminal-glass` in both focus states, same drive
-#   seed       two definitions identical but for their names, with a pinned
-#              aurora field (`aurora 0.6 { drift-hz 0; }`): only the seed
-#              replacement can change the glass
 #   reversal   live pair; focus left, then right again REVERSAL_MS later
 #   move       live pair; move the focused column left, and MOVE_MS later
 #              focus the other column while both columns are in motion
@@ -42,7 +39,7 @@ TASK=${CAPTURE_TASK:?task id authorizing this run}
 RUN=focus-swap-$$-$(date +%s)
 OUT=$EVIDENCE/focus-swap-clips-$(git rev-parse --short HEAD)/$RUN
 RT=$XDG_RUNTIME_DIR/$RUN-rt       # short: nested niri panics on long socket paths
-SEQUENCES=${SEQUENCES:-"swap same seed reversal move beam"}
+SEQUENCES=${SEQUENCES:-"swap same reversal move beam"}
 BURST_S=${BURST_S:-3}
 REVERSAL_MS=${REVERSAL_MS:-120}
 MOVE_MS=${MOVE_MS:-100}
@@ -112,11 +109,9 @@ sed -n '1,40p' "$0" > "$TRANSCRIPT"
 KITTY=(kitty -o cursor_blink_interval=0 -o cursor_stop_blinking_after=0 -o background_opacity=0 --hold cat "$TRANSCRIPT")
 kdl_args() { local a out=; for a in "$@"; do out+="\"$a\" "; done; echo "$out"; }
 
-# Glass of the two live definitions, pinned; aurora is appended per fixture.
+# Glass of the two live definitions, pinned.
 ACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 31.2; attenuation-color "#152F30"; attenuation-distance 16; chromatic-aberration 0.36; distortion 0 scale=0.09; anisotropic-blur 0; roughness 0.24; iridescence 0; transmit { saturation 0.95; noise 0.03 type="white"; tint; }; backdrop-blur true; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
 INACTIVE_GLASS='ior 1.28; light-ior 2.5; thickness 49.5; attenuation-color "#0C1314"; attenuation-distance 28; chromatic-aberration 0.34; distortion 0.42 scale=0.08; anisotropic-blur 0; roughness 0.03; iridescence 0; transmit { saturation 0.8; noise 0.03 type="white"; tint; }; backdrop-blur false; jelly-flex 0.0066; jelly-ripple 0.23; bevel 12; offset-x 0; offset-y 0;'
-AURORA_OFF='aurora 0 { drift-hz 4; color "#3dffb0"; color "#7a5cff"; };'
-AURORA_PINNED='aurora 0.6 { drift-hz 0; color "#3dffb0"; color "#7a5cff"; };'
 response() {   # $1 = ring-beam-speed
     echo "response \"default\" { accent \"ring\"; focus \"ring-light\"; ring-color \"#ccccff\"; ring-beam-speed $1; ring-beam-noise 0.9; ring-beam-noise-hz 0.5; ring-beam-decay 600; ring-gap 8; ring-width 0.6; ring-glow 0.1; }"
 }
@@ -143,13 +138,11 @@ EOF
     "$NIRI" validate -c "$path" >/dev/null 2>&1 || { "$NIRI" validate -c "$path"; fail "$path does not validate"; }
 }
 write_config "$OUT/pair.kdl" terminal-glass terminal-glass-inactive \
-    "terminal-glass|$ACTIVE_GLASS $AURORA_OFF|0" "terminal-glass-inactive|$INACTIVE_GLASS $AURORA_OFF|0"
+    "terminal-glass|$ACTIVE_GLASS|0" "terminal-glass-inactive|$INACTIVE_GLASS|0"
 write_config "$OUT/same.kdl" terminal-glass terminal-glass \
-    "terminal-glass|$ACTIVE_GLASS $AURORA_OFF|0"
-write_config "$OUT/seed.kdl" seed-a seed-b \
-    "seed-a|$ACTIVE_GLASS $AURORA_PINNED|0" "seed-b|$ACTIVE_GLASS $AURORA_PINNED|0"
+    "terminal-glass|$ACTIVE_GLASS|0"
 write_config "$OUT/beam.kdl" terminal-glass terminal-glass-inactive \
-    "terminal-glass|$ACTIVE_GLASS $AURORA_OFF|3200" "terminal-glass-inactive|$INACTIVE_GLASS $AURORA_OFF|3200"
+    "terminal-glass|$ACTIVE_GLASS|3200" "terminal-glass-inactive|$INACTIVE_GLASS|3200"
 
 # A build's tail refuses the first settle: wait for it before the preflight
 # (docs/materials/captures.md#exchange).
@@ -158,7 +151,7 @@ capture_meta preflight "$OUT" --lane headless --task "$TASK" --fixture "$(basena
     --owner-pid $$ --tool weston --tool kitty || fail "preflight refused; see $OUT/capture.json"
 capture_meta identity "$OUT" --source "$ROOT" --binary "$NIRI" \
     --input "$ROOT/scripts/capture/clip-lib.sh" --input "$ROOT/scripts/capture/niri-stop-lib.sh" --input "$0" \
-    --input "$OUT/pair.kdl" --input "$OUT/same.kdl" --input "$OUT/seed.kdl" \
+    --input "$OUT/pair.kdl" --input "$OUT/same.kdl" \
     --input "$OUT/beam.kdl" || fail "identity refused"
 
 # --- nested instance ---------------------------------------------------------
@@ -293,7 +286,6 @@ for s in $SEQUENCES; do
     case $s in
         swap)     sequence swap     "$OUT/pair.kdl" drive_focus_left ;;
         same)     sequence same     "$OUT/same.kdl" drive_focus_left ;;
-        seed)     sequence seed     "$OUT/seed.kdl" drive_focus_left ;;
         reversal) sequence reversal "$OUT/pair.kdl" drive_reversal ;;
         move)     sequence move     "$OUT/pair.kdl" drive_move ;;
         beam)     sequence beam     "$OUT/beam.kdl" drive_focus_left ;;

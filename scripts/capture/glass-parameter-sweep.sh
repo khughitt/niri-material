@@ -52,7 +52,7 @@ case $BLOCK:$KEY in
     glass:ior|glass:thickness|glass:attenuation-distance) ;;
     glass:chromatic-aberration|glass:distortion|glass:anisotropic-blur) ;;
     glass:roughness|glass:bevel|glass:light-ior|glass:noise|glass:saturation) ;;
-    glass:iridescence|glass:aurora|glass:reflection|glass:edge-highlight|glass:bevel-profile) ;;
+    glass:iridescence|glass:reflection|glass:edge-highlight|glass:bevel-profile) ;;
     blur:noise|blur:saturation|blur:passes|blur:offset) ;;
     glass:jelly-flex|glass:jelly-ripple)
         fail "$KEY needs a motion stimulus, which this sweep does not drive; see docs/materials/motion.md#jelly" ;;

@@ -15,7 +15,7 @@
 # declarations; this driver only records configs, a stimulus journal on
 # CLOCK_MONOTONIC (the clock of the edges' real_ns) and decoded pixels.
 # The dedicated lane (--lane dedicated; docs/materials/captures.md#lanes)
-# runs niri on DRM from a TTY with the desktop stopped: drm-aurora, tty-resume,
+# runs niri on DRM from a TTY with the desktop stopped: drm-attention, tty-resume,
 # unlock and screencast. It needs DRM_OUTPUT and DRM_MODE, switches VTs through
 # vt-lib.sh, and restores the starting VT on every exit. A second output stays
 # unverified, as does every case outside the lane being run. The idle-inhibitor case runs a
@@ -198,54 +198,54 @@ NIRI=$OUT/binary
 IDLE='printf "\033[?25l"; exec sleep infinity'
 
 # --- configs ------------------------------------------------------------------
-# The probe is an unfocused kitty under glass (focus "none", no beam). Aurora
-# 0.5 at 4 Hz is the sustained optic unless a case says otherwise.
-AURORA='aurora 0.5 { drift-hz 4; }'
+# The probe is an unfocused kitty under glass (focus "none", no beam).
+# Sustained `attention "ring-pulse"` under `breathe` (8 Hz) or `pulse`
+# (26.7 Hz full, stepped down to 8 Hz `breathe` under `motion "reduced"`)
+# is the default sustained motion unless a case says otherwise.
+RING_PULSE='attention "ring-pulse"'
 SIGNAL5='signal { idle-after-ms 5000; }'
 DRM_TOP=
 [ "$LANE" != dedicated ] || DRM_TOP="output \"$DRM_OUTPUT\" { mode \"$DRM_MODE\"; scale 1; }
 debug { dbus-interfaces-in-non-session-instances; }"
 WALL2=$OUT/cool-mid.png
 magick -size 1280x720 xc:'rgb(90,115,140)' "$WALL2"
-case_config() {   # $1 case dir, $2 GLASS_EXTRA, $3 TOP_EXTRA, $4 file name (default case.kdl)
-    GLASS_EXTRA=$2 TOP_EXTRA=$3 write_config "$1/${4:-case.kdl}"
+case_config() {   # $1 case dir, $2 RESPONSE_EXTRA, $3 TOP_EXTRA, $4 file name (default case.kdl)
+    GLASS_EXTRA='' RESPONSE_EXTRA=$2 TOP_EXTRA=$3 write_config "$1/${4:-case.kdl}"
 }
 write_case_configs() {   # $1 case name, $2 dir
     local base=${1%-r[0-9]*}
     mkdir -p "$2"
     case $base in
-        aurora-full|combined|client-damage|impulse-idle|vis-workspace|vis-tab|vis-offscreen|vis-overview|dpms-ipc|dpms-input|screencopy|idle-inhibitor)
-            case_config "$2" "$AURORA" "$SIGNAL5" ;;
-        aurora-reduced) case_config "$2" "$AURORA" 'signal { motion "reduced"; idle-after-ms 5000; }' ;;
-        attention-cycle) case_config "$2" '' "$SIGNAL5" ;;
-        gate-off) case_config "$2" "$AURORA" 'signal { idle-after-ms 0; }' ;;
-        amount-0) case_config "$2" 'aurora 0 { drift-hz 4; }' "$SIGNAL5" ;;
-        drift-0) case_config "$2" 'aurora 0.5 { drift-hz 0; }' "$SIGNAL5" ;;
-        motion-off) case_config "$2" "$AURORA" 'signal { motion "off"; idle-after-ms 5000; }' ;;
-        animations-off) case_config "$2" "$AURORA" "$SIGNAL5
-animations { off; }" ;;
-        startup-no-input) case_config "$2" "$AURORA" "$SIGNAL5" ;;
-        default-threshold) case_config "$2" "$AURORA" '' ;;
+        sustained-full|client-damage|impulse-idle|vis-workspace|vis-tab|vis-offscreen|vis-overview|dpms-ipc|dpms-input|screencopy|idle-inhibitor)
+            case_config "$2" "$RING_PULSE" "$SIGNAL5" ;;
+        sustained-reduced) case_config "$2" "$RING_PULSE" 'signal { motion "reduced"; idle-after-ms 5000; }' ;;
+        combined|attention-cycle) case_config "$2" '' "$SIGNAL5" ;;
+        gate-off) case_config "$2" "$RING_PULSE" 'signal { idle-after-ms 0; }' ;;
+        attention-none) case_config "$2" 'attention "none"' "$SIGNAL5" ;;
+        rate-0) case_config "$2" $'attention "rim-orbit"\nattention-rate 0' "$SIGNAL5" ;;
+        motion-off) case_config "$2" "$RING_PULSE" 'signal { motion "off"; idle-after-ms 5000; }' ;;
+        startup-no-input) case_config "$2" "$RING_PULSE" "$SIGNAL5" ;;
+        default-threshold) case_config "$2" "$RING_PULSE" '' ;;
         reload-held)
-            case_config "$2" "$AURORA" "$SIGNAL5"
-            case_config "$2" "$AURORA" 'signal { idle-after-ms 6000; }' 1-same-side.kdl
-            case_config "$2" "$AURORA" 'signal { idle-after-ms 6000; }
+            case_config "$2" "$RING_PULSE" "$SIGNAL5"
+            case_config "$2" "$RING_PULSE" 'signal { idle-after-ms 6000; }' 1-same-side.kdl
+            case_config "$2" "$RING_PULSE" 'signal { idle-after-ms 6000; }
 input { keyboard { repeat-rate 31; }; }' 2-unrelated.kdl
-            case_config "$2" 'aurora 0.5 { drift-hz 2; }' 'signal { idle-after-ms 6000; }
-input { keyboard { repeat-rate 31; }; }' 3-drift.kdl
-            case_config "$2" 'aurora 0.5 { drift-hz 2; }' 'signal { motion "reduced"; idle-after-ms 6000; }
-input { keyboard { repeat-rate 31; }; }' 4-policy.kdl
-            case_config "$2" 'aurora 0.8 { drift-hz 2; }' 'signal { motion "reduced"; idle-after-ms 6000; }
-input { keyboard { repeat-rate 31; }; }' 5-amount.kdl
-            case_config "$2" 'aurora 0.8 { drift-hz 2; }' 'signal { motion "reduced"; idle-after-ms 60000; }
+            case_config "$2" "$RING_PULSE" 'signal { motion "reduced"; idle-after-ms 6000; }
+input { keyboard { repeat-rate 31; }; }' 3-policy.kdl
+            case_config "$2" $'attention "rim-orbit"\nattention-rate 0.5' 'signal { motion "reduced"; idle-after-ms 6000; }
+input { keyboard { repeat-rate 31; }; }' 4-attention-rim.kdl
+            case_config "$2" "$RING_PULSE" 'signal { motion "reduced"; idle-after-ms 6000; }
+input { keyboard { repeat-rate 31; }; }' 5-attention-ring.kdl
+            case_config "$2" "$RING_PULSE" 'signal { motion "reduced"; idle-after-ms 60000; }
 input { keyboard { repeat-rate 31; }; }' 6-raise.kdl ;;
         reload-lower)
-            case_config "$2" "$AURORA" 'signal { idle-after-ms 30000; }'
-            case_config "$2" "$AURORA" "$SIGNAL5" 1-lower.kdl ;;
+            case_config "$2" "$RING_PULSE" 'signal { idle-after-ms 30000; }'
+            case_config "$2" "$RING_PULSE" "$SIGNAL5" 1-lower.kdl ;;
         reload-disable)
-            case_config "$2" "$AURORA" "$SIGNAL5"
-            case_config "$2" "$AURORA" 'signal { idle-after-ms 0; }' 1-disable.kdl ;;
-        drm-aurora|tty-resume|unlock|screencast) case_config "$2" "$AURORA" "$SIGNAL5
+            case_config "$2" "$RING_PULSE" "$SIGNAL5"
+            case_config "$2" "$RING_PULSE" 'signal { idle-after-ms 0; }' 1-disable.kdl ;;
+        drm-attention|tty-resume|unlock|screencast) case_config "$2" "$RING_PULSE" "$SIGNAL5
 $DRM_TOP" ;;
         output-removal) : ;;   # outside every lane this driver runs
         *) fail "no config for case $1" ;;
@@ -258,15 +258,16 @@ $DRM_TOP" ;;
 }
 
 # --- case table ---------------------------------------------------------------
-# Rates: Aurora 4 Hz full, 2 Hz reduced; breathe and pulse are measured by the
-# pilot (material-signals-smoke recorded 8 Hz breathe and 26.6 Hz pulse on
-# llvmpipe). Settled intervals hold for HOLD_S, 600 s once in the matrix.
+# Rates: ring-pulse breathe 8 Hz, pulse 26.7 Hz full / 8 Hz reduced
+# (signal::effective steps Pulse -> Breathe); rim-orbit breathe (24 Hz) and
+# pulse (up to 60 Hz) are measured by the pilot. Settled intervals hold for
+# HOLD_S, 600 s once in the matrix.
 python3 - "$OUT" "$MODE" "$LANE" "${CASES:-}" "${DRM_OUTPUT:-}" "${DRM_MODE:-}" <<'PY'
 import hashlib, json, pathlib, sys
 out, mode, lane, only = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4].split()
 S = 1_000_000_000
-A4 = dict(state='active', min_hz=4, max_hz=4)
-A2 = dict(state='active', min_hz=2, max_hz=2)
+A27 = dict(state='active', min_hz=26, max_hz=27)
+A8 = dict(state='active', min_hz=8, max_hz=8)
 STATIC = dict(state='static')
 HELD = dict(state='settled')
 SETUP = dict(state='setup')
@@ -276,70 +277,70 @@ def case(name, family, edges, segments, stimuli=(), pixels=(), capture_s=30, lan
                 stimuli=list(stimuli), pixels=list(pixels), capture_s=capture_s, why=why, **extra)
 held_pair = [dict(before='held-1.rgb', after='held-2.rgb', expect='equal')]
 cases = [
-    case('aurora-full', 'active-idle-resume', [0, 1], [A4, HELD, A4], pixels=held_pair),
-    case('aurora-reduced', 'active-idle-resume', [0, 1], [A2, HELD, A2], pixels=held_pair),
+    case('sustained-full', 'active-idle-resume', [0, 1], [A8, HELD, A8], pixels=held_pair),
+    case('sustained-reduced', 'active-idle-resume', [0, 1], [A8, HELD, A8], pixels=held_pair),
     case('combined', 'combined-motion', [0, 1, 0],
-         [dict(state='active', min_hz=8, max_hz=12), HELD, dict(state='active', min_hz=8, max_hz=12), HELD],
+         [dict(state='active', min_hz=8, max_hz=26), HELD, dict(state='active', min_hz=8, max_hz=26), HELD],
          capture_s=42),
-    case('gate-off', 'gate-policy', [], [A4], capture_s=23),
+    case('gate-off', 'gate-policy', [], [A8], capture_s=23),
     *(case(name, 'gate-policy', [0], [STATIC, HELD], [damage], capture_s=34)
-      for name in ('amount-0', 'drift-0', 'motion-off', 'animations-off')),
+      for name in ('attention-none', 'rate-0', 'motion-off')),
     case('startup-no-input', 'gate-policy', [0], [SETUP, HELD], [damage], capture_s=20),
-    case('default-threshold', 'gate-policy', [0], [A4, HELD], capture_s=51),
-    case('client-damage', 'client-damage', [0], [A4, HELD],
+    case('default-threshold', 'gate-policy', [0], [A8, HELD], capture_s=51),
+    case('client-damage', 'client-damage', [0], [A8, HELD],
          [damage, dict(label='backdrop', min_redraws=1, min_draws=1)],
          [dict(before='damage-1.rgb', after='damage-2.rgb', expect='different'),
-          dict(before='aurora-1.rgb', after='aurora-2.rgb', expect='equal')], capture_s=45),
-    case('impulse-idle', 'finite-attention', [0], [A4, HELD],
+          dict(before='glass-1.rgb', after='glass-2.rgb', expect='equal')], capture_s=45),
+    case('impulse-idle', 'finite-attention', [0], [A8, HELD],
          [dict(label='shot-1'), dict(label='impulse', min_redraws=1, min_draws=1), dict(label='shot-2')],
          [dict(before='impulse-1.rgb', after='impulse-2.rgb', expect='equal')], capture_s=45),
     case('attention-cycle', 'finite-attention', [0, 1],
-         [dict(state='active', min_hz=20, max_hz=30), HELD, dict(state='active', min_hz=20, max_hz=30)]),
+         [dict(state='active', min_hz=20, max_hz=60), HELD, dict(state='active', min_hz=20, max_hz=60)]),
     *(case(name, 'visibility', [0], [STATIC, HELD], [dict(label='reveal', min_redraws=1, min_draws=1)],
            capture_s=37) for name in ('vis-workspace', 'vis-tab', 'vis-offscreen')),
-    case('vis-overview', 'visibility', [0], [A4, HELD], [dict(label='close-overview', min_redraws=1)],
+    case('vis-overview', 'visibility', [0], [A8, HELD], [dict(label='close-overview', min_redraws=1)],
          capture_s=37),
-    case('dpms-ipc', 'outputs-dpms', [0], [A4, HELD],
+    case('dpms-ipc', 'outputs-dpms', [0], [A8, HELD],
          [dict(label='power-off'), dict(label='power-on', min_redraws=1, min_draws=1)], capture_s=44),
-    case('dpms-input', 'outputs-dpms', [0, 1], [A4, HELD, A4], [dict(label='power-off')], capture_s=31),
+    case('dpms-input', 'outputs-dpms', [0, 1], [A8, HELD, A8], [dict(label='power-off')], capture_s=31),
     case('output-removal', 'outputs-dpms', [], [], lane='two-output',
          why='the nested winit backend has one output'),
     # grim is wlr-screencopy: a capture without input, not a screencast.
-    case('screencopy', 'session-activation', [0], [A4, HELD], [dict(label='screencopy', min_draws=1)],
+    case('screencopy', 'session-activation', [0], [A8, HELD], [dict(label='screencopy', min_draws=1)],
          [dict(before='copy-1.rgb', after='copy-2.rgb', expect='equal')], capture_s=40),
-    # Dedicated lane: niri on DRM from a TTY. drm-aurora is the lane's cadence control.
-    case('drm-aurora', 'active-idle-resume', [0, 1], [A4, HELD, A4], pixels=held_pair, lane='dedicated'),
+    # Dedicated lane: niri on DRM from a TTY. drm-attention is the lane's cadence control.
+    case('drm-attention', 'active-idle-resume', [0, 1], [A8, HELD, A8], pixels=held_pair, lane='dedicated'),
     # Paused on the spare VT, niri cannot redraw: only the return must, and
     # the resume edge falls inside the return, not the switch out.
-    case('tty-resume', 'session-activation', [0, 1, 0], [A4, HELD, A4, HELD],
+    case('tty-resume', 'session-activation', [0, 1, 0], [A8, HELD, A8, HELD],
          [dict(label='vt-out'), dict(label='vt-return', min_redraws=1)], capture_s=45, lane='dedicated',
          edge_in=[[1, 'vt-return']]),
-    case('unlock', 'session-activation', [0, 1, 0], [A4, HELD, A4, HELD],
+    case('unlock', 'session-activation', [0, 1, 0], [A8, HELD, A8, HELD],
          [dict(label='lock', min_redraws=1), dict(label='unlock', min_redraws=1)], capture_s=45,
          lane='dedicated', edge_in=[[1, 'unlock']]),
     # Each sample arms first, then causes bounded damage: niri sends no cast
     # frame without damage. The thief's lines stay outside both crops.
-    case('screencast', 'session-activation', [0], [A4, HELD],
+    case('screencast', 'session-activation', [0], [A8, HELD],
          [dict(label='cast-start'), dict(label='sample-1', min_redraws=1),
           dict(label='sample-2', min_redraws=1, min_draws=1), dict(label='sample-3', min_redraws=1),
           dict(label='cast-stop')],
          [dict(before='client-1.rgb', after='client-2.rgb', expect='different'),
           dict(before='client-2.rgb', after='client-3.rgb', expect='equal'),
-          dict(before='aurora-1.rgb', after='aurora-2.rgb', expect='equal'),
-          dict(before='aurora-2.rgb', after='aurora-3.rgb', expect='equal')],
+          dict(before='glass-1.rgb', after='glass-2.rgb', expect='equal'),
+          dict(before='glass-2.rgb', after='glass-3.rgb', expect='equal')],
          capture_s=45, lane='dedicated',
          consumer=dict(frames_in=['sample-1', 'sample-2', 'sample-3'],
                        samples=['sample-1', 'sample-2', 'sample-3'])),
     # A real inhibitor while held: no input activity, so no resume edge, and
     # ordinary client updates still draw.
-    case('idle-inhibitor', 'session-activation', [0], [A4, HELD],
+    case('idle-inhibitor', 'session-activation', [0], [A8, HELD],
          [dict(label='inhibit', min_redraws=1, messages=['IdleInhibit inhibited=1']), damage,
           dict(label='release', min_redraws=1, messages=['IdleInhibit inhibited=0'])], capture_s=44),
-    case('reload-held', 'reload-clock', [0, 1], [A4, HELD, dict(state='active', min_hz=1, max_hz=1)],
-         [dict(label=label) for label in ('same-side', 'unrelated', 'drift', 'policy', 'amount', 'raise')],
+    case('reload-held', 'reload-clock', [0, 1], [A27, HELD, A8],
+         [dict(label=label) for label in ('same-side', 'unrelated', 'policy', 'attention-rim', 'attention-ring', 'raise')],
          capture_s=54),
-    case('reload-lower', 'reload-clock', [0], [A4, HELD], [dict(label='lower')], capture_s=36),
-    case('reload-disable', 'reload-clock', [0, 1], [A4, HELD, A4], [dict(label='disable')], capture_s=36),
+    case('reload-lower', 'reload-clock', [0], [A8, HELD], [dict(label='lower')], capture_s=36),
+    case('reload-disable', 'reload-clock', [0, 1], [A8, HELD, A8], [dict(label='disable')], capture_s=36),
 ]
 for item in cases:
     item['hold_ns'] = 5 * S
@@ -354,15 +355,15 @@ for item in cases:
         item['stimuli'].append(dict(label='collect', min_redraws=1))
 if mode == 'matrix':
     # Three cycles of each repeated case in this lane; the headless lane also
-    # holds aurora-full for 600 s once.
+    # holds sustained-full for 600 s once.
     extra = []
-    for base in ('aurora-full', 'aurora-reduced', 'tty-resume', 'unlock'):
+    for base in ('sustained-full', 'sustained-reduced', 'tty-resume', 'unlock'):
         template = next(c for c in cases if c['name'] == base)
         if template['lane'] == lane:
             extra += [dict(template, name=f'{base}-r{k}') for k in (2, 3)]
     cases += extra
     if lane == 'headless':
-        first = next(c for c in cases if c['name'] == 'aurora-full')
+        first = next(c for c in cases if c['name'] == 'sustained-full')
         first['hold_ns'] = 600 * S
         first['capture_s'] = 30 + 600 - 5   # resume at 621 s: 603 s settled
 if only:
@@ -624,31 +625,39 @@ await_gpu_rest() {
 # settled interval holds at least 5 s before its first stimulus.
 drive_cycle() { keepalive; at "$((CAPTURE_S - 4))"; pointer; }   # resume 4 s before the end, before the next pause
 post_held() { nap 4; shot_rgb held-1; nap 1; shot_rgb held-2; }
-drive_aurora_full() { drive_cycle; }
-post_aurora_full() { post_held; }
-drive_aurora_reduced() { drive_cycle; }
-post_aurora_reduced() { post_held; }
+setup_sustained_full() { set_demand breathe; }
+drive_sustained_full() { drive_cycle; }
+post_sustained_full() { post_held; }
+setup_sustained_reduced() { set_demand pulse; }
+drive_sustained_reduced() { drive_cycle; }
+post_sustained_reduced() { post_held; }
 setup_combined() { set_demand breathe; }
-# Resuming at 26.13 s offsets Aurora's held grid from attention's absolute one;
+# Resuming at 26.13 s offsets the resume edge from the bucket grid;
 # the second pause follows 5 s later.
 drive_combined() { keepalive; at 26.13; pointer; }
+setup_gate_off() { set_demand breathe; }
 drive_gate_off() { keepalive; }
 drive_static() { keepalive; at 25; stim client 1.5 print_line 1; }
-drive_amount_0() { drive_static; }
-drive_drift_0() { drive_static; }
+setup_attention_none() { set_demand breathe; }
+drive_attention_none() { drive_static; }
+setup_rate_0() { set_demand breathe; }
+drive_rate_0() { drive_static; }
+setup_motion_off() { set_demand breathe; }
 drive_motion_off() { drive_static; }
-drive_animations_off() { drive_static; }
 NO_POINTER_startup_no_input=1
+setup_startup_no_input() { set_demand breathe; }
 drive_startup_no_input() { at 10; stim client 1.5 print_line 1; }
+setup_default_threshold() { set_demand breathe; }
 drive_default_threshold() { keepalive; }
+setup_client_damage() { set_demand breathe; }
 drive_client_damage() { keepalive; at 25; stim client 1.5 print_line 1; at 32.5; stim backdrop 3 swap_backdrop; }
 post_client_damage() {
     nap 2; shot_rgb before; print_line 2; nap 1; shot_rgb after
     crop_rgb before damage-1 1280x720+0+0; crop_rgb after damage-2 1280x720+0+0
-    # Below kitty's few printed lines, inside the probe: Aurora alone.
-    crop_rgb before aurora-1 400x200+80+450; crop_rgb after aurora-2 400x200+80+450
+    # Below kitty's few printed lines, inside the probe: glass face alone.
+    crop_rgb before glass-1 400x200+80+450; crop_rgb after glass-2 400x200+80+450
 }
-setup_impulse_idle() { msg "$NIRI" set-window-signal --id "$(probe_id)" --source demo --accent '#e5a33c'; }
+setup_impulse_idle() { set_demand breathe; }
 drive_impulse_idle() {
     keepalive
     at 21; stim shot-1 1 shot_rgb impulse-1
@@ -658,17 +667,20 @@ drive_impulse_idle() {
 setup_attention_cycle() { set_demand pulse; }
 drive_attention_cycle() { drive_cycle; }
 setup_vis_workspace() {
+    set_demand breathe
     msg "$NIRI" action focus-window --id "$(probe_id)"
     msg "$NIRI" action move-window-to-workspace-down --focus false
     msg "$NIRI" action focus-window --id "$(other_id)"
 }
 setup_vis_tab() {
+    set_demand breathe
     msg "$NIRI" action focus-window --id "$(other_id)"
     msg "$NIRI" action consume-or-expel-window-left
     msg "$NIRI" action toggle-column-tabbed-display
     msg "$NIRI" action focus-window --id "$(other_id)"
 }
 setup_vis_offscreen() {
+    set_demand breathe
     local k
     for k in 2 3 4; do
         msg "$NIRI" action spawn -- kitty --config NONE --class "gos-col$k" -o cursor_blink_interval=0 -o mouse_hide_wait=0 sh -c "$IDLE"
@@ -681,14 +693,17 @@ drive_reveal() { keepalive; at 21; stim reveal 2 msg "$NIRI" action focus-window
 drive_vis_workspace() { drive_reveal; }
 drive_vis_tab() { drive_reveal; }
 drive_vis_offscreen() { drive_reveal; }
-setup_vis_overview() { msg "$NIRI" action open-overview; }
+setup_vis_overview() { set_demand breathe; msg "$NIRI" action open-overview; }
 drive_vis_overview() { keepalive; at 21; stim close-overview 2 msg "$NIRI" action close-overview; }
+setup_dpms_ipc() { set_demand breathe; }
 drive_dpms_ipc() {
     keepalive
     at 25; stim power-off 1 msg "$NIRI" action power-off-monitors
     at 28; stim power-on 1.5 msg "$NIRI" action power-on-monitors
 }
+setup_dpms_input() { set_demand breathe; }
 drive_dpms_input() { keepalive; at 25; stim power-off 1 msg "$NIRI" action power-off-monitors; at 27; pointer; }
+setup_screencopy() { set_demand breathe; }
 drive_screencopy() { keepalive; at 25; stim screencopy 0.5 grab_screencopy; }
 start_inhibitor() {
     : "${INHIBIT_BIN:?the idle inhibit client was not built for this run}"
@@ -708,14 +723,16 @@ stop_inhibitor() {
 }
 # Inhibit after the held interval's 5 s hold, draw a client line while
 # inhibited, then release; held throughout, with no resume edge.
+setup_idle_inhibitor() { set_demand breathe; }
 drive_idle_inhibitor() {
     keepalive
     at 25; stim inhibit 3 start_inhibitor
     at 30; stim client 1.5 print_line 1
     at 33; stim release 3 stop_inhibitor
 }
-drive_drm_aurora() { drive_cycle; }
-post_drm_aurora() { post_held; }
+setup_drm_attention() { set_demand breathe; }
+drive_drm_attention() { drive_cycle; }
+post_drm_attention() { post_held; }
 # Out to the spare VT and back: niri's session pauses, then activation calls
 # notify_activity. The switch out with its hold and the return are separate
 # stimuli, so the resume edge must fall in the return. Both switches are
@@ -725,6 +742,7 @@ vt_out() {
     nap_raw 3   # backgrounded, so TERM while away is handled at once
 }
 vt_return() { vt_switch "$VT_HOME" || fail "$CASE: the return to VT $VT_HOME did not land"; }
+setup_tty_resume() { set_demand breathe; }
 drive_tty_resume() { keepalive; at 26; stim vt-out 0 vt_out; stim vt-return 1.5 vt_return; }
 lock_start() {
     : "${LOCK_BIN:?the session lock client was not built for this run}"
@@ -749,6 +767,7 @@ unlock_now() {
     LOCK_PID=
     [ "$EXIT_RC" -eq 0 ] || fail "$CASE: the lock client exited $EXIT_RC"
 }
+setup_unlock() { set_demand breathe; }
 drive_unlock() { keepalive; at 26; stim lock 2 lock_start; at 30; stim unlock 1.5 unlock_now; }
 cast_start() {
     : > "$CASE_DIR/cast.out"
@@ -807,6 +826,7 @@ drive_screencast() {
 # checks apply before casting: the case's probe has the calibrated size and
 # is large enough for both crops.
 setup_screencast() {
+    set_demand breathe
     local px py pw ph j iw ih
     read -r px py pw ph < "$OUT/probe-rect-drm.txt"
     j=$(msg "$NIRI" -j windows | jq -c '.[] | select(.app_id=="gos-probe") | .layout.window_size')
@@ -816,8 +836,8 @@ setup_screencast() {
     [ "$pw" -gt 440 ] && [ "$ph" -gt 240 ] || fail "$CASE: probe ${pw}x${ph} is too small for the screencast crops"
 }
 # Crops in output pixels (scale 1): the probe's top text rows, and glass
-# below its few lines with Aurora alone. Every sample is a frame of the
-# calibrated screen, or the crops would land elsewhere.
+# below its few lines. Every sample is a frame of the calibrated screen, or
+# the crops would land elsewhere.
 post_screencast() {
     local k w h px py pw ph sw sh
     read -r px py pw ph < "$OUT/probe-rect-drm.txt"
@@ -829,21 +849,24 @@ post_screencast() {
         magick -size "${w}x${h}" -depth 8 "rgb:$CASE_DIR/sample-$k.raw" \
             -crop "$((pw - 20))x80+$((px + 10))+$((py + 10))" +repage -depth 8 rgb:- > "$CASE_DIR/client-$k.rgb"
         magick -size "${w}x${h}" -depth 8 "rgb:$CASE_DIR/sample-$k.raw" \
-            -crop "400x200+$((px + 40))+$((py + ph - 240))" +repage -depth 8 rgb:- > "$CASE_DIR/aurora-$k.rgb"
+            -crop "400x200+$((px + 40))+$((py + ph - 240))" +repage -depth 8 rgb:- > "$CASE_DIR/glass-$k.rgb"
     done
 }
 # niri's config watcher notices a replaced file within about half a second;
 # each reload's journaled effect covers that and the frame it causes.
+setup_reload_held() { set_demand pulse; }
 drive_reload_held() {
     keepalive
     at 25; stim same-side 2 reload 1-same-side.kdl
     at 29; stim unrelated 2 reload 2-unrelated.kdl
-    at 33; stim drift 2 reload 3-drift.kdl
-    at 37; stim policy 2 reload 4-policy.kdl
-    at 41; stim amount 2 reload 5-amount.kdl
+    at 33; stim policy 2 reload 3-policy.kdl
+    at 37; stim attention-rim 2 reload 4-attention-rim.kdl
+    at 41; stim attention-ring 2 reload 5-attention-ring.kdl
     at 45; stim raise 2 reload 6-raise.kdl
 }
+setup_reload_lower() { set_demand breathe; }
 drive_reload_lower() { keepalive; at 20; stim lower 2 reload 1-lower.kdl; }
+setup_reload_disable() { set_demand breathe; }
 drive_reload_disable() { keepalive; at 25; stim disable 2 reload 1-disable.kdl; }
 
 run_case() {

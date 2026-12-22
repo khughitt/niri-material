@@ -472,7 +472,6 @@ mod tests {
             "// ---- optic: saturation",
             "// ---- optic: noise",
             "// ---- optic: tint",
-            "// ---- optic: aurora",
             "// ---- optic: reflection",
             "// ---- optic: edge-highlight",
             "// ---- optic: iridescence",
@@ -490,7 +489,6 @@ mod tests {
         assert!(!source.starts_with("#version"));
         assert!(source.contains("iridescence_specular(specular"));
         assert!(source.contains("uniform float mat_scatter;"));
-        assert!(source.contains("within += aurora_light(f);"));
         assert!(source.contains("filamentBand(f, q0, gap, width, mat_scatter)"));
         assert!(source.contains("uniform vec4 mat_sig_focus;"));
         assert!(source.contains("uniform vec4 mat_sig_ring;"));
@@ -533,7 +531,6 @@ mod tests {
         assert!(include_str!("material/ring.frag").contains("float depth = mat_thickness * 0.2;"));
         assert!(!include_str!("material/ring.frag").contains("float mask"));
         assert!(!include_str!("material/ring.frag").contains("* mask"));
-        assert!(!main.contains("aurora_emissive"));
         // No colour stage is called from main: the chains hold them all.
         let code = strip_comments(main);
         for colour in [
@@ -951,7 +948,6 @@ mod tests {
         "mat_jelly_activity",
         "mat_jelly_move",
         "mat_jelly_resize",
-        "mat_aurora_phase",
     ];
 
     /// Uniforms whose name is not the parameter's node: each maps to the
@@ -962,7 +958,6 @@ mod tests {
             "mat_noise_scale" => vec!["noise scale="],
             "mat_noise_type" => vec!["noise type="],
             "mat_noise_source" => vec!["noise"],
-            "mat_aurora_color_a" | "mat_aurora_color_b" => vec!["aurora color"],
             "mat_distortion_scale" => vec!["distortion scale="],
             "mat_edge_highlight_alpha" => vec!["roughness"],
             "mat_key_light_color" => vec!["key-light-color", "key-light-intensity"],

@@ -42,7 +42,7 @@ pub fn params() -> Vec<ParamSpec> {
 ```
 
 A node with properties is a `knuffel::Decode` struct instead, one
-`ParamSpec` per property (`aurora`, `noise`).
+`ParamSpec` per property (`noise`).
 
 `ParamKind::float::<T>(default, unit)` and `ParamKind::inherit::<T>()` take
 their range from the node field's `Bounded` type. `read` returns the resolved
@@ -78,7 +78,7 @@ optic uses:
 | `colour` | `vec3 <name>_colour(vec3 color, Frag f, int slot)` | `color` | the generated chains, in the material's order |
 
 `light` adds attenuated interior light at its refracted landing point and
-therefore owns remaining-path attenuation (`aurora_light`).
+therefore owns remaining-path attenuation.
 `specular` receives the accumulated specular light and the fragment's
 `Frag`, and returns the new total; the fields and the call order are in
 [glass-optics.md](glass-optics.md#specular-hook).
@@ -127,9 +127,9 @@ impl Optic for ReflectionOptic {
 effective backdrop-blur gate, global `blur` block, and window seed. Values and
 `next_change` must use logical time only; each optic returns a logical deadline.
 The registry suppresses deadlines while input is idle and maps the earliest
-logical deadline to real time when active. Uniform values join the frame
-fingerprint. The shared timeline holds Aurora uniforms through idle client
-damage, then resumes without catch-up.
+logical deadline to real time when active. Uniform values join the frame fingerprint. The shared timeline holds
+animated optic uniforms through idle client damage, then resumes without
+catch-up.
 Test `values` for each input that affects it in the same file.
 
 Finally, export the module and append `OpticEntry::of::<<name>::<Name>Optic>()`

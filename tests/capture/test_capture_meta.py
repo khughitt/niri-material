@@ -274,14 +274,14 @@ class IdentityTests(unittest.TestCase):
             root = pathlib.Path(directory) / "src"; root.mkdir(); run = pathlib.Path(directory) / "run"; run.mkdir(); self.repo(root)
             (run / "niri").write_bytes(b"binary"); (run / "A.kdl").write_text("glass")
             cm.identity(run, source=root, binaries=[run / "niri"], inputs=[run / "A.kdl"],
-                        config=["preset=aurora", "glass.ior=1.24"])
+                        config=["preset=rainbow", "glass.ior=1.24"])
             prov = cm.load_record(run)["provenance"]
             self.assertEqual(prov["binaries"], [{"name": "niri", "sha256": hashlib.sha256(b"binary").hexdigest()}])
             self.assertEqual(prov["inputs"][0]["name"], "A.kdl")
             self.assertEqual(len(prov["source"]["commit"]), 40)
             self.assertEqual(prov["source"]["branch"], "main")
             self.assertFalse(prov["source"]["dirty"])
-            self.assertEqual(prov["config"], {"preset": "aurora", "glass.ior": "1.24"})
+            self.assertEqual(prov["config"], {"preset": "rainbow", "glass.ior": "1.24"})
 
     def test_dirty_tree_records_diff_hash(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -366,11 +366,11 @@ class ShowTests(unittest.TestCase):
                   "baseline": {"cpu_busy_pct": 1.0, "gpu_power_w": 18.0},
                   "preflight": {"verdict": "quiet", "thresholds": {}},
                   "provenance": {"source": {"commit": "abc", "branch": "main", "dirty": False},
-                                 "binaries": [{"name": "niri", "sha256": "00"}], "inputs": [], "config": {"preset": "aurora"}},
+                                 "binaries": [{"name": "niri", "sha256": "00"}], "inputs": [], "config": {"preset": "rainbow"}},
                   "sub_runs": [{"name": "gpu-plain-1", "verdict": "settled", "started": "2026-09-11T04:35:00-04:00",
                                 "finished": "2026-09-11T04:36:00-04:00", "duration_s": 60},
                                {"name": "gpu-plain-2", "verdict": "settled", "started": "2026-09-11T04:37:00-04:00"},
-                               {"name": "gpu-aurora-1", "verdict": "refused", "reason": "gpu_power_w 24.1 exceeds baseline"}]}
+                               {"name": "gpu-rainbow-1", "verdict": "refused", "reason": "gpu_power_w 24.1 exceeds baseline"}]}
         text = cm.render(record)
         record["run"].update(finished="2026-09-11T04:40:00-04:00", duration_s=327, finished_by="guard")
         record["preflight"]["at"] = "2026-09-11T04:34:50-04:00"
@@ -380,7 +380,7 @@ class ShowTests(unittest.TestCase):
         for needle in ("trace-1", "RTX", "610", "abc", "niri 00", "not finished",
                        "gpu-plain-1: settled  2026-09-11T04:35:00-04:00 to 2026-09-11T04:36:00-04:00 (60 s)",
                        "gpu-plain-2: settled  2026-09-11T04:37:00-04:00, never finished",
-                       "gpu-aurora-1: refused (gpu_power_w 24.1 exceeds baseline)", "preset=aurora"):
+                       "gpu-rainbow-1: refused (gpu_power_w 24.1 exceeds baseline)", "preset=rainbow"):
             self.assertIn(needle, text)
 
     def test_main_show_exit_codes(self):
@@ -1715,7 +1715,7 @@ class LifecycleTests(unittest.TestCase):
         self.host.live.clear()
         self.lane_preflight("dedicated", gpu=FakeGpu([QUIET] * 30, clients={"compute": [], "graphics": []}))
         # FakeGpu reports a graphics client by default, which the dedicated lane refuses.
-        self.settle_one("drm-aurora", clients={"compute": [], "graphics": []})   # never finished, as idle-budget power entries are today
+        self.settle_one("drm-attention", clients={"compute": [], "graphics": []})   # never finished, as idle-budget power entries are today
         self.assertEqual(cm.main(["release", str(self.run)]), 1)
         self.assertIsNone(cm.read_lock(self.lock))
 

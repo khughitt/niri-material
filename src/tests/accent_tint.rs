@@ -35,11 +35,6 @@ pub(super) const ACCEPTED_GLASS: &str = r##"
         anisotropic-blur 0
         roughness 0.24
         iridescence 0
-        aurora 0 {
-            drift-hz 4
-            color "#3dffb0"
-            color "#7a5cff"
-        }
         transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0066

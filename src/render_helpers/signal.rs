@@ -336,7 +336,7 @@ pub fn drift_rate(hz: f64, policy: SignalMotionPolicy, animations_off: bool) -> 
 
 /// Buckets per period for a rate: `hz` steps per second over the period,
 /// rounded, at least one bucket. Config guarantees `hz == 0 || hz >= 1`
-/// before the reduced-motion halving, so the 600 s aurora field has at
+/// before the reduced-motion halving, so a 600 s period has at
 /// least 300.
 fn buckets_on(period: Duration, hz: f64) -> Option<u128> {
     if hz <= 0. {

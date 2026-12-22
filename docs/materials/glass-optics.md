@@ -104,7 +104,7 @@ glass = linearToSrgb((1 - F) * transmitted + within + specular + emissive)
 `transmitted` is the transmit chain's result: `sampled * att` after the
 default chain's saturation and noise.
 
-`within` (ring and aurora light, already inside the glass) is not scaled by
+`within` (ring light, already inside the glass) is not scaled by
 `1 - F`; it carries its own `att ^ 0.2` factor. The default glint is
 `key * F * (0.15 + 0.85 * facing)`, where `key` is the colour of the
 [key light](#key-light) at its intensity and `facing` is how far the
@@ -279,7 +279,7 @@ A noise layer runs in the chain it is written in:
   returns linear light. Before `tint`, the bevel's thinner path attenuates
   it less; after `tint` it is not attenuated.
 - **`film`**: `noise_colour_film`, on the encoded glass after the transmitted light,
-  ring, aurora, specular light and sweeps, before coverage.
+  ring, specular light and sweeps, before coverage.
 
 White and fine grain add in encoding, signed and unclamped; lightness moves
 Oklab lightness on the clamped colour. Grain is screen-seeded and does not
@@ -324,7 +324,7 @@ perturbed normal (`lightShift`). `ring.frag` caps the length of that shared
 shift at half `ring-gap` before `filamentBand` evaluates the band. A chamfer
 pixel then lands short of the core, so the chamfer shows the band's flank and
 halo and never a second copy of the core. The per-channel aberration offsets
-ride on top uncapped, and aurora uses the same index with no cap. Once the
+ride on top uncapped. Once the
 shift reaches the cap, a higher `light-ior` no longer moves the ring's landing
 point there; material-config.md tabulates where that happens.
 `ring_cap_keeps_one_core` in `src/tests/ring_pair.rs` renders dense glass and

@@ -609,8 +609,6 @@ pub struct Glass {
     pub reflection: Option<optics::reflection::Reflection>,
     #[knuffel(child, unwrap(argument))]
     pub edge_highlight: Option<optics::edge_highlight::EdgeHighlight>,
-    #[knuffel(child)]
-    pub aurora: Option<optics::aurora::Aurora>,
     /// The colour chains (`chains.rs`). An absent block is that chain's
     /// default; a written one is exactly what it lists.
     #[knuffel(child)]
@@ -694,7 +692,6 @@ pub struct ResolvedGlass {
     pub iridescence: optics::iridescence::ResolvedIridescence,
     pub reflection: optics::reflection::ResolvedReflection,
     pub edge_highlight: optics::edge_highlight::ResolvedEdgeHighlight,
-    pub aurora: optics::aurora::ResolvedAurora,
     /// Whether the material samples the blurred backdrop. Strength comes from
     /// the global `blur` block; `blur { off }` overrides this.
     pub backdrop_blur: bool,
@@ -734,7 +731,6 @@ impl Default for ResolvedGlass {
             iridescence: optics::iridescence::ResolvedIridescence::default(),
             reflection: optics::reflection::ResolvedReflection::default(),
             edge_highlight: optics::edge_highlight::ResolvedEdgeHighlight::default(),
-            aurora: optics::aurora::ResolvedAurora::default(),
             backdrop_blur: false,
             jelly_flex: 0.004,
             jelly_ripple: 0.06,
@@ -940,7 +936,6 @@ impl Material {
                 iridescence: optics::iridescence::resolve(g.iridescence),
                 reflection: optics::reflection::resolve(g.reflection),
                 edge_highlight: optics::edge_highlight::resolve(g.edge_highlight),
-                aurora: optics::aurora::resolve(g.aurora.as_ref()),
                 backdrop_blur: g.backdrop_blur.unwrap_or(d.backdrop_blur),
                 jelly_flex: g.jelly_flex.map_or(d.jelly_flex, |x| x.0),
                 jelly_ripple: g.jelly_ripple.map_or(d.jelly_ripple, |x| x.0),
@@ -967,9 +962,6 @@ impl Material {
     /// still covers the whole window geometry and corners.
     pub(crate) fn validate(&self) -> Result<(), String> {
         // Optic rules run before resolution: `resolve` relies on them.
-        if let Some(aurora) = &self.glass.aurora {
-            aurora.validate()?;
-        }
         chains::Chains::resolve(&self.glass)
             .map_err(|message| format!("material {}: {message}", self.name))?;
         let d = ResolvedGlass::default();

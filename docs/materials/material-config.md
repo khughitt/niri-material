@@ -72,10 +72,6 @@ lengths are logical pixels.
 | `noise` `type=` | `white` / `fine` / `lightness` | `white` | — | — |
 | `noise` `scale=` | float | 1 | 1–16 | px |
 | `noise` `slot=` | integer | automatic | 0–3 | — |
-| `aurora` | float | 0 | 0–1 | — |
-| `aurora` `drift-hz` | float | 4 | 0–30 | Hz |
-| `aurora` `color` | color | `#3dffb0` | any color | — |
-| `aurora` `color` | color | `#7a5cff` | any color | — |
 | `reflection` | float | 0 | 0–1 | — |
 | `edge-highlight` | float | 0 | 0–1 | — |
 | `iridescence` | float | 0 | 0–1 | — |
@@ -88,7 +84,7 @@ representation; their configuration values and ranges above are unchanged.
 How the jelly responds to moves, resizes and drags, and that it returns
 exactly to rest, is in [motion.md](motion.md#jelly).
 
-`light-ior` multiplies the bend applied to ring and aurora interior-light
+`light-ior` multiplies the bend applied to ring interior-light
 paths only; the background taps are unaffected. The light-path index is
 `1 + (ior - 1) * light-ior`.
 
@@ -124,16 +120,15 @@ The ring's shared refracted shift is capped at half `ring-gap`, 4 px at the
 default gap of 8. The cap keeps a second copy of the band core off the
 chamfer. Without it, dense glass shows one there, with a seam at the face
 edge. The cap bounds the shared shift only: the per-channel aberration
-offsets ride on top of it uncapped, and aurora uses the same index with no
-cap at all.
+offsets ride on top of it uncapped.
 
 For an undistorted chamfer normal, the shared shift reaches the cap when
 `sin(a - asin(sin(a) / n)) * 0.2 * thickness >= 0.5 * ring-gap`. Here `n`
 is the light-path index and `a = atan(min(bevel, thickness) / bevel)` is
 the chamfer tilt, 45° whenever `thickness >= bevel`. Beyond that point a
 higher `light-ior` no longer moves the ring's landing point on the chamfer.
-It still changes the aberration split, pixels whose distorted or rippled
-normal yields less than the cap, and aurora.
+It still changes the aberration split and pixels whose distorted or rippled
+normal yields less than the cap.
 
 | glass (`ior`/`thickness`/`bevel`, `ring-gap`) | reaches the cap from `light-ior` |
 | --- | --- |
@@ -147,7 +142,7 @@ How much `light-ior` still does past the cap depends on those other terms.
 The aberration offsets grow with `chromatic-aberration`: at
 `chromatic-aberration 1`, the 1.5/80/12 row's blue offset is about 1.32 px
 at `light-ior 1`. On Prism's terminal glass (1.28/31.2/10,
-`ring-gap 2`, `chromatic-aberration 0.36`, `distortion 0`, `aurora 0`,
+`ring-gap 2`, `chromatic-aberration 0.36`, `distortion 0`,
 `jelly-ripple 0.23`), the cap is 1 px and the chamfer's shared shift reaches
 it at any `light-ior`. There `light-ior` acts only through the per-channel
 aberration offsets (blue, the larger, is about 0.27 px at `light-ior 1` and
@@ -169,7 +164,7 @@ The glass colours its light in three ordered chains. Each is a block under
 | --- | --- | --- |
 | `source` | The output's shared backdrop buffers, before the Kawase blur and the roughness pyramids. | `noise` |
 | `transmit` | The averaged refracted backdrop, in linear light, before the interior and surface light is added. | `saturation`, `noise`, `tint` |
-| `film` | The finished encoded glass, after ring, aurora, glint and sweeps, on glass coverage only. | `noise` |
+| `film` | The finished encoded glass, after ring, glint and sweeps, on glass coverage only. | `noise` |
 
 ```kdl
 glass {
@@ -208,8 +203,8 @@ and of `blur { off }`, and `transmit { }` is no stage at all. Per-window
 material.
 
 The stages' formulas run in sRGB (Oklab for lightness grain) and return the
-carrier they were given. Additive glint, reflection, edge highlight, ring,
-aurora and sweeps are added after `transmit`, so only `film` grains them;
+carrier they were given. Additive glint, reflection, edge highlight, ring
+and sweeps are added after `transmit`, so only `film` grains them;
 the bevel still transmits attenuated grain.
 
 `noise` takes an optional `type="..."` property naming its grain. `white` is the
@@ -291,7 +286,7 @@ The glass pipeline is a slab plus an ordered list of optics. Each optic owns
 its node, resolved values, uniforms, and GLSL stage. Its explicit neutral
 changes nothing; omission can instead inherit where stated below.
 The colour stages `saturation`, `noise` and `tint` run where the chains
-place them; the other optics run at fixed places, in this order: `aurora`,
+place them; the other optics run at fixed places, in this order:
 `reflection`, `edge-highlight`, `iridescence`.
 Contributors: see `adding-an-optic.md`.
 
@@ -359,34 +354,6 @@ facet lights uniformly and flashes when its slope matches the light's
 half-angle (`R / bevel = 0.414`). Its explicit neutral is 0, and omission is
 0; nothing inherits.
 
-### aurora
-
-Within stage. `aurora <amount> { drift-hz <hz>; color <a>; color <b>; }` adds a
-slow colour field inside the glass: two octaves of simplex noise on the
-element position (one noise unit is 250 px), offset by the window seed,
-mix the two colours, and a coarser octave sets the brightness; the light
-is weighted by `att ^ 0.2` like the ring, so it sits inside the slab. The
-first `color` node is the field's start (noise 0), the second its end
-(noise 1); both may be omitted, and any other count is the error
-`aurora: expected two color nodes`. Its explicit neutral is amount 0;
-nothing inherits.
-
-`drift-hz` is the field's clock: `0` pins the field, otherwise at least 1,
-and the error is `aurora drift-hz must be 0 or at least 1`. The field's
-lookup point traces a small circle in noise space once per 600 s, so the
-loop closes seamlessly; the clock
-steps the phase `drift-hz` times per second in buckets on a shared optic clock.
-A lit, visible aurora window redraws at that rate while input is active,
-whether or not it is focused or carries a signal. After the input idle
-threshold, its phase and uniforms hold and it requests no optic redraws.
-Input resumes the held phase without catching up; client and backdrop damage
-still render. Reading or watching video without input can therefore leave
-Aurora held even while the client updates.
-`signal { motion "reduced" }` halves the rate; `motion "off"` and `animations { off }` pin
-the field at phase 0. A lit, moving aurora is the one optic that keeps a
-window redrawing: [signals.md](signals.md#redraw-and-idle-budget) says when,
-and [performance.md](performance.md) gives its measured cost.
-
 ## Presets
 
 `resources/materials/` holds one file per preset material, named after the
@@ -394,17 +361,16 @@ material it defines, installed to `/usr/share/niri/materials/`. `include`
 accepts an absolute path, so a preset is used with
 
 ````kdl
-include "/usr/share/niri/materials/aurora.kdl"
+include "/usr/share/niri/materials/rainbow.kdl"
 
 window-rule {
     match app-id="^kitty$"
-    material "aurora"
+    material "rainbow"
 }
 ````
 
 A preset is one material; the focus split is Prism's. `rainbow`
-pairs `chromatic-aberration` with `iridescence`; `aurora` lights a cool slab
-with the `aurora` optic at `drift-hz 4`.
+pairs `chromatic-aberration` with `iridescence`.
 
 ## Signals
 

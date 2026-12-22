@@ -29,17 +29,18 @@ fn fixture(idle_after: Duration) -> Fixture {
 }
 
 /// `renderer` adds the surfaceless GLES renderer that `output_pass` needs.
-fn aurora_fixture(renderer: bool) -> (Fixture, super::client::ClientId) {
+/// The window carries a sustained attention signal so it arms `signal_timer`
+/// while active and drops it while idle.
+fn sustained_fixture(renderer: bool) -> (Fixture, super::client::ClientId) {
     let config = Config::parse_mem(
         r#"
         signal {
             idle-after-ms 60
         }
         material "frost" {
-            glass {
-                aurora 0.5 {
-                    drift-hz 4
-                }
+            glass {}
+            response "default" {
+                attention "rim-orbit"
             }
         }
         window-rule {
@@ -62,12 +63,27 @@ fn aurora_fixture(renderer: bool) -> (Fixture, super::client::ClientId) {
     window.attach_new_buffer();
     window.ack_last_and_commit();
     f.double_roundtrip(id);
+    let win_id = f.niri().layout.windows().next().unwrap().1.id().get();
+    f.niri()
+        .set_window_signal(crate::niri::SetWindowSignalArgs {
+            id: win_id,
+            source: String::from("fixture"),
+            accent: None,
+            level: niri_ipc::SignalLevel::Demand,
+            motion: niri_ipc::SignalMotion::Breathe,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        })
+        .unwrap();
     (f, id)
 }
 
 #[test]
-fn optic_settling_aurora_startup_pointer_and_reload_edges() {
-    let (mut f, id) = aurora_fixture(false);
+fn optic_settling_startup_pointer_and_reload_edges() {
+    let (mut f, id) = sustained_fixture(false);
     assert_eq!(f.niri().layout.windows().count(), 1);
     sleep(Duration::from_millis(80));
     f.state.server.dispatch();
@@ -327,12 +343,15 @@ fn all_redraws(f: &mut Fixture, queued: bool) -> bool {
 
 #[test]
 fn optic_settling_edges_queue_a_redraw_and_drop_then_rearm_the_optic_timer() {
-    let (mut f, _id) = aurora_fixture(true);
+    let (mut f, _id) = sustained_fixture(true);
     // Keep the detector's own timer out of the way: the edges below come from
     // threshold reloads and `notify_activity`.
     start_active(&mut f);
     f.state.server.dispatch();
-    assert!(output_pass(&mut f), "a running Aurora arms its next bucket");
+    assert!(
+        output_pass(&mut f),
+        "a sustained signal arms its next bucket"
+    );
 
     // Idle edge: one redraw per output, and the held pass arms nothing.
     settle_redraws(&mut f);
@@ -389,7 +408,7 @@ fn frame_sequence(f: &mut Fixture, output: &Output) -> u32 {
 /// host with two outputs could drive: the shared timeline follows global input state alone.
 #[test]
 fn optic_settling_removing_one_of_two_outputs_keeps_the_shared_timeline() {
-    let (mut f, _id) = aurora_fixture(true);
+    let (mut f, _id) = sustained_fixture(true);
     f.add_output(2, (1280, 720));
     // Edges below come from threshold reloads and `notify_activity`, as in
     // the edge test above.
@@ -400,7 +419,7 @@ fn optic_settling_removing_one_of_two_outputs_keeps_the_shared_timeline() {
     assert_eq!(
         f.niri().layout.windows_for_output(&lit).count(),
         1,
-        "the Aurora tile is on the output that stays lit"
+        "the sustained tile is on the output that stays lit"
     );
 
     // (a) Active: removal leaves the timeline running and the lit output on

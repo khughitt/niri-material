@@ -660,23 +660,20 @@ fn arm_signal_timer_follows_the_accumulator() {
 }
 
 /// Three 1000 px columns on a 1920 px output, the first ("offscreen") outside
-/// the normal view. Only it carries a sustained optic (Aurora drift), so it
-/// alone can report a deadline. In the overview (zoom 0.5) the workspace
-/// spans 3840 px around the output's centre and the column is on screen.
-/// Each test checks the closed-overview baseline first, so a layout default
-/// that brings the column into the normal view fails loudly. Returns the
-/// windows' surfaces in that order.
+/// the normal view. In the overview (zoom 0.5) the workspace spans 3840 px
+/// around the output's centre and the column is on screen. Each test checks
+/// the closed-overview baseline first, so a layout default that brings the
+/// column into the normal view fails loudly. Returns the windows' surfaces in
+/// that order.
 fn overview_fixture() -> (Fixture, ClientId, Vec<WlSurface>) {
     let mut f = Fixture::with_config(config(
         r#"
         overview { zoom 0.5; }
-        material "tg" { glass {}; }
-        material "aurora" { glass { aurora 0.5 { drift-hz 4; }; }; }
-        window-rule { material "tg"; }
-        window-rule {
-            match title="offscreen"
-            material "aurora"
+        material "tg" {
+            glass {}
+            response "default" { attention "rim-orbit"; }
         }
+        window-rule { material "tg"; }
         "#,
     ));
     f.niri_state().backend.headless().add_renderer().unwrap();
@@ -718,6 +715,22 @@ fn rendered_deadline(f: &mut Fixture) -> Option<Duration> {
 #[test]
 fn overview_column_outside_the_normal_view_reports_its_optic_deadline() {
     let (mut f, _client, _) = overview_fixture();
+    let offscreen = window_id(&mut f, "offscreen");
+    f.niri()
+        .set_window_signal(SetWindowSignalArgs {
+            id: offscreen,
+            source: String::from("t"),
+            accent: None,
+            level: SignalLevel::Demand,
+            motion: SignalMotion::Breathe,
+            tag: None,
+            ttl_ms: None,
+            after_level: None,
+            after_motion: None,
+            until_focus: false,
+        })
+        .unwrap();
+    f.niri_complete_animations();
     assert_eq!(
         rendered_deadline(&mut f),
         None,
@@ -728,7 +741,7 @@ fn overview_column_outside_the_normal_view_reports_its_optic_deadline() {
     f.niri_complete_animations();
     assert!(
         rendered_deadline(&mut f).is_some(),
-        "the overview shows the column, so its Aurora drift must report a deadline"
+        "the overview shows the column, so its sustained signal must report a deadline"
     );
 
     f.niri().layout.close_overview();

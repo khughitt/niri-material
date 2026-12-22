@@ -191,7 +191,7 @@ cases, which never passes as a pilot.
 
 ```sh
 OUT=$NIRI_MATERIAL_WORK_ROOT/optic-settling/tty-dev-$(date +%Y%m%d)-1 \
-  CASES='drm-aurora tty-resume screencast' CAPTURE_TASK=<task-id> \
+  CASES='drm-attention tty-resume screencast' CAPTURE_TASK=<task-id> \
   NIRI_BIN=<snapshot>/niri-tracy DRM_OUTPUT=DP-1 DRM_MODE=3440x1440@59.999 \
   scripts/capture/optic-settling-smoke.sh pilot --lane dedicated
 ```

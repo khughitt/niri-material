@@ -64,19 +64,14 @@ pub fn check_range(name: &str, glass: &ResolvedGlass) -> Result<(), String> {
     }
 }
 
-/// The model covers transmitted light and the specular floor only. Aurora
-/// lights the whole face and iridescence recolors the floor, so a material
-/// with either cannot be matched.
+/// The model covers transmitted light and the specular floor only. Iridescence
+/// recolors the floor, so a material with it cannot be matched.
 pub fn check_effects(name: &str, glass: &ResolvedGlass) -> Result<(), String> {
-    let optic = if glass.aurora.amount > 0. {
-        "aurora"
-    } else if glass.iridescence.amount > 0. {
-        "iridescence"
-    } else {
+    if glass.iridescence.amount <= 0. {
         return Ok(());
-    };
+    }
     Err(format!(
-        "surface-remap: material \"{name}\" sets {optic}, which lights the flat face; \
+        "surface-remap: material \"{name}\" sets iridescence, which lights the flat face; \
          the shell match supports glass without them"
     ))
 }
@@ -129,7 +124,6 @@ pub fn check_chain(name: &str, glass: &ResolvedGlass) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::appearance::Color;
-    use crate::material::optics::aurora::ResolvedAurora;
     use crate::material::optics::iridescence::ResolvedIridescence;
     use crate::oklab::linear_to_oklab;
 
@@ -304,28 +298,6 @@ mod tests {
     #[test]
     fn effects_accept_the_live_glass() {
         assert!(check_effects("terminal-glass", &live()).is_ok());
-    }
-
-    #[test]
-    fn aurora_passes_the_range_but_is_rejected() {
-        // Round-4 review: white aurora at strength 1 on the live glass.
-        let white = Color::new_unpremul(1., 1., 1., 1.);
-        let glass = ResolvedGlass {
-            aurora: ResolvedAurora {
-                amount: 1.,
-                color_a: white,
-                color_b: white,
-                ..ResolvedAurora::default()
-            },
-            ..live()
-        };
-        assert!(check_range("aurora", &glass).is_ok());
-        let err = check_effects("aurora", &glass).unwrap_err();
-        assert_eq!(
-            err,
-            "surface-remap: material \"aurora\" sets aurora, which lights the flat face; \
-             the shell match supports glass without them"
-        );
     }
 
     #[test]

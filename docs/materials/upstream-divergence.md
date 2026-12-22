@@ -57,7 +57,7 @@ Generated from the git index against the baseline tree. Do not edit by hand; run
 <!-- BEGIN GENERATED: local -->
 Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 
-263 paths differ: 63 class B (seam), 178 class A (fork-only), 22 class C (scaffolding).
+258 paths differ: 63 class B (seam), 173 class A (fork-only), 22 class C (scaffolding).
 
 | Path | Class | Status | +/- |
 | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `.gitignore` | B | M | +3/-1 |
 | `AGENTS.md` | C | A | - |
 | `Cargo.lock` | B | M | +5/-6 |
-| `Cargo.toml` | B | M | +10/-0 |
+| `Cargo.toml` | B | M | +8/-0 |
 | `README.md` | B | M | +37/-0 |
 | `docs/wiki/Configuration:-Layer-Rules.md` | B | M | +55/-0 |
 | `docs/wiki/IPC.md` | B | M | +71/-0 |
@@ -84,7 +84,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `niri-config/Cargo.toml` | B | M | +2/-0 |
 | `niri-config/src/animations.rs` | B | M | +35/-0 |
 | `niri-config/src/layer_rule.rs` | B | M | +71/-1 |
-| `niri-config/src/lib.rs` | B | M | +141/-0 |
+| `niri-config/src/lib.rs` | B | M | +140/-0 |
 | `niri-config/src/window_rule.rs` | B | M | +7/-0 |
 | `niri-ipc/README.md` | B | M | +4/-0 |
 | `niri-ipc/src/lib.rs` | B | M | +162/-1 |
@@ -120,7 +120,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/layout/mod.rs` | B | M | +204/-25 |
 | `src/layout/monitor.rs` | B | M | +238/-25 |
 | `src/layout/scrolling.rs` | B | M | +68/-8 |
-| `src/layout/tests.rs` | B | M | +318/-5 |
+| `src/layout/tests.rs` | B | M | +314/-5 |
 | `src/layout/tile.rs` | B | M | +1507/-80 |
 | `src/layout/workspace.rs` | B | M | +44/-6 |
 | `src/lib.rs` | B | M | +1/-0 |
@@ -132,7 +132,7 @@ Baseline `v26.04` (`8ed0da44d974`), tree `7b010d1b3ab2`, carrying 2 patch(es).
 | `src/render_helpers/mod.rs` | B | M | +39/-0 |
 | `src/render_helpers/resize.rs` | B | M | +6/-1 |
 | `src/render_helpers/shader_element.rs` | B | M | +495/-114 |
-| `src/render_helpers/shaders/mod.rs` | B | M | +724/-17 |
+| `src/render_helpers/shaders/mod.rs` | B | M | +719/-17 |
 | `src/screencasting/mod.rs` | B | M | +1/-0 |
 | `src/tests/client.rs` | B | M | +420/-4 |
 | `src/tests/fixture.rs` | B | M | +3/-1 |

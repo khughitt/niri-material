@@ -276,7 +276,7 @@ Text, icons and accents keep their colors.
 These are config errors, reported when the config loads:
 
 - the material's most open channel passes more than 1% of the backdrop;
-- the material sets `aurora` or `iridescence`, which light the flat face;
+- the material sets `iridescence`, which lights the flat face;
 - the material reference carries a `response=`;
 - `surface` is lighter than Oklab L 0.4: the remap supports a dark Noctalia scheme.
 - `hue-chroma`: how strongly the surfaces take the held hue, from `0` (no hue, the default) to `0.1`.

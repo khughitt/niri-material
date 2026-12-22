@@ -18,7 +18,6 @@ use smithay::backend::renderer::gles::{Uniform, UniformName, UniformType};
 use crate::activity::OpticTime;
 use crate::render_helpers::shaders::material_programs::MaterialShape;
 
-pub mod aurora;
 pub mod edge_highlight;
 pub mod iridescence;
 pub mod noise;
@@ -100,7 +99,6 @@ pub static OPTICS: &[OpticEntry] = &[
     OpticEntry::of::<saturation::SaturationOptic>(),
     OpticEntry::of::<noise::NoiseOptic>(),
     OpticEntry::of::<tint::TintOptic>(),
-    OpticEntry::of::<aurora::AuroraOptic>(),
     OpticEntry::of::<reflection::ReflectionOptic>(),
     OpticEntry::of::<edge_highlight::EdgeHighlightOptic>(),
     OpticEntry::of::<iridescence::IridescenceOptic>(),
@@ -214,16 +212,26 @@ pub fn values(
         .collect()
 }
 
-/// The earliest logical instant any optic changes on its own.
-pub(crate) fn next_logical_change(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Option<Duration> {
-    OPTICS
+/// The earliest logical instant any optic in `entries` changes on its own.
+fn next_logical_change_from(
+    entries: &[OpticEntry],
+    glass: &ResolvedGlass,
+    ctx: &OpticFrame<'_>,
+) -> Option<Duration> {
+    entries
         .iter()
         .filter_map(|entry| (entry.next_change)(glass, ctx))
         .min()
 }
 
-/// Map the earliest logical change to the real scheduler clock.
-pub(crate) fn next_change(
+/// The earliest logical instant any optic changes on its own.
+pub(crate) fn next_logical_change(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Option<Duration> {
+    next_logical_change_from(OPTICS, glass, ctx)
+}
+
+/// Map the earliest logical change among `entries` to the real scheduler clock.
+fn next_change_from(
+    entries: &[OpticEntry],
     glass: &ResolvedGlass,
     frame: &OpticFrame<'_>,
     time: &OpticTime,
@@ -235,8 +243,17 @@ pub(crate) fn next_change(
     if !time.running {
         return None;
     }
-    next_logical_change(glass, frame)
+    next_logical_change_from(entries, glass, frame)
         .map(|boundary| time.real_anchor + (boundary - time.logical_anchor))
+}
+
+/// Map the earliest logical change to the real scheduler clock.
+pub(crate) fn next_change(
+    glass: &ResolvedGlass,
+    frame: &OpticFrame<'_>,
+    time: &OpticTime,
+) -> Option<Duration> {
+    next_change_from(OPTICS, glass, frame, time)
 }
 
 #[cfg(test)]
@@ -246,9 +263,53 @@ mod tests {
     use super::*;
     use crate::animation::Clock;
     use crate::render_helpers::material::test_chains;
+    use crate::render_helpers::signal::{drift_rate, next_boundary_on, phase_on};
 
-    fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
-        super::values(glass, ctx, &MaterialShape::from_chains(&glass.chains))
+    const TEST_PERIOD: Duration = Duration::from_secs(600);
+
+    /// Synthetic timed optic used only in unit tests to verify the shared
+    /// optic-timeline scheduling and hold/resume contract. Reads `iridescence`
+    /// as strength (> 0 lit) and `light_ior` as bucket rate in Hz.
+    struct TestTimedOptic;
+
+    impl TestTimedOptic {
+        fn rate(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> f64 {
+            if glass.iridescence.amount <= 0. {
+                return 0.;
+            }
+            drift_rate(glass.light_ior, ctx.motion, ctx.animations_off)
+        }
+    }
+
+    impl Optic for TestTimedOptic {
+        const NAME: &'static str = "test-timed";
+        const GLSL: &'static str = "";
+        const UNIFORMS: &'static [(&'static str, UniformType)] =
+            &[("mat_test_phase", UniformType::_1f)];
+
+        fn values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
+            vec![Uniform::new(
+                "mat_test_phase",
+                phase_on(
+                    TEST_PERIOD,
+                    Self::rate(glass, ctx),
+                    ctx.logical_now,
+                    ctx.seed,
+                ),
+            )]
+        }
+
+        fn next_change(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Option<Duration> {
+            next_boundary_on(TEST_PERIOD, Self::rate(glass, ctx), ctx.logical_now)
+        }
+    }
+
+    static TEST_OPTICS: &[OpticEntry] = &[OpticEntry::of::<TestTimedOptic>()];
+
+    fn test_values(glass: &ResolvedGlass, ctx: &OpticFrame<'_>) -> Vec<Uniform<'static>> {
+        let mut out = super::values(glass, ctx, &MaterialShape::from_chains(&glass.chains));
+        out.extend(TestTimedOptic::values(glass, ctx));
+        out
     }
 
     #[test]
@@ -256,11 +317,8 @@ mod tests {
         let clock = Clock::with_time(Duration::ZERO);
         let blur = Blur::default();
         let glass = ResolvedGlass {
-            aurora: niri_config::ResolvedAurora {
-                amount: 0.5,
-                drift_hz: 4.,
-                ..Default::default()
-            },
+            iridescence: ResolvedIridescence { amount: 0.5 },
+            light_ior: 4.,
             ..Default::default()
         };
         clock.set_optic_active(false, Duration::from_millis(100));
@@ -275,20 +333,23 @@ mod tests {
             seed: 0.37,
         };
         assert_eq!(
-            next_logical_change(&glass, &frame),
+            next_logical_change_from(TEST_OPTICS, &glass, &frame),
             Some(Duration::from_millis(250))
         );
         assert_eq!(
-            next_change(&glass, &frame, &time),
+            next_change_from(TEST_OPTICS, &glass, &frame, &time),
             Some(Duration::from_millis(10_150))
         );
         clock.set_optic_active(false, Duration::from_secs(10));
         let paused = clock.optic_time(Duration::from_secs(20));
         assert_eq!(
-            next_logical_change(&glass, &frame),
+            next_logical_change_from(TEST_OPTICS, &glass, &frame),
             Some(Duration::from_millis(250))
         );
-        assert_eq!(next_change(&glass, &frame, &paused), None);
+        assert_eq!(next_change_from(TEST_OPTICS, &glass, &frame, &paused), None);
+        // Shipped static optics schedule nothing.
+        assert_eq!(next_logical_change(&glass, &frame), None);
+        assert_eq!(next_change(&glass, &frame, &time), None);
     }
 
     #[cfg(debug_assertions)]
@@ -314,13 +375,9 @@ mod tests {
         let clock = Clock::with_time(Duration::ZERO);
         let blur = Blur::default();
         let glass = ResolvedGlass {
-            aurora: niri_config::ResolvedAurora {
-                amount: 0.5,
-                drift_hz: 4.,
-                ..Default::default()
-            },
             chains: test_chains("transmit { saturation 0.7; noise 0.2; tint; }"),
             iridescence: ResolvedIridescence { amount: 0.8 },
+            light_ior: 4.,
             ..Default::default()
         };
         let frame = |time: &OpticTime| OpticFrame {
@@ -333,15 +390,18 @@ mod tests {
         };
         let before = clock.optic_time(Duration::from_nanos(249_999_999));
         assert_eq!(
-            next_change(&glass, &frame(&before), &before),
+            next_change_from(TEST_OPTICS, &glass, &frame(&before), &before),
             Some(Duration::from_millis(250))
         );
         let at = clock.optic_time(Duration::from_millis(250));
         assert_eq!(
-            next_change(&glass, &frame(&at), &at),
+            next_change_from(TEST_OPTICS, &glass, &frame(&at), &at),
             Some(Duration::from_millis(500))
         );
-        assert_ne!(values(&glass, &frame(&before)), values(&glass, &frame(&at)));
+        assert_ne!(
+            test_values(&glass, &frame(&before)),
+            test_values(&glass, &frame(&at))
+        );
 
         clock.set_optic_active(false, Duration::from_millis(250));
         let held = clock.optic_time(Duration::from_secs(10_000));
@@ -349,38 +409,47 @@ mod tests {
         for real in [Duration::from_secs(10_000), Duration::from_secs(20_000)] {
             let sample = clock.optic_time(real);
             let sampled_frame = frame(&sample);
-            assert_eq!(values(&glass, &sampled_frame), values(&glass, &held_frame));
+            assert_eq!(
+                test_values(&glass, &sampled_frame),
+                test_values(&glass, &held_frame)
+            );
             for entry in OPTICS {
                 assert_eq!(
                     (entry.values)(&glass, &sampled_frame),
                     (entry.values)(&glass, &held_frame)
                 );
             }
-            assert_eq!(next_change(&glass, &sampled_frame, &sample), None);
             assert_eq!(
-                next_logical_change(&glass, &sampled_frame),
+                next_change_from(TEST_OPTICS, &glass, &sampled_frame, &sample),
+                None
+            );
+            assert_eq!(
+                next_logical_change_from(TEST_OPTICS, &glass, &sampled_frame),
                 Some(Duration::from_millis(500))
             );
         }
         clock.set_optic_active(true, Duration::from_secs(20_000));
         let resumed = clock.optic_time(Duration::from_secs(20_000));
         assert_eq!(
-            next_change(&glass, &frame(&resumed), &resumed),
+            next_change_from(TEST_OPTICS, &glass, &frame(&resumed), &resumed),
             Some(Duration::from_millis(20_000_250))
         );
-        let individual = OPTICS
+        let individual = TEST_OPTICS
             .iter()
             .filter_map(|entry| (entry.next_change)(&glass, &frame(&resumed)))
             .min()
             .map(|boundary| resumed.real_anchor + (boundary - resumed.logical_anchor));
-        assert_eq!(next_change(&glass, &frame(&resumed), &resumed), individual);
+        assert_eq!(
+            next_change_from(TEST_OPTICS, &glass, &frame(&resumed), &resumed),
+            individual
+        );
         clock.set_optic_active(false, Duration::from_millis(20_000_050));
         let second_hold = clock.optic_time(Duration::from_secs(21_000));
         assert_eq!(second_hold.logical_now, Duration::from_millis(300));
         clock.set_optic_active(true, Duration::from_secs(21_000));
         let second_resume = clock.optic_time(Duration::from_secs(21_000));
         assert_eq!(
-            next_change(&glass, &frame(&second_resume), &second_resume),
+            next_change_from(TEST_OPTICS, &glass, &frame(&second_resume), &second_resume),
             Some(Duration::from_millis(21_000_200))
         );
 
@@ -389,14 +458,14 @@ mod tests {
             (2.3, SignalMotionPolicy::Reduced, 869_565_218_u64),
         ] {
             let mut changed = glass.clone();
-            changed.aurora.drift_hz = rate;
+            changed.light_ior = rate;
             let initial = clock.optic_time(Duration::from_secs(21_000));
             let sample = OpticFrame {
                 motion,
                 ..frame(&initial)
             };
             assert_eq!(
-                next_logical_change(&changed, &sample),
+                next_logical_change_from(TEST_OPTICS, &changed, &sample),
                 Some(Duration::from_nanos(expected_ns))
             );
             let before_boundary = OpticFrame {
@@ -408,18 +477,25 @@ mod tests {
                 ..sample
             };
             assert_ne!(
-                values(&changed, &before_boundary),
-                values(&changed, &at_boundary)
+                test_values(&changed, &before_boundary),
+                test_values(&changed, &at_boundary)
             );
         }
         let mut neutral = glass.clone();
-        neutral.aurora.amount = 0.;
-        assert_eq!(next_logical_change(&neutral, &frame(&resumed)), None);
-        neutral.aurora.amount = 0.5;
-        neutral.aurora.drift_hz = 0.;
-        assert_eq!(next_logical_change(&neutral, &frame(&resumed)), None);
+        neutral.iridescence.amount = 0.;
         assert_eq!(
-            next_logical_change(
+            next_logical_change_from(TEST_OPTICS, &neutral, &frame(&resumed)),
+            None
+        );
+        neutral.iridescence.amount = 0.5;
+        neutral.light_ior = 0.;
+        assert_eq!(
+            next_logical_change_from(TEST_OPTICS, &neutral, &frame(&resumed)),
+            None
+        );
+        assert_eq!(
+            next_logical_change_from(
+                TEST_OPTICS,
                 &glass,
                 &OpticFrame {
                     motion: SignalMotionPolicy::Off,
@@ -429,7 +505,8 @@ mod tests {
             None
         );
         assert_eq!(
-            next_logical_change(
+            next_logical_change_from(
+                TEST_OPTICS,
                 &glass,
                 &OpticFrame {
                     animations_off: true,
@@ -443,16 +520,16 @@ mod tests {
         let before_wrap = period_clock.optic_time(Duration::from_nanos(599_999_999_999));
         let at_wrap = period_clock.optic_time(Duration::from_secs(600));
         assert_eq!(
-            next_change(&glass, &frame(&before_wrap), &before_wrap),
+            next_change_from(TEST_OPTICS, &glass, &frame(&before_wrap), &before_wrap),
             Some(Duration::from_secs(600))
         );
         assert_eq!(
-            next_change(&glass, &frame(&at_wrap), &at_wrap),
+            next_change_from(TEST_OPTICS, &glass, &frame(&at_wrap), &at_wrap),
             Some(Duration::from_millis(600_250))
         );
         assert_ne!(
-            values(&glass, &frame(&before_wrap)),
-            values(&glass, &frame(&at_wrap))
+            test_values(&glass, &frame(&before_wrap)),
+            test_values(&glass, &frame(&at_wrap))
         );
     }
 }

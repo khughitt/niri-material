@@ -68,7 +68,6 @@ fn config(chains: &str) -> Config {
                 backdrop-blur false
                 jelly-flex 0
                 jelly-ripple 0
-                aurora 0 {{ drift-hz 0; }}
                 iridescence 0
                 {chains}
             }}

@@ -935,11 +935,7 @@ mod tests {
         let clock = crate::animation::Clock::with_time(Duration::ZERO);
         clock.set_optic_active(false, Duration::from_millis(100));
         let glass = ResolvedGlass {
-            aurora: niri_config::ResolvedAurora {
-                amount: 0.5,
-                drift_hz: 4.,
-                ..Default::default()
-            },
+            iridescence: niri_config::ResolvedIridescence { amount: 0.5 },
             ..Default::default()
         };
         let blur = niri_config::Blur::default();

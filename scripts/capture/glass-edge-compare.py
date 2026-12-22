@@ -13,8 +13,8 @@ in one dir. Regions come from <case>.json: `all`; `window`, inside the window;
 farther than 2 px outside the slab rectangle; `bevel`, inside the slab and
 outside the face. Values are 8-bit sRGB; predictions run in linear light.
 
-predict-face (ring and aurora off): AFTER = (1 - f0) * (BEFORE - S) + S
-with S = 0.15 * f0, the face's constant glint. predict-within (ring and aurora
+predict-face (ring off): AFTER = (1 - f0) * (BEFORE - S) + S
+with S = 0.15 * f0, the face's constant glint. predict-within (ring
 on): AFTER_ON = (1 - f0) * (BEFORE_OFF - S) + S + (BEFORE_ON - BEFORE_OFF).
 "Within one code value" is |after - round(prediction)| <= 1: the 8-bit inputs
 alone put up to about 1.02 code values between the exact prediction and a
@@ -151,7 +151,7 @@ def main(argv):
             w = [lin(c1) - c0 for c1, c0 in zip(rgb(meta, b_on, px, py), t_s)]
             want = [enc((1 - f0) * (c - s) + s + d) for c, d in zip(t_s, w)]
             worst = max(worst, check(failures, f"{on} ({px},{py})", rgb(meta, a_on, px, py), want))
-        print(f"{on} face with ring and aurora, f0 {f0:.5f}: worst {worst} code values from the rounded prediction")
+        print(f"{on} face with ring, f0 {f0:.5f}: worst {worst} code values from the rounded prediction")
     elif cmd == "report":
         name, args = option(args, "--region", "bevel")
         a, b, case = args

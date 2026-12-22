@@ -4098,25 +4098,17 @@ fn window_optics(
 }
 
 #[test]
-fn optic_settling_new_aurora_tile_while_idle_uses_shared_time() {
+fn optic_settling_new_tile_while_idle_uses_shared_time() {
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    use niri_config::{MaterialRef, ResolvedAurora, ResolvedGlass, ResolvedMaterial};
+    use niri_config::{MaterialRef, ResolvedGlass, ResolvedMaterial, ResolvedResponse};
 
     let clock = Clock::with_time(Duration::ZERO);
-    let glass = ResolvedGlass {
-        aurora: ResolvedAurora {
-            amount: 0.5,
-            drift_hz: 4.,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
     let material = ResolvedMaterial {
         name: "frost".into(),
-        glass,
-        responses: vec![("default".into(), Default::default())],
+        glass: ResolvedGlass::default(),
+        responses: vec![("default".into(), ResolvedResponse::default())],
     };
     let options = Options {
         materials: Rc::new(HashMap::from([("frost".into(), material)])),
@@ -4132,8 +4124,17 @@ fn optic_settling_new_aurora_tile_while_idle_uses_shared_time() {
         }),
         ..Default::default()
     });
+    let window = TestWindow::new(params);
+    window.set_signal(Some(crate::window::signal::Folded {
+        level: niri_ipc::SignalLevel::Demand,
+        motion: niri_ipc::SignalMotion::Breathe,
+        accent: None,
+        tag: None,
+        sources: vec![String::from("demo")],
+        impulses: vec![],
+    }));
     layout.add_window(
-        TestWindow::new(params),
+        window,
         AddWindowTarget::Auto,
         None,
         None,
@@ -4217,28 +4218,23 @@ fn optic_settling_new_aurora_tile_while_idle_uses_shared_time() {
         Duration::from_millis(4_100)
     );
 
-    // The tile those cycles hid renders from the shared timeline: held while
-    // idle whatever the real time, resumed without catch-up, then moving.
+    // Static optics stay constant across held and resumed shared time.
     let held = window_optics(&layout, Duration::from_secs(45_000));
     assert_eq!(window_optics(&layout, Duration::from_secs(49_000)), held);
     assert!(layout.set_input_active(true, Duration::from_secs(49_000)));
     assert_eq!(window_optics(&layout, Duration::from_secs(49_000)), held);
-    assert_ne!(
-        window_optics(&layout, Duration::from_millis(49_000_250)),
-        held,
-        "one drift bucket after resume"
-    );
     assert!(layout.set_input_active(false, Duration::from_millis(49_000_250)));
-    let pinned = niri_config::Config::parse_mem(
-        "material \"frost\" { glass { aurora 0.5 { drift-hz 0; }; }; };",
+
+    let motion_off = niri_config::Config::parse_mem(
+        "signal { motion \"off\"; }\nmaterial \"frost\" { glass {}; }",
     )
     .unwrap();
-    layout.update_config(&pinned);
+    layout.update_config(&motion_off);
     assert!(!layout.set_input_active(true, Duration::from_secs(50_000)));
-    let moving = niri_config::Config::parse_mem(
-        "material \"frost\" { glass { aurora 0.5 { drift-hz 4; }; }; };",
+    let motion_full = niri_config::Config::parse_mem(
+        "signal { motion \"full\"; }\nmaterial \"frost\" { glass {}; }",
     )
     .unwrap();
-    layout.update_config(&moving);
+    layout.update_config(&motion_full);
     assert!(layout.set_input_active(false, Duration::from_secs(50_001)));
 }

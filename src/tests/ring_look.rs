@@ -51,11 +51,6 @@ material "terminal-glass" {
         anisotropic-blur 0
         roughness 0.24
         iridescence 0
-        aurora 0 {
-            drift-hz 4
-            color "#3dffb0"
-            color "#7a5cff"
-        }
         transmit { saturation 0.95; noise 0.03 type="white"; tint; }
         backdrop-blur true
         jelly-flex 0.0066
@@ -89,11 +84,6 @@ material "terminal-glass-inactive" {
         anisotropic-blur 0
         roughness 0.04
         iridescence 0.01
-        aurora 0 {
-            drift-hz 4
-            color "#3dffb0"
-            color "#7a5cff"
-        }
         transmit { saturation 0.85; noise 0.13 type="white"; tint; }
         backdrop-blur false
         jelly-flex 0.0066

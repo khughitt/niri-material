@@ -331,7 +331,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
 
 
     def test_lib_fixtures_build_wait_then_preflight_then_identify(self):
-        measured = {'glass-aurora-smoke.sh': 'build_binaries', 'glass-iridescence-smoke.sh': 'build_binaries',
+        measured = {'glass-iridescence-smoke.sh': 'build_binaries',
                     'glass-noise-site-smoke.sh': 'build_binaries', 'noise-layers-cost.sh': 'build_binaries',
                     'noise-placement-cost.sh': 'build_binaries', 'glass-render-order-smoke.sh': '\nselect_binaries\n',
                     'hidden-window-attribution.sh': '\nbuild_tracy\n',
@@ -392,7 +392,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
                       'capture_meta() { printf "%s\\n" "$*"; }\n' +
                       self.function('capture_preflight') + '\n' + self.function('capture_identity') +
                       '\nOUT=$1; ROOT=/source; CAPTURE_TASK=material-task; CAPTURE_GPU_CLOCKS=0; NIRI=/bin/niri; NIRI_TRACY=; '
-                      'capture_preflight headless; capture_identity --config preset=aurora')
+                      'capture_preflight headless; capture_identity --config preset=rainbow')
             result = self.run_bash(script, out)
             self.assertEqual(result.returncode, 0, result.stderr)
             preflight, identity = result.stdout.splitlines()
@@ -401,7 +401,7 @@ class CaptureMetaAdoptionTest(unittest.TestCase):
             self.assertEqual(identity, f'identity {out} --source /source --binary /bin/niri '
                              '--input /source/scripts/capture/glass-optic-smoke-lib.sh '
                              '--input /source/scripts/capture/niri-stop-lib.sh '
-                             '--input test --config preset=aurora')
+                             '--input test --config preset=rainbow')
 
 
     def test_cleanup_fails_on_capture_release_failure(self):
@@ -660,7 +660,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
     def test_within_matrix_prepares_every_offline_fixture(self):
         cases = ('neutral_identity within_pinned_ring within_dense_ring '
                  'within_wide_ring within_rough_ring within_face_ring '
-                 'within_aurora within_aurora_motion within_attenuation within_opaque within_additive').split()
+                 'within_attenuation within_opaque within_additive').split()
         stubs = ''.join(f'{case}() {{ echo {case}; }}\n' for case in cases)
         result = subprocess.run(
             ['bash', '-eu', '-c', stubs + self.function('within_matrix') +
@@ -674,14 +674,14 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
         self.assertIn('ring-color \\"#ffffff\\"', ring)
         for value in ('within-dense', 'thickness 80', 'within-wide', ' 5 20 20 32 0',
                       'within-rough', 'roughness 0.5', 'within-face', ' 20 2.6 20 12 0',
-                      'within-aurora', 'light-ior 6', 'within-opaque'):
+                      'within-opaque'):
             self.assertIn(value, self.SCRIPT)
 
     def test_matrix_pins_required_fixture_values(self):
         for value in ('noise 0.02', 'noise 0.5', 'noise 1', 'saturation 0',
                       'saturation 3', 'ior 1', 'attenuation-color "#ffffff"',
                       'attenuation-color "#222436"', 'thickness 80',
-                      'attenuation-distance 30', 'aurora 0.5',
+                      'attenuation-distance 30',
                       'iridescence 0.8', 'focus "ring-light"'):
             self.assertIn(value, self.SCRIPT)
         self.assertIn('for type in white fine lightness', self.SCRIPT)
@@ -768,78 +768,6 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                                             text=True, capture_output=True, env=process_env(out))
                     self.assertEqual(result.returncode, expected, result.stderr)
 
-    def test_within_aurora_generates_one_distortion_node_and_attenuation_skips_reach_bound(self):
-        with tempfile.TemporaryDirectory() as out:
-            script = (
-                'OUT=$1/run; NIRI_MATERIAL_WORK_ROOT=/tmp; XDG_RUNTIME_DIR=$1/runtime; CAPTURE_META=:; mkdir -p "$XDG_RUNTIME_DIR"\n'
-                # Sourcing the lib paints the wallpaper; this test reads only configs.
-                'magick() { :; }\n'
-                '. "$2"\n'
-                'GLASS_BASELINE=("distortion 0 scale=0.5")\n'
-                'FOCUS_RESPONSE=none; RESPONSE_EXTRA=; WALL=wall; TOP_EXTRA=\n'
-                'capture() { GLASS_EXTRA="$2"; write_config "$OUT/$1.kdl"; }\n'
-                'roi() { :; }\nae() { METRIC=0; }\nassert_zero() { :; }\nassert_changed() { :; }\n'
-                'attenuation_reach() { printf "%s\\n" "$*" > "$OUT/attenuation"; }\n'
-                'within_ring() { :; }\n' +
-                self.functions('within_aurora', 'within_attenuation') +
-                '\nNIRI=/niri; PX=10; PY=20; face_roi() { echo 1x1+0+0; }; '
-                'within_aurora; within_attenuation; '
-                '[ "$(sed "s/^ *//" "$OUT/within-aurora-distortion.kdl" | grep -c "^distortion ")" -eq 1 ]; '
-                'grep -Fx "        distortion 0.4" "$OUT/within-aurora-distortion.kdl"; cat "$OUT/attenuation"')
-            lib = Path(__file__).resolve().parents[2] / 'scripts/capture/glass-optic-smoke-lib.sh'
-            result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, str(lib)],
-                                    text=True, capture_output=True, env=process_env(out))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            configs = {
-                name: (Path(out) / 'run' / f'{name}.kdl').read_text()
-                for name in ('within-aurora-light-ior-1', 'within-aurora-light-ior-6',
-                             'within-aurora-distortion')
-            }
-            for name, config in configs.items():
-                self.assertEqual(config.count('thickness '), 1)
-                self.assertIn('        thickness 200', config)
-            self.assertIn('        light-ior 1', configs['within-aurora-light-ior-1'])
-            self.assertIn('        light-ior 6', configs['within-aurora-light-ior-6'])
-            self.assertEqual(
-                configs['within-aurora-light-ior-1'].replace('light-ior 1', 'light-ior value'),
-                configs['within-aurora-light-ior-6'].replace('light-ior 6', 'light-ior value'),
-            )
-            self.assertEqual(
-                configs['within-aurora-distortion'].replace('distortion 0.4', 'distortion 0'),
-                configs['within-aurora-light-ior-6'],
-            )
-            self.assertIn('within-aurora within-aurora-dense-on', result.stdout)
-
-    def test_old_aurora_gpu_case_cools_before_trace(self):
-        aurora = (Path(__file__).resolve().parents[2] /
-                  'scripts/capture/glass-aurora-smoke.sh').read_text()
-        match = re.search(r'^gpu_case\(\) \{.*?^}', aurora, re.S | re.M)
-        self.assertIsNotNone(match)
-        with tempfile.TemporaryDirectory() as out:
-            script = (
-                'date() { echo 2026-09-18T12:00:00-04:00; }\n'
-                'sleep() { echo "sleep:$1" >> "$OUT/order"; }\n'
-                'trace_run() { echo "trace:$1" >> "$OUT/order"; }\n'
-                'gpu_median_ns() { echo 1; }\n' + match.group() +
-                '\nOUT=$1; TICK=tick; gpu_case zero 2')
-            result = subprocess.run(['bash', '-eu', '-c', script, 'test', out],
-                                    text=True, capture_output=True, env=process_env(out))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((Path(out) / 'order').read_text().splitlines(),
-                             ['sleep:30', 'trace:gpu-zero-2'])
-            self.assertEqual((Path(out) / 'cost-cooldown.log').read_text().splitlines(), [
-                '2026-09-18T12:00:00-04:00 gpu-zero-2 cooldown start (30s)',
-                '2026-09-18T12:00:00-04:00 gpu-zero-2 cooldown complete',
-            ])
-
-    def test_within_aurora_motion_records_frames_and_ipc_geometry_without_repeat_gate(self):
-        aurora = self.function('within_aurora_motion')
-        for value in ('distortion 0.4', 'jelly-flex 0.004', 'set-column-width +100',
-                      'aurora-motion-$i', 'aurora-motion-geometry.txt'):
-            self.assertIn(value, aurora)
-        self.assertNotIn('jelly-flex 1', aurora)
-        self.assertNotIn('assert_zero', aurora)
-
     @unittest.skipUnless(os.environ.get('MATERIAL_RETAINED_NIRI'),
                          'set MATERIAL_RETAINED_NIRI to validate generated KDL')
     def test_remaining_within_configs_validate_with_retained_candidate(self):
@@ -856,21 +784,21 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 'assert_zero() { :; }; stop_nested() { :; }; assert_clean_log() { :; }; '\
                 'reach_case() { :; }; attenuation_reach() { :; }; roi() { :; }; msg() { :; }; '\
                 'python3() { printf "{}\\n"; }\n' +
-                self.functions('validate_config', 'capture', 'within_ring', 'within_aurora_motion',
+                self.functions('validate_config', 'capture', 'within_ring',
                                'within_attenuation', 'within_opaque', 'additive_case', 'within_additive') +
                 '\nHERE=$(dirname "$2"); NIRI="$3"; MODE=verify; PX=10; PY=20; face_roi() { echo 1x1+0+0; }; '\
-                'within_aurora_motion; within_attenuation; within_opaque; within_additive')
+                'within_attenuation; within_opaque; within_additive')
             lib = Path(__file__).resolve().parents[2] / 'scripts/capture/glass-optic-smoke-lib.sh'
             result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, str(lib), str(niri)],
                                     text=True, capture_output=True, env=process_env(out))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             generated = Path(out) / 'run'
-            for name in ('aurora-motion.kdl', 'within-aurora-dense-on.kdl',
-                         'within-opaque-on.kdl', 'aurora-n0.5-on.kdl',
+            for name in ('within-dense-attenuation-on.kdl',
+                         'within-opaque-on.kdl',
                          'ring-n0.5-on.kdl', 'iridescence-n0.5-on.kdl'):
                 self.assertTrue((generated / name).is_file(), name)
 
-    def test_additive_uses_face_for_aurora_and_chamfer_for_surface_lights(self):
+    def test_additive_uses_face_default_and_chamfer_for_surface_lights(self):
         with tempfile.TemporaryDirectory() as out:
             script = (
                 'capture() { :; }\nrg() { return 1; }\n'
@@ -878,7 +806,7 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
                 self.function('additive_case') +
                 '\nOUT=$1; HERE=/fixture; NIRI=/niri; MODE=verify; PX=40; PY=40; '
                 'additive_case "$2" off on none')
-            for name, rect in (('aurora', '--rect 100 160 200 400'),
+            for name, rect in (('face', '--rect 100 160 200 400'),
                                ('ring', '--rect 36 160 20 400'),
                                ('iridescence', '--rect 36 160 20 400')):
                 with self.subTest(name=name):
@@ -893,10 +821,10 @@ class RenderOrderBehindMatrixTest(unittest.TestCase):
             'python3() { :; }\nretain_failure() { :; }\n' +
             self.function('additive_case') +
             '\nOUT=$1; HERE=/fixture; NIRI=/niri; MODE=$2; PX=40; PY=40; '
-            'additive_case aurora "aurora 0" "aurora 0.5" none')
+            'additive_case iridescence "iridescence 0" "iridescence 0.8" none')
         for mode, glass in (
-                ('verify', 'transmit { saturation 1; noise 0.5 type="fine"; tint; }\naurora 0.5'),
-                ('red', 'noise 0.5 type="fine"\nsaturation 1\naurora 0.5')):
+                ('verify', 'transmit { saturation 1; noise 0.5 type="fine"; tint; }\niridescence 0.8'),
+                ('red', 'noise 0.5 type="fine"\nsaturation 1\niridescence 0.8')):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as out:
                 result = subprocess.run(['bash', '-eu', '-c', script, 'test', out, mode],
                                         text=True, capture_output=True, env=process_env(out))

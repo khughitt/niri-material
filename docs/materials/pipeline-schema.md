@@ -25,7 +25,7 @@ hand:
 | `chains` | The default colour chains: each orderable site's `id` mapped to the optic names an absent block runs, in order (section [Colour chains](#colour-chains)). |
 
 Two vocabularies recur. A **parameter** is a `node` string from
-`all_params()` (`"ior"`, `"noise type="`, `"aurora color"`, as the
+`all_params()` (`"ior"`, `"noise type="`, `"distortion scale="`, as the
 generated table in material-config.md spells them) or one of the four global
 `blur` fields in `BLUR_FIELDS` (`"blur passes"`, `"blur offset"`,
 `"blur noise"`, `"blur saturation"`). A **response field** is a KDL name from
@@ -96,7 +96,6 @@ full:
 | `noise` | transmit | material | `noise`, `noise type=`, `noise scale=`, `noise slot=` | noise (colour, material) | source, transmit, film × 4 | no |
 | `tint` | transmit | material | `attenuation-color`, `attenuation-distance` | tint (colour, material) | transmit × 1 | yes |
 | `ring` | within | material | `light-ior` | — | — | yes |
-| `aurora` | within | material | `aurora`, `aurora drift-hz`, `aurora color` | aurora (light, material) | — | yes |
 | `glint` | specular | material | `key-light-color`, `key-light-intensity`, `key-light-azimuth` | — | — | yes |
 | `reflection` | specular | material | `reflection` | reflection (specular, material) | — | yes |
 | `edge-highlight` | specular | material | `edge-highlight` | edge-highlight (specular, material) | — | yes |

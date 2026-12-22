@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # glass-optic-smoke-lib.sh: the helpers the per-optic smokes share
-# (glass-iridescence-smoke.sh, glass-aurora-smoke.sh). Sourced, never run.
+# (e.g. glass-iridescence-smoke.sh). Sourced, never run.
 #
 # A smoke nests niri under a headless Weston host, opens one transparent
 # kitty (app-id gos-probe) over a pinned glass material on a flat warm
@@ -192,7 +192,7 @@ IDLE='printf "\033[?25l"; exec sleep 600'
 TICK='printf "\033[?25l"; while :; do date +%s%N; sleep 0.1; done'
 # The material is pinned rather than taken from a generated prism.kdl, which
 # drifts. `animations { off }` is deliberately absent: it pins every optic
-# clock through OpticFrame, which the aurora smoke measures. The response
+# clock through OpticFrame. The response
 # lights no filament and no accent so the probe is signal-free; two windows
 # at proportion 0.4 both fit in view, so a second window can take focus
 # without scrolling the probe.

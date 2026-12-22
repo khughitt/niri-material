@@ -62,7 +62,7 @@ vec3 noise_colour_lone(vec3 color, Frag f, float amount, float type, vec2 offset
     return clamp(oklabToLinear(lab), 0.0, 1.0);
 }
 
-// One film layer: the encoded glass after ring, aurora, glint and sweeps,
+// One film layer: the encoded glass after ring, glint and sweeps,
 // before the coverage multiply.
 vec3 noise_colour_film(vec3 encoded, Frag f, float amount, float type, float scale,
                        vec2 offset) {

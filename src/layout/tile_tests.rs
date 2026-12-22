@@ -644,79 +644,20 @@ fn static_optics_report_no_deadline_without_a_signal_cache() {
 }
 
 #[test]
-fn an_unfocused_signal_free_aurora_tile_reports_its_next_bucket() {
-    // The optics' scheduling gate: no focus filament, no
-    // signal, so no signal frame cache, and still a deadline from the
-    // optic while the slab band is in view.
-    let mut clock = Clock::with_time(Duration::ZERO);
-    let lit = niri_config::ResolvedGlass {
-        aurora: niri_config::ResolvedAurora {
-            amount: 0.5,
-            drift_hz: 4.,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut tile = material_tile(lit.clone(), niri_config::FocusResponse::None, clock.clone());
+fn an_unfocused_signal_free_static_tile_is_not_activity_gated() {
+    let clock = Clock::with_time(Duration::ZERO);
+    let mut tile = material_tile(
+        niri_config::ResolvedGlass::default(),
+        niri_config::FocusResponse::None,
+        clock,
+    );
     let view = Rectangle::from_size(Size::from((1280., 720.)));
     tile.update_render_elements(false, true, Some(view), view);
     assert!(!tile.active);
     assert!(tile.signal_frame_cache.borrow().is_none());
     assert!(
-        tile.activity_gated(),
-        "Aurora alone needs both activity edges"
-    );
-    assert_eq!(
-        tile.tick_deadline(Point::default(), view, Duration::ZERO),
-        Some(Duration::from_millis(250))
-    );
-    let far = Point::from((10_000., 10_000.));
-    assert_eq!(tile.tick_deadline(far, view, Duration::ZERO), None);
-
-    clock.set_unadjusted(Duration::from_millis(100));
-    let held = render_dynamics(&tile, 1280., 720.).optics;
-    clock.set_optic_active(false, Duration::from_millis(100));
-    clock.set_unadjusted(Duration::from_secs(1));
-    assert_eq!(render_dynamics(&tile, 1280., 720.).optics, held);
-    assert_eq!(
-        tile.tick_deadline(Point::default(), view, Duration::from_secs(1)),
-        None
-    );
-    assert_eq!(tile.tick_deadline(far, view, Duration::from_secs(1)), None);
-    clock.set_optic_active(true, Duration::from_secs(1));
-    assert_eq!(render_dynamics(&tile, 1280., 720.).optics, held);
-    assert_eq!(
-        tile.tick_deadline(Point::default(), view, Duration::from_secs(1)),
-        Some(Duration::from_millis(1_150))
-    );
-
-    let mut off = material_tile(lit, niri_config::FocusResponse::None, clock.clone());
-    let mut options = (*off.options).clone();
-    options.signal.motion = niri_config::signal::SignalMotionPolicy::Off;
-    off.options = Rc::new(options);
-    assert!(!off.activity_gated(), "motion off needs no edge redraw");
-    let mut options = (*off.options).clone();
-    options.signal.motion = niri_config::signal::SignalMotionPolicy::Reduced;
-    off.options = Rc::new(options);
-    assert!(off.activity_gated(), "reduced motion still changes Aurora");
-    let mut options = (*off.options).clone();
-    options.animations.off = true;
-    off.options = Rc::new(options);
-    assert!(!off.activity_gated(), "animations off pins Aurora");
-
-    let pinned = niri_config::ResolvedGlass {
-        aurora: niri_config::ResolvedAurora {
-            amount: 0.5,
-            drift_hz: 0.,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut tile = material_tile(pinned, niri_config::FocusResponse::None, clock);
-    tile.update_render_elements(false, true, Some(view), view);
-    assert!(
         !tile.activity_gated(),
-        "a pinned optic needs no edge redraw"
+        "static optics without a sustained signal need no edge redraw"
     );
     assert_eq!(
         tile.tick_deadline(Point::default(), view, Duration::ZERO),

@@ -325,8 +325,8 @@ animation configuration including `animations { off }`; `reduced`, `off`
 and `animations { off }` also skip the focus-gain beam.
 
 `idle-after-ms <int>`: once no input has arrived for this long, sustained
-attention motion settles to the static indication and Aurora holds its
-phase ([Redraw and idle budget](#redraw-and-idle-budget)). Default 30000;
+attention motion settles to the static indication and the shared optic
+timeline holds ([Redraw and idle budget](#redraw-and-idle-budget)). Default 30000;
 `0` disables both gates; at most 3600000, and the error is
 `idle-after-ms must be at most 3600000`.
 
@@ -344,8 +344,7 @@ four samples on each 50 ms `Flash` edge; while the
 [attention light](#attention-light) travels, its own finer steps instead,
 `next_sway_boundary`: 96 per swing, so every 41.7 ms for `Breathe` and
 12.5 ms for `Pulse` at `attention-rate 1`, the latter capped by the output's
-refresh) and the optics' next change (an
-Aurora with `drift-hz` above 0), and only while the slab band, the tile
+refresh) and any timed optic's next change, and only while the slab band, the tile
 inflated by `slab_reach` (`inflate + max(|offset-x|, |offset-y|)`), is in the
 output's view (`slab_in_view`). Tiles report
 during rendering, so a hidden workspace or an output that is off reports
@@ -362,13 +361,14 @@ compositor that never receives input still goes idle. Once idle:
 - sustained attention motion is `Static`: level and accent stay lit, and a
   travelling attention light eases back to its rest point;
 - the shared optic timeline holds (`OpticTimeline` in `src/activity.rs`), so
-  an Aurora keeps its phase and requests no deadline even on an unfocused,
+  any timed optic keeps its phase and requests no deadline even on an unfocused,
   signal-free window;
 - impulses, crossfades, the focus beam and the tilt are not gated: they are
   finite.
 
 On activity attention resumes on its absolute clock, in step with windows
-that never stopped, and Aurora from its held phase without catching up.
+that never stopped, and the shared optic timeline resumes from its held
+phase without catching up.
 Either edge redraws only when some tile renders differently
 (`Layout::set_input_active`); a reload recomputes idleness from the quiet
 time elapsed. `src/tests/attention_idle.rs` covers these edges.

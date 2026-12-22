@@ -18,7 +18,7 @@ OLD = 'docs/materials' + '/scripts'
 
 LIVE = """
 attention_light_sheet.py clip-lib.sh drag-lag-clips.sh focus-swap-clips.sh
-glass-aurora-smoke.sh glass-edge-compare.py glass-edge-sheet.sh glass-iridescence-smoke.sh
+glass-edge-compare.py glass-edge-sheet.sh glass-iridescence-smoke.sh
 glass-key-light-sheet.sh
 glass-noise-layers-smoke.sh glass-noise-site-smoke.sh glass-optic-smoke-lib.sh
 glass-parameter-sweep.sh glass-render-order-metrics.py glass-render-order-smoke.sh

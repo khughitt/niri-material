@@ -14,7 +14,7 @@ is not headed upstream. Everything else is stock niri, so niri's own
 
 - **Glass material.** Refraction through a bevelled slab, attenuation tint,
   chromatic aberration, distortion, anisotropic and backdrop blur, roughness,
-  noise, saturation, iridescence, and a drifting aurora field. All of it is
+  noise, saturation, and iridescence. All of it is
   configured per material in KDL and assigned to windows through window rules.
 - **Pane motion.** The slab flexes and ripples with niri's move, scroll, and
   resize springs, and settles back to rest exactly.
@@ -45,8 +45,8 @@ window-rule {
 }
 ```
 
-Two presets ship in `/usr/share/niri/materials/` (`aurora`, `rainbow`), used with
-`include "/usr/share/niri/materials/aurora.kdl"`.
+One preset ships in `/usr/share/niri/materials/` (`rainbow`), used with
+`include "/usr/share/niri/materials/rainbow.kdl"`.
 
 ## Documentation
 

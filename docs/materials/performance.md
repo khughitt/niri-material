@@ -15,14 +15,14 @@ Two facts frame everything else:
 - **Damage decides whether anything runs.** A quiet scene does no material
   work: Tracy traces of nested niri on the reference host (2026-09-25)
   showed 0 redraws and 0 material draws in every 20 s quiet window after
-  column moves and resizes, with animations off, jelly, a pinned aurora and a
-  drifting aurora under `motion "off"`, and over one 600 s hold.
+  column moves and resizes, with animations off and resting jelly, and over
+  one 600 s hold.
   A window redraws when its own inputs change or when other output damage
   overlaps it (section 1).
 - **On a discrete GPU, frame time is not the cost that matters; wakeups and
   power are.** On an RTX 3070 one material draw takes microseconds to a
   fraction of a millisecond, and a whole backdrop damage under 2 ms
-  (sections 2 and 3). A drifting aurora at 4 Hz added close to 1 W of board
+  (sections 2 and 3). Sustained periodic redraws add close to 1 W of board
   power at idle (section 4). Integrated GPUs are unmeasured.
 
 ## 1. Three tiers of work
@@ -115,7 +115,7 @@ Arithmetic, by trigger (*code*):
 
 - `distortion > 0`: 12 simplex evaluations per pixel, every frame the glass
   draws. `jelly-ripple`: 4 more, only while a spring runs.
-- Aurora: 3 simplex, a refraction and a `pow`. Ring: band distances, a few
+- Ring: band distances, a few
   `exp` and `pow`, an `atan`; it runs whenever a focus or accent response is
   set, at rest too, over the whole glass. Iridescence and saturation are a
   few operations.
@@ -153,11 +153,10 @@ Measured:
 
 - RTX 3070, 456×640 window, roughness 0: 5–15 µs per whole material draw
   (`MaterialRenderElement::draw` GPU spans, medians of 14 warmed draws in
-  each of three runs, nested at 1280×720, 2026-09-11). Plain glass and
-  `aurora 0.5` at 4 Hz both had a 9.728 µs median; GPU clock variation left
-  the optics' relative overhead unresolved.
+  each of three runs, nested at 1280×720, 2026-09-11; plain glass had a
+  9.728 µs median).
 - Whole-draw medians with the behind stage (noise and saturation) or the
-  within stage (ring and aurora) active equalled the neutral baseline: every
+  within stage active equalled the neutral baseline: every
   median was 0.020 ms (20,480 ns), +0.0 %, in Tracy matrices of nine rotated
   sub-runs, all at P8, nested from a TTY with the desktop stopped
   (2026-09-18). No difference was resolved, and the stages were not timed on
@@ -168,29 +167,20 @@ Measured:
 - llvmpipe, relative only (Tracy draw medians of 14 events between 20 and
   28 s, nested under a 1280×720 headless Weston on Mesa llvmpipe,
   2026-09-02): roughness 0.08 +8.7 %; adding `anisotropic-blur 1` and
-  `chromatic-aberration 1` +508 %. Aurora +28.9 % (llvmpipe, a 456×640
-  window, 2026-09-10): `aurora 0.5` at 4 Hz cost 5.552 ms per material draw
-  against 4.308 ms plain. Software timings rank shader cost; they do not
-  predict GPU cost.
+  `chromatic-aberration 1` +508 %. Software timings rank shader cost; they
+  do not predict GPU cost.
 
 ## 4. Redraws: what keeps the compositor awake
 
 | Source | Redraw rate | Settles | Basis |
 | --- | --- | --- | --- |
-| Aurora drift | `drift-hz` while input is active | One flush redraw after `idle-after-ms` (default 30 s), then 0 until input | Measured, a |
-| Attention (breathe, pulse, flash) | One timer per output; 8–27/s on the bucket clock (`attention "ring-pulse"`, and flash under any response at full motion); ten windows cost as one. The default `attention "rim-orbit"` travels its light in finer steps: 24/s under breathe and 80/s under pulse, capped by the output's refresh, at `attention-rate 1`, scaling with the rate; a light that cannot move or show (`attention-rate 0`, `attention-travel 0`, `attention-intensity 0`, a `Quiet` level) costs nothing, and neither does any rim-orbit light under `signal { motion "reduced" }`, where it rests | To static after idle | Measured, b, at `attention-rate 1` up to 60 Hz; pulse above that cap, rate scaling and the zero-valued settings are *code*: `signal.rs` |
-| Ring beam | Refresh rate for `(perimeter + tail) / ring-beam-speed`, or `ring-beam-decay / ring-beam-speed`: about 16 s for a 1280×720 pane at the default 300 px/s | 0 once the run ends; settled focus costs nothing | *code* for the run, c |
+| Attention (breathe, pulse, flash) | One timer per output; 8–27/s on the bucket clock (`attention "ring-pulse"`, and flash under any response at full motion); ten windows cost as one. The default `attention "rim-orbit"` travels its light in finer steps: 24/s under breathe and 80/s under pulse, capped by the output's refresh, at `attention-rate 1`, scaling with the rate; a light that cannot move or show (`attention-rate 0`, `attention-travel 0`, `attention-intensity 0`, a `Quiet` level) costs nothing, and neither does any rim-orbit light under `signal { motion "reduced" }`, where it rests | To static after idle | Measured, a, at `attention-rate 1` up to 60 Hz; pulse above that cap, rate scaling and the zero-valued settings are *code*: `signal.rs` |
+| Ring beam | Refresh rate for `(perimeter + tail) / ring-beam-speed`, or `ring-beam-decay / ring-beam-speed`: about 16 s for a 1280×720 pane at the default 300 px/s | 0 once the run ends; settled focus costs nothing | *code* for the run, b |
 | Rigid tilt | Refresh rate for `view-tilt-settle` (900 ms default) after a focus gain, while the resting slab or the swing's footprint is in view; runs on the unadjusted clock, so `animations.slowdown` does not stretch it | 0 once the run ends | *code*: `tile.rs` |
 | Focus and signal crossfades, impulses | Refresh rate for 0.4–1.5 s | 0 | *code*: `tile.rs` |
-| Jelly | No clock; rides move and resize animations | Resting jelly: 0 | Measured, d |
+| Jelly | No clock; rides move and resize animations | Resting jelly: 0 | Measured, c |
 
-- a. Tracy redraw counts, nested at 1280×720 from a TTY with the desktop
-  stopped (2026-10-03): 18 redraws per 4.5 s active at 4 Hz and 9 under
-  `motion "reduced"`, one edge-flush redraw, then zero redraws and material
-  draws until resume. Before input settling existed, llvmpipe redraw counts
-  over 20 s (2026-09-10) were 80 at `drift-hz 4`, 40 under reduced motion
-  and 0 when pinned or with motion off.
-- b. Tracy `Niri::redraw` counts over 20 s, nested (2026-09-04): breathe
+- a. Tracy `Niri::redraw` counts over 20 s, nested (2026-09-04): breathe
   8.0/s, flash 15.9/s, pulse 26.6/s; ten breathe or ten flash windows
   counted the same as one. These predate the travelling attention light,
   when the default response redrew on the bucket clock too. With that light,
@@ -199,10 +189,10 @@ Measured:
   `slowdown 3`; flash 16.0/s, and 0 under `motion "reduced"`. With
   `idle-after-ms 5000`, input woke an idle pulse for 5.4 s (the threshold
   plus the light's ease to rest), then 0.
-- c. The run length is `ring.rs`'s `run_length` at the default speed.
+- b. The run length is `ring.rs`'s `run_length` at the default speed.
   Tracy redraw counts, nested on llvmpipe (2026-09-21): 0 redraws in the
   12 s after a beam run, and 0 for a focused window whose beam had finished.
-- d. The 2026-09-25 quiet windows above, including the 600 s jelly hold.
+- c. The 2026-09-25 quiet windows above, including the 600 s jelly hold.
 
 Board power was measured with an uninstrumented niri on DRM from a TTY with
 the desktop stopped: DP-1 at 3440×1440@59.999, scale 1, two transparent
@@ -211,9 +201,9 @@ kitty windows, the board sampled at 1 Hz over 48 windows of 60 s warmup and
 on a later build. Every sample was in P8 at 210 MHz, and the idle baseline was
 about 10.7 W (10.61 W and 10.845 W). Resting jelly showed no resolvable
 increase over plain glass in either run (+0.015 W, upper estimate 0.13 W;
-then +0.005 W, upper estimate 0.19 W). A drifting aurora over resting jelly
-added +0.85–0.96 W at 4 Hz (upper estimates 1.11 W and 1.37 W) and
-+0.68–0.77 W at 2 Hz (upper estimates 0.98 W and 1.03 W), so halving the
+then +0.005 W, upper estimate 0.19 W). A periodic 4 Hz optic redraw over
+resting jelly added +0.85–0.96 W (upper estimates 1.11 W and 1.37 W) and
+2 Hz added +0.68–0.77 W (upper estimates 0.98 W and 1.03 W), so halving the
 rate saved only about a fifth. The clocks did not ramp; redraws holding the
 board out of deeper idle are a possible cause that these runs do not
 establish. Board power excludes CPU, monitor and total-system energy.
@@ -265,7 +255,6 @@ render, `material_dynamics` and the deadline report are skipped together.
 | `noise type=` | white < fine < lightness | white |
 | `distortion` | 12 simplex per pixel per draw | 0 |
 | `jelly-ripple` | 4 simplex per pixel during motion | Cheap at rest |
-| `aurora` | Redraws at `drift-hz`; close to 1 W in the measured setup | `drift-hz 0`, `aurora 0`, or `signal { motion "off" }`; a shorter `idle-after-ms` |
 | `ring-beam-speed`, `ring-beam-decay` | Refresh-rate run per focus gain | Faster speed or shorter decay; speed 0 or `signal { motion "off" }` removes the run |
 | `view-tilt` | During a swing only: the footprint quad (the bounding box of the projected slab and window, merged with the resting area and cropped to the view; its size grows with `view-tilt` and `thickness` and shrinks as `view-distance` grows) and the traced solid on the bevel band and wall, for `view-tilt-settle` per focus gain; about 1.47 ms per material draw (median; 1.95 ms maximum) and 32 ms of GPU time per gain at `view-tilt 10`, against 0.66 ms at rest (Tracy, nested from a TTY with the desktop stopped, 330 draws within 0.9 s of six focus gains at P8, RTX 3070, 2026-10-16); at rest: nothing, since the view path is a second program bound only while a swing runs (an A/B against the build without it, within 0.002 ms) | 0 |
 | Window transparency, `bevel`, `offset-*` | The area that runs the shader | Opaque content, a narrower band |

@@ -80,7 +80,6 @@ void main() {
         transmitted *= 1.0 - f.fresnel;
 
         vec3 within = ring_light(f);
-        within += aurora_light(f);
 
         vec3 specular = glint_light(f);
         // Specular hooks, in this fixed order (render-pipeline.md stage 6).

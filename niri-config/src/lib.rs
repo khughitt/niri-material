@@ -60,7 +60,6 @@ pub use crate::material::chains::{
     default_order, ChainBlock, Chains, ColourStage, Placement, Site, StageKind, StageNode,
     PLACEMENTS,
 };
-pub use crate::material::optics::aurora::{Aurora, ResolvedAurora};
 pub use crate::material::optics::edge_highlight::{EdgeHighlight, ResolvedEdgeHighlight};
 pub use crate::material::optics::iridescence::{Iridescence, ResolvedIridescence};
 pub use crate::material::optics::noise::{
