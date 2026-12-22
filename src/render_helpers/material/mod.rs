@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use niri_config::{CornerRadius, ResolvedGlass, ResolvedMaterial};
@@ -48,7 +49,30 @@ fn scatter(roughness: f64, ior: f64) -> f32 {
     (roughness * (ior * 2. - 2.).clamp(0., 1.)) as f32
 }
 
+#[cfg(not(test))]
 static JELLY_SEED: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+thread_local! {
+    /// Per-thread seed counter in tests so concurrent `cargo test` threads cannot
+    /// race with `hooks::reset_jelly_seed` or perturb each other's seed sequence.
+    static JELLY_SEED: Cell<usize> = const { Cell::new(0) };
+}
+
+fn next_jelly_seed() -> usize {
+    #[cfg(not(test))]
+    {
+        JELLY_SEED.fetch_add(1, Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    {
+        JELLY_SEED.with(|seed| {
+            let next = seed.get();
+            seed.set(next.wrapping_add(1));
+            next
+        })
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -207,7 +231,7 @@ pub struct MaterialState {
 
 impl MaterialState {
     pub fn new(config: MaterialRenderConfig) -> Self {
-        let s = (JELLY_SEED.fetch_add(1, Ordering::Relaxed) % 4096) as f64;
+        let s = (next_jelly_seed() % 4096) as f64;
         let jelly_seed = [
             ((s * 0.754_877_66).fract() * 17.) as f32,
             ((s * 0.569_840_29).fract() * 17.) as f32,
@@ -1322,5 +1346,45 @@ mod tests {
         assert_eq!(on[2], Uniform::new("mat_view_dir", [0.6f32, 0.8]));
         assert_eq!(on[3], Uniform::new("mat_view_quad", [0f32, 0., 1., 1.]));
         assert_eq!(on[4], Uniform::new("mat_view_seed", [1f32, 0., 0., 1.]));
+    }
+
+    #[test]
+    fn jelly_seed_reset_is_isolated_per_thread() {
+        use std::sync::{Arc, Barrier};
+
+        view::hooks::reset_jelly_seed();
+        let expected_first = MaterialState::new(render_config("frost")).jelly_seed();
+        let expected_second = MaterialState::new(render_config("frost")).jelly_seed();
+        assert_ne!(expected_first, expected_second);
+
+        let before_other = Arc::new(Barrier::new(2));
+        let after_other = Arc::new(Barrier::new(2));
+        let b1 = before_other.clone();
+        let b2 = after_other.clone();
+        let worker = std::thread::spawn(move || {
+            b1.wait();
+            for _ in 0..5 {
+                let _ = MaterialState::new(render_config("frost"));
+            }
+            view::hooks::reset_jelly_seed();
+            let _ = MaterialState::new(render_config("frost"));
+            b2.wait();
+        });
+
+        view::hooks::reset_jelly_seed();
+        before_other.wait();
+        after_other.wait();
+        let first = MaterialState::new(render_config("frost")).jelly_seed();
+        let second = MaterialState::new(render_config("frost")).jelly_seed();
+        worker.join().unwrap();
+
+        assert_eq!(
+            first, expected_first,
+            "another thread perturbed this thread's reset seed"
+        );
+        assert_eq!(
+            second, expected_second,
+            "another thread perturbed this thread's seed sequence"
+        );
     }
 }

@@ -599,13 +599,87 @@ fn spread(centres: &[[f64; 2]]) -> f64 {
     max
 }
 
+/// Signed arc distance of `point` along `slab`'s face perimeter from the
+/// top-left face corner, in `(-P / 2, P / 2]`, clockwise positive.
+fn rim_arc([x, y]: [f64; 2], slab: Rectangle<f64, Logical>) -> f64 {
+    let x0 = slab.loc.x + BEVEL;
+    let y0 = slab.loc.y + BEVEL;
+    let w = slab.size.w - 2. * BEVEL;
+    let h = slab.size.h - 2. * BEVEL;
+    let p = 2. * (w + h);
+    let cx = (x - x0).clamp(0., w);
+    let cy = (y - y0).clamp(0., h);
+    let (_, arc) = [
+        ((y - y0).abs(), cx),
+        ((x - (x0 + w)).abs(), w + cy),
+        ((y - (y0 + h)).abs(), w + h + (w - cx)),
+        ((x - x0).abs(), 2. * w + h + (h - cy)),
+    ]
+    .into_iter()
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .unwrap();
+    if arc > p / 2. {
+        arc - p
+    } else {
+        arc
+    }
+}
+
+fn rim_span(centres: &[[f64; 2]], slab: Rectangle<f64, Logical>) -> f64 {
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for &p in centres {
+        let arc = rim_arc(p, slab);
+        min = min.min(arc);
+        max = max.max(arc);
+    }
+    max - min
+}
+
+#[test]
+fn rim_arc_tracks_signed_perimeter_position_past_corners() {
+    let slab = Rectangle::from_size((f64::from(W), f64::from(H)).into());
+    let x0 = BEVEL;
+    let y0 = BEVEL;
+    let w = f64::from(W) - 2. * BEVEL;
+    let h = f64::from(H) - 2. * BEVEL;
+    assert_eq!(rim_arc([x0 + 238., y0], slab), 238.);
+    assert_eq!(rim_arc([x0, y0 + 238.], slab), -238.);
+    assert_eq!(rim_arc([x0 + 476., y0], slab), 476.);
+    // 476 px counter-clockwise wraps around the bottom-left corner onto the bottom edge.
+    assert_eq!(rim_arc([x0 + (476. - h), y0 + h], slab), -476.);
+    assert!((rim_arc([x0 + 10., y0 + 10.], slab)).abs() <= 10.);
+    assert_eq!(
+        rim_span(&[[x0 + 476., y0], [x0 + (476. - h), y0 + h]], slab),
+        952.
+    );
+    assert_eq!(rim_arc([x0 + w, y0 + 50.], slab), w + 50.);
+}
+
 #[test]
 fn the_light_travels_under_a_breathing_signal_and_rests_otherwise() {
-    // A quarter of the perimeter end to end: whatever the window's phase,
-    // two of three instants a quarter swing apart are far apart.
-    let moving = spread(&centres("", SignalMotion::Breathe));
+    // Compare default travel (0.25) and double travel (0.5) on one fixture
+    // so both share the window's seed and phase, measured along the rim: at
+    // travel 0.5 the swing wraps around the bottom-left corner, so Euclidean
+    // chord distance understates it relative to travel 0.25.
+    let mut f = scene("", "", Some(SignalMotion::Breathe), None);
+    let slab = slab(&mut f);
+    reload_quietly(&mut f, r#"attention "none""#);
+    let dark = render_at(&mut f, REST);
+    let sample = |f: &mut Fixture, response: &str, base: Duration| -> Vec<[f64; 2]> {
+        reload_quietly(f, response);
+        let _ = render_at(f, base - SWING);
+        [base, base + SWING / 4, base + SWING / 2]
+            .into_iter()
+            .map(|t| centroid(&added(&render_at(f, t), &dark)).0)
+            .collect()
+    };
+    let moving = rim_span(&sample(&mut f, "", REST + 2 * SWING), slab);
     assert!(moving > 60., "the light moved {moving:.1} px");
-    let wide = spread(&centres("attention-travel 0.5", SignalMotion::Breathe));
+    let wide = rim_span(
+        &sample(&mut f, "attention-travel 0.5", REST + 4 * SWING),
+        slab,
+    );
     assert!(wide > 1.5 * moving, "{wide:.1} px at twice the travel");
     for (response, motion) in [
         ("attention-rate 0", SignalMotion::Breathe),
@@ -632,15 +706,26 @@ fn breathing_far_from_rest() -> (Fixture, Vec<u8>, Duration) {
     reload_quietly(&mut f, "");
     let _ = render_at(&mut f, REST);
     let rest = rest_point();
-    let far = (0..8)
-        .map(|k| REST + SWING + SWING * k / 8)
-        .map(|t| {
-            let ([x, y], _) = centroid(&added(&render_at(&mut f, t), &dark));
-            (t, (x - rest[0]).hypot(y - rest[1]))
-        })
+    let dist_at = |f: &mut Fixture, t: Duration| {
+        let ([x, y], _) = centroid(&added(&render_at(f, t), &dark));
+        (t, (x - rest[0]).hypot(y - rest[1]))
+    };
+    let coarse = (0..8)
+        .map(|k| dist_at(&mut f, REST + SWING + SWING * k / 8))
         .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap()
-        .0;
+        .unwrap();
+    // Refine to SWING / 16 (within 125 ms of the extremum) so callers
+    // straddling the peak do not start far onto the return stroke.
+    let step = SWING / 16;
+    let far = [
+        dist_at(&mut f, coarse.0 - step),
+        coarse,
+        dist_at(&mut f, coarse.0 + step),
+    ]
+    .into_iter()
+    .max_by(|a, b| a.1.total_cmp(&b.1))
+    .unwrap()
+    .0;
     (f, dark, far)
 }
 
@@ -759,8 +844,10 @@ fn the_light_leaves_rest_without_a_jump_when_it_starts_travelling() {
     let (mut f, dark, far) = breathing_far_from_rest();
     signal(&mut f, SignalLevel::Demand, SignalMotion::Static, None);
     let _ = render_at(&mut f, far + SWING);
-    // Settled at rest, then breathing again where the live swing is far out.
-    let at = far + 2 * SWING;
+    // Settled at rest, then breathing again so the 500 ms ease window
+    // straddles the swing's peak rather than trailing past it onto the
+    // return stroke.
+    let at = far + 2 * SWING - Duration::from_millis(250);
     let rested = centroid(&added(&render_at(&mut f, at - SWING / 2), &dark)).0;
     signal(&mut f, SignalLevel::Demand, SignalMotion::Breathe, None);
     let path = centres_after(&mut f, &dark, at, EASE_SAMPLES.len());

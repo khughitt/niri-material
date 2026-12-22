@@ -329,10 +329,11 @@ pub mod hooks {
         pub static WALL_SPILL: Cell<f32> = const { Cell::new(1.) };
     }
 
-    /// Restarts the process-wide jelly seed sequence, so the panes of a fixture built after it
-    /// take the same seeds, and with them the same beam head wander, as any other.
+    /// Restarts this thread's jelly seed sequence, so the panes of a fixture built after it
+    /// take the same seeds, and with them the same beam head wander, as any other, without
+    /// racing concurrent test threads.
     pub fn reset_jelly_seed() {
-        super::super::JELLY_SEED.store(0, std::sync::atomic::Ordering::Relaxed);
+        super::super::JELLY_SEED.with(|seed| seed.set(0));
     }
 }
 
