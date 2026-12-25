@@ -44,3 +44,5 @@ covers in its first paragraph. Upstream niri's own documentation is in `../wiki/
 - `upstream-baseline.toml`: the upstream baseline the divergence report
   compares against.
 - `upstream-conflicts.toml`: the acknowledged expected conflicts for a rebase.
+- `img/`: example screenshots shown on the front page. They are WebP because
+  `.gitattributes` sends every `*.png` to Git LFS.

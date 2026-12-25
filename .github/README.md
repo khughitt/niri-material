@@ -4,6 +4,8 @@ An unofficial fork of [niri](https://github.com/niri-wm/niri), the scrollable-ti
 Wayland compositor, that adds native **materials**: windows rendered as physical
 glass slabs that refract, tint, and light up the desktop behind them.
 
+![Two terminals as glass panes over blue dunes: clear on the left, tinted and blurred on the right](../docs/materials/img/dunes.webp)
+
 This is a personal fork, not affiliated with or endorsed by the niri project. It
 tracks niri releases (currently **v26.04**) and is permanent: the material system
 is not headed upstream. Everything else is stock niri, so niri's own
@@ -47,6 +49,18 @@ window-rule {
 
 One preset ships in `/usr/share/niri/materials/` (`rainbow`), used with
 `include "/usr/share/niri/materials/rainbow.kdl"`.
+
+## Examples
+
+The same desktop with different wallpapers and materials. Select an image for full
+size.
+
+| | |
+| --- | --- |
+| ![Two dark panes over wet leaves, the right one with a purple ring](../docs/materials/img/leaves.webp) | ![Three dark panes over frosted grass, with amber and pale rings](../docs/materials/img/frosted-grass.webp) |
+| Clear dark glass beside a denser pane with a purple ring | Three panes, two with rings in different colours |
+| ![Two green-black panes over ferns, the left one with a magenta ring](../docs/materials/img/fern.webp) | ![Two dark panes over snow and ivy leaves, with magenta and teal rings](../docs/materials/img/snow.webp) |
+| Dark green tint with a magenta ring | Clear and near-opaque glass with magenta and teal rings |
 
 ## Documentation
 
